@@ -1,0 +1,22 @@
+{
+  "Simulator Target Bundle": "com.suitemail.app",
+  "aps": {
+    "alert": {
+      "title": "Alex Rivera",
+      "subtitle": "Q4 planning notes",
+      "body": "Here are the notes from today's planning session. Can we review the timeline tomorrow?"
+    },
+    "sound": "default",
+    "thread-id": "mailbox:demo-account"
+  },
+  "accountId": "demo-account",
+  "threadId": "thread-demo-1",
+  "fromAddress": "alex.rivera@example.com",
+  "subject": "Q4 planning notes",
+  "cap_extra": {
+    "accountId": "demo-account",
+    "threadId": "thread-demo-1",
+    "fromAddress": "alex.rivera@example.com",
+    "subject": "Q4 planning notes"
+  }
+}

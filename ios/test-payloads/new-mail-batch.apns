@@ -1,0 +1,15 @@
+{
+  "Simulator Target Bundle": "com.suitemail.app",
+  "aps": {
+    "alert": {
+      "title": "demo@example.com",
+      "body": "5 new emails"
+    },
+    "sound": "default",
+    "thread-id": "mailbox:demo-account"
+  },
+  "accountId": "demo-account",
+  "cap_extra": {
+    "accountId": "demo-account"
+  }
+}
