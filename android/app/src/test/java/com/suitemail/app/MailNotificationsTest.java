@@ -66,4 +66,20 @@ public class MailNotificationsTest {
         }
         assertEquals(12, codes.size());
     }
+
+    @Test public void selectsToastMessageNamesForEachActionOutcome() {
+        assertEquals("notification_toast_archived", MailNotifications.toastMessageName("archive", "success"));
+        assertEquals("notification_toast_archive_queued", MailNotifications.toastMessageName("archive", "queued"));
+        assertEquals("notification_toast_archive_failed", MailNotifications.toastMessageName("archive", "failed"));
+        assertEquals("notification_toast_marked_read", MailNotifications.toastMessageName("mark_read", "success"));
+        assertEquals("notification_toast_mark_read_queued", MailNotifications.toastMessageName("mark_read", "queued"));
+        assertEquals("notification_toast_mark_read_failed", MailNotifications.toastMessageName("mark_read", "failed"));
+        assertEquals("notification_toast_replied", MailNotifications.toastMessageName("reply", "success"));
+        assertEquals("notification_toast_reply_queued", MailNotifications.toastMessageName("reply", "queued"));
+        assertEquals("notification_toast_reply_failed", MailNotifications.toastMessageName("reply", "failed"));
+        assertNull(MailNotifications.toastMessageName("unknown", "success"));
+        assertNull(MailNotifications.toastMessageName("archive", "nope"));
+        assertNull(MailNotifications.toastMessageName(null, "success"));
+        assertNull(MailNotifications.toastMessageName("archive", null));
+    }
 }

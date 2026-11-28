@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   addMailNotificationListener: vi.fn(),
   getPendingNotificationActions: vi.fn(),
   acknowledgeNotificationAction: vi.fn(),
+  showNotificationActionToast: vi.fn(),
   getSetting: vi.fn(),
   checkPermissions: vi.fn(),
   requestPermissions: vi.fn(),
@@ -70,11 +71,13 @@ beforeEach(() => {
     addListener: mocks.addMailNotificationListener,
     getPendingNotificationActions: mocks.getPendingNotificationActions,
     acknowledgeNotificationAction: mocks.acknowledgeNotificationAction,
+    showNotificationActionToast: mocks.showNotificationActionToast,
   });
   mocks.showNotification.mockResolvedValue(undefined);
   mocks.addMailNotificationListener.mockResolvedValue({ remove: vi.fn() });
   mocks.getPendingNotificationActions.mockResolvedValue({ actions: [] });
   mocks.acknowledgeNotificationAction.mockResolvedValue(undefined);
+  mocks.showNotificationActionToast.mockResolvedValue(undefined);
   mocks.getSetting.mockResolvedValue(null);
   mocks.checkPermissions.mockResolvedValue({ display: "granted" });
   mocks.requestPermissions.mockResolvedValue({ display: "granted" });
@@ -186,6 +189,7 @@ describe("Android notification actions and AI quick replies", () => {
       context: { accountId: "account-1", threadId: "thread-1" },
     });
     expect(mocks.archiveThread).toHaveBeenCalledExactlyOnceWith("account-1", "thread-1", ["msg-1"]);
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "archive", outcome: "success" });
     expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "act-1" });
 
     // Duplicate action ID should be ignored
@@ -202,6 +206,7 @@ describe("Android notification actions and AI quick replies", () => {
       context: { accountId: "account-1", threadId: "thread-1" },
     });
     expect(mocks.markThreadRead).toHaveBeenCalledExactlyOnceWith("account-1", "thread-1", ["msg-1"], true);
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "mark_read", outcome: "success" });
     expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "act-2" });
 
     await handleAndroidNotificationAction({
@@ -220,6 +225,7 @@ describe("Android notification actions and AI quick replies", () => {
     expect(decoded).toContain("Happy Thanksgiving to you too!");
     expect(mocks.markThreadRead).toHaveBeenCalledTimes(2);
     expect(mocks.upsertContact).toHaveBeenCalledWith("brian@example.com", null);
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "reply", outcome: "success" });
     expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "act-3" });
   });
 
@@ -237,7 +243,51 @@ describe("Android notification actions and AI quick replies", () => {
     await initNotifications();
     await vi.waitFor(() => {
       expect(mocks.markThreadRead).toHaveBeenCalledExactlyOnceWith("account-1", "thread-1", ["msg-1"], true);
+      expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "mark_read", outcome: "success" });
+      expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "pending-1" });
     });
-    expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "pending-1" });
+  });
+
+  it("selects toast outcomes for success, queued, and failed notification actions", async () => {
+    const { notificationActionToastOutcome, handleAndroidNotificationAction } = await import("./notificationManager");
+
+    expect(notificationActionToastOutcome({ success: true })).toBe("success");
+    expect(notificationActionToastOutcome({ success: true, queued: true })).toBe("queued");
+    expect(notificationActionToastOutcome({ success: false })).toBe("failed");
+    expect(notificationActionToastOutcome({ success: false, queued: true })).toBe("failed");
+    expect(notificationActionToastOutcome(null)).toBe("failed");
+
+    mocks.archiveThread.mockResolvedValueOnce({ success: true, queued: true });
+    await handleAndroidNotificationAction({
+      id: "queued-archive",
+      action: "archive",
+      context: { accountId: "account-1", threadId: "thread-1" },
+    });
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "archive", outcome: "queued" });
+
+    mocks.markThreadRead.mockResolvedValueOnce({ success: false, error: "offline server" });
+    await handleAndroidNotificationAction({
+      id: "failed-read",
+      action: "mark_read",
+      context: { accountId: "account-1", threadId: "thread-1" },
+    });
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "mark_read", outcome: "failed" });
+
+    mocks.sendEmail.mockRejectedValueOnce(new Error("network down"));
+    await handleAndroidNotificationAction({
+      id: "thrown-reply",
+      action: "reply",
+      replyText: "Thanks!",
+      context: { accountId: "account-1", threadId: "thread-1", fromAddress: "brian@example.com", subject: "Hello" },
+    });
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "reply", outcome: "failed" });
+
+    await handleAndroidNotificationAction({
+      id: "missing-context",
+      action: "mark_read",
+      context: {},
+    });
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "mark_read", outcome: "failed" });
+    expect(mocks.markThreadRead).toHaveBeenCalledTimes(1);
   });
 });

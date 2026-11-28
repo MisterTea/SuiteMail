@@ -137,6 +137,17 @@ public class SuiteMailPlugin extends Plugin {
         }
     }
 
+    @PluginMethod public void showNotificationActionToast(PluginCall call) {
+        String action = call.getString("action", "");
+        String outcome = call.getString("outcome", "");
+        try {
+            MailNotifications.showActionToast(getContext(), action, outcome);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Cannot show notification action toast", e);
+        }
+    }
+
     @PluginMethod public void invoke(PluginCall call) {
         String command = call.getString("command");
         if (command == null) { call.reject("Missing command"); return; }

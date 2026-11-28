@@ -26,6 +26,7 @@ let nextNotificationId = Date.now() % 1_000_000_000;
 const SUMMARY_TIMEOUT_MS = 5_000;
 
 export type AndroidNotificationActionType = "archive" | "mark_read" | "reply";
+export type NotificationActionToastOutcome = "success" | "queued" | "failed";
 
 export interface AndroidNotificationActionEvent {
   id?: string;
@@ -48,6 +49,10 @@ interface AndroidMailNotificationsPlugin {
   }): Promise<void>;
   getPendingNotificationActions?(): Promise<{ actions: AndroidNotificationActionEvent[] }>;
   acknowledgeNotificationAction?(options: { id: string }): Promise<void>;
+  showNotificationActionToast?(options: {
+    action: AndroidNotificationActionType;
+    outcome: NotificationActionToastOutcome;
+  }): Promise<void>;
   addListener(
     eventName: "mailNotificationOpened",
     listenerFunc: (context: NotificationContext) => void,
@@ -491,6 +496,23 @@ async function resolveAccountEmail(accountId: string): Promise<string | null> {
   }
 }
 
+export function notificationActionToastOutcome(
+  result: { success: boolean; queued?: boolean } | null | undefined,
+): NotificationActionToastOutcome {
+  if (!result?.success) return "failed";
+  if (result.queued) return "queued";
+  return "success";
+}
+
+async function showAndroidNotificationActionToast(
+  action: AndroidNotificationActionType,
+  outcome: NotificationActionToastOutcome,
+): Promise<void> {
+  const nativeNotifications = getAndroidMailNotifications();
+  if (!nativeNotifications?.showNotificationActionToast) return;
+  await nativeNotifications.showNotificationActionToast({ action, outcome }).catch(() => {});
+}
+
 export async function handleAndroidNotificationAction(event: AndroidNotificationActionEvent): Promise<void> {
   if (event.id && !rememberHandledAction(event.id)) return;
 
@@ -500,10 +522,13 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
       void nativeNotifications.acknowledgeNotificationAction({ id: event.id }).catch(() => {});
     }
   };
+  const toast = (outcome: NotificationActionToastOutcome) =>
+    showAndroidNotificationActionToast(event.action, outcome);
 
   const accountId = event.context?.accountId;
   const threadId = event.context?.threadId;
   if (!accountId || !threadId) {
+    await toast("failed");
     acknowledge();
     return;
   }
@@ -513,25 +538,36 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
     const messageIds = messages.map((m) => m.id);
 
     if (event.action === "archive") {
-      await archiveThread(accountId, threadId, messageIds);
+      const result = await archiveThread(accountId, threadId, messageIds);
+      await toast(notificationActionToastOutcome(result));
       return;
     }
 
     if (event.action === "mark_read") {
-      await markThreadRead(accountId, threadId, messageIds, true);
+      const result = await markThreadRead(accountId, threadId, messageIds, true);
+      await toast(notificationActionToastOutcome(result));
       return;
     }
 
     if (event.action === "reply") {
       const replyText = event.replyText?.trim();
-      if (!replyText) return;
+      if (!replyText) {
+        await toast("failed");
+        return;
+      }
 
       const accountEmail = await resolveAccountEmail(accountId);
-      if (!accountEmail) return;
+      if (!accountEmail) {
+        await toast("failed");
+        return;
+      }
 
       const lastMessage = messages[messages.length - 1];
       const recipient = lastMessage?.reply_to ?? lastMessage?.from_address ?? event.context?.fromAddress;
-      if (!recipient) return;
+      if (!recipient) {
+        await toast("failed");
+        return;
+      }
 
       const rawSubject = lastMessage?.subject ?? event.context?.subject ?? "";
       const subject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`;
@@ -575,9 +611,11 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
           // Best-effort contact frequency update
         }
       }
+      await toast(notificationActionToastOutcome(result));
     }
   } catch (error) {
     console.warn("Could not execute mail notification action", event.action, error);
+    await toast("failed");
   } finally {
     acknowledge();
   }

@@ -10,7 +10,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.StatusBarNotification;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.RemoteInput;
@@ -98,6 +101,75 @@ final class MailNotifications {
         if (ACTION_MARK_READ.equals(intentAction)) return "mark_read";
         if (ACTION_REPLY.equals(intentAction)) return "reply";
         return null;
+    }
+
+    static final String TOAST_OUTCOME_SUCCESS = "success";
+    static final String TOAST_OUTCOME_QUEUED = "queued";
+    static final String TOAST_OUTCOME_FAILED = "failed";
+
+    /** Resource name for the toast, or null when the action/outcome is unknown. */
+    static String toastMessageName(String action, String outcome) {
+        if (action == null || outcome == null) return null;
+        switch (action) {
+            case "archive":
+                if (TOAST_OUTCOME_QUEUED.equals(outcome)) return "notification_toast_archive_queued";
+                if (TOAST_OUTCOME_FAILED.equals(outcome)) return "notification_toast_archive_failed";
+                if (TOAST_OUTCOME_SUCCESS.equals(outcome)) return "notification_toast_archived";
+                return null;
+            case "mark_read":
+                if (TOAST_OUTCOME_QUEUED.equals(outcome)) return "notification_toast_mark_read_queued";
+                if (TOAST_OUTCOME_FAILED.equals(outcome)) return "notification_toast_mark_read_failed";
+                if (TOAST_OUTCOME_SUCCESS.equals(outcome)) return "notification_toast_marked_read";
+                return null;
+            case "reply":
+                if (TOAST_OUTCOME_QUEUED.equals(outcome)) return "notification_toast_reply_queued";
+                if (TOAST_OUTCOME_FAILED.equals(outcome)) return "notification_toast_reply_failed";
+                if (TOAST_OUTCOME_SUCCESS.equals(outcome)) return "notification_toast_replied";
+                return null;
+            default:
+                return null;
+        }
+    }
+
+    static int toastMessageRes(String action, String outcome) {
+        String name = toastMessageName(action, outcome);
+        if (name == null) return 0;
+        switch (name) {
+            case "notification_toast_archived":
+                return R.string.notification_toast_archived;
+            case "notification_toast_archive_queued":
+                return R.string.notification_toast_archive_queued;
+            case "notification_toast_archive_failed":
+                return R.string.notification_toast_archive_failed;
+            case "notification_toast_marked_read":
+                return R.string.notification_toast_marked_read;
+            case "notification_toast_mark_read_queued":
+                return R.string.notification_toast_mark_read_queued;
+            case "notification_toast_mark_read_failed":
+                return R.string.notification_toast_mark_read_failed;
+            case "notification_toast_replied":
+                return R.string.notification_toast_replied;
+            case "notification_toast_reply_queued":
+                return R.string.notification_toast_reply_queued;
+            case "notification_toast_reply_failed":
+                return R.string.notification_toast_reply_failed;
+            default:
+                return 0;
+        }
+    }
+
+    /** Posts a short text toast on the main thread. Safe to call from a receiver or worker. */
+    static void showActionToast(Context context, String action, String outcome) {
+        if (context == null) return;
+        int resId = toastMessageRes(action, outcome);
+        if (resId == 0) return;
+        Context app = context.getApplicationContext();
+        if (app == null) app = context;
+        final Context toastContext = app;
+        final String message = toastContext.getString(resId);
+        new Handler(Looper.getMainLooper()).post(() ->
+            Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
+        );
     }
 
     private static void ensureChannel(Context context) {
