@@ -75,6 +75,47 @@ export function createComposeShortcut(globalShortcut, onCompose) {
   };
 }
 
+// Electron's Wayland GlobalShortcuts BindShortcuts can show a GNOME consent
+// dialog after register() returns. If that happens during --hidden autostart,
+// the dialog can block a later second-instance mailto from restoring the
+// window. Queue registration until the window is actually shown.
+export function createDeferredShortcutRegistration(composeShortcut, isDeferred, { schedule = (fn) => setImmediate(fn), onError } = {}) {
+  let pending = null;
+  let flushScheduled = false;
+  return {
+    request(shortcut) {
+      if (isDeferred()) {
+        pending = shortcut;
+        return 'deferred';
+      }
+      pending = null;
+      composeShortcut.register(shortcut);
+      return 'registered';
+    },
+    cancel() {
+      pending = null;
+      composeShortcut.unregister();
+    },
+    scheduleFlush() {
+      if (flushScheduled || pending == null) return;
+      flushScheduled = true;
+      schedule(() => {
+        flushScheduled = false;
+        if (pending == null) return;
+        const shortcut = pending;
+        pending = null;
+        try {
+          composeShortcut.register(shortcut);
+        } catch (error) {
+          if (onError) onError(error);
+          else console.warn('[Shortcuts] Could not register the compose shortcut:', error);
+        }
+      });
+    },
+    getPending: () => pending,
+  };
+}
+
 export function createMailtoQueue(initialArgs, deliver) {
   let ready = false;
   const pending = initialArgs.filter(arg => typeof arg === 'string' && /^mailto:/i.test(arg));

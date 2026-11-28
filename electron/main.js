@@ -8,7 +8,7 @@ import { showStartupError } from './startupError.js';
 import { setupUpdater, checkForUpdates, installUpdate } from './updater.js';
 import { createStartupTelemetry } from './telemetry.js';
 import { createRendererSecurity, isExternalUrl } from './rendererSecurity.js';
-import { DESKTOP_NAME, createAutostart, createComposeShortcut, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
+import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
 if (process.platform === 'linux') app.setDesktopName(DESKTOP_NAME);
 
@@ -69,6 +69,9 @@ function showMainWindow() {
   // second activation request that can consume/replace a one-use desktop token.
   if (mainWindow.isVisible()) mainWindow.focus();
   else mainWindow.show();
+  // Flush after this turn so a second-instance mailto is delivered before
+  // Wayland shortcut registration can reopen a consent dialog.
+  shortcutRegistration.scheduleFlush();
 }
 const mailtoQueue = createMailtoQueue(process.argv, (url) => {
   showMainWindow();
@@ -79,6 +82,7 @@ const composeShortcut = createComposeShortcut(globalShortcut, () => {
   if (startupReady) mainWindow?.webContents.send('supermail:compose');
   else pendingCompose = true;
 });
+const shortcutRegistration = createDeferredShortcutRegistration(composeShortcut, () => startHidden);
 
 function armStartupTimer() {
   clearTimeout(startupTimer);
@@ -439,9 +443,9 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
         throw new Error('This desktop does not provide global shortcuts on Wayland. Use GNOME 48 or newer, a compatible KDE desktop, or launch SuiteMail with --ozone-platform=x11.');
       }
     }
-    return composeShortcut.register(args.shortcut);
+    return shortcutRegistration.request(args.shortcut);
   }
-  if (cmd === 'unregister_compose_shortcut') return composeShortcut.unregister();
+  if (cmd === 'unregister_compose_shortcut') return shortcutRegistration.cancel();
   if (cmd === 'get_app_version') return app.getVersion();
   if (cmd === 'get_startup_telemetry') return telemetry.enabled;
   if (cmd === 'set_startup_telemetry') return telemetry.setEnabled(args.enabled);

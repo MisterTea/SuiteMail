@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAutostart, createComposeShortcut, createMailtoQueue, backgroundWindow, cancelBackgrounding, desktopExecArg, queryGlobalShortcutPortal } from './desktopIntegration.js';
+import { createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, desktopExecArg, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
 test('detects unsupported Wayland portals without treating missing diagnostic tools as a denial', async () => {
   assert.equal(await queryGlobalShortcutPortal(async () => ({ stdout: '<interface name="org.freedesktop.portal.GlobalShortcuts"/>' })), true);
@@ -94,4 +94,41 @@ test('hidden Linux startup maps its surface before minimizing; activation cancel
     await pending;
     assert.deepEqual(calls, activate ? ['show'] : ['show', 'minimize']);
   }
+});
+
+test('hidden startup defers compose-shortcut registration until after the window is shown', async () => {
+  const bindings = new Map();
+  const errors = [];
+  let hidden = true;
+  const scheduled = [];
+  const shortcut = createComposeShortcut({
+    register(key, callback) { bindings.set(key, callback); return true; },
+    unregister(key) { bindings.delete(key); },
+  }, () => {});
+  const registration = createDeferredShortcutRegistration(shortcut, () => hidden, {
+    schedule: (fn) => scheduled.push(fn),
+    onError: (error) => errors.push(error),
+  });
+  assert.equal(registration.request('CmdOrCtrl+Shift+M'), 'deferred');
+  assert.equal(bindings.size, 0);
+  assert.equal(registration.getPending(), 'CmdOrCtrl+Shift+M');
+  registration.scheduleFlush();
+  registration.scheduleFlush();
+  assert.equal(scheduled.length, 1);
+  assert.equal(bindings.size, 0);
+  hidden = false;
+  scheduled.shift()();
+  assert.deepEqual([...bindings.keys()], ['CmdOrCtrl+Shift+M']);
+  assert.equal(registration.getPending(), null);
+
+  hidden = true;
+  assert.equal(registration.request('Control+Alt+G'), 'deferred');
+  registration.cancel();
+  assert.equal(registration.getPending(), null);
+  assert.equal(bindings.size, 0);
+
+  hidden = false;
+  assert.equal(registration.request('Control+Alt+H'), 'registered');
+  assert.deepEqual([...bindings.keys()], ['Control+Alt+H']);
+  assert.equal(errors.length, 0);
 });
