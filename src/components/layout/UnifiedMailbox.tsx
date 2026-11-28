@@ -11,7 +11,7 @@ import { navigateToLabel, navigateToThread } from "@/router/navigate";
 import { getUnifiedThreads } from "@/services/db/unifiedMail";
 import { getThreadById } from "@/services/db/threads";
 import { mapDbThread } from "@/services/db/mapThread";
-import { ThreadView } from "../email/ThreadView";
+import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { MailListScrollArea } from "./MailListScrollArea";
 
 const PAGE_SIZE = 50;
@@ -152,7 +152,7 @@ export function UnifiedMailbox() {
       </section>
       {selected && <div className="flex flex-1 min-w-0 flex-col">
         <button type="button" onClick={() => navigateToLabel("unified")} className={`text-left px-4 py-2 text-sm text-accent ${readingPane === "hidden" ? "" : "md:hidden"}`}>Back to All Accounts</button>
-        <ThreadView key={mailboxThreadKey(selected)} thread={selected} />
+        <ThreadViewLoader key={mailboxThreadKey(selected)} thread={selected} />
       </div>}
     </div>
   );

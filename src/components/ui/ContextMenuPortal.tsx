@@ -11,7 +11,7 @@ import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThre
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { getMessagesForThread } from "@/services/db/messages";
-import { snoozeThread } from "@/services/snooze/snoozeManager";
+import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
 import { getEnabledQuickStepsForAccount, type DbQuickStep } from "@/services/db/quickSteps";
 import { executeQuickStep } from "@/services/quickSteps/executor";
 import type { QuickStep, QuickStepAction } from "@/services/quickSteps/types";
@@ -91,7 +91,6 @@ export function ContextMenuPortal() {
         onClick: async () => {
           try {
             useToastStore.getState().dismissToast();
-            const { unsnoozeThread } = await import("@/services/snooze/snoozeManager");
             for (const id of target.threadIds) {
               await unsnoozeThread(target.accountId, id);
             }

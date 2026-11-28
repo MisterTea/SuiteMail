@@ -11,6 +11,7 @@ import { applyEmailDarkMode, emailDisablesDarkMode } from "@/utils/emailDarkMode
 import { useUIStore } from "@/stores/uiStore";
 import { useToastStore } from "@/stores/toastStore";
 import type { DbAttachment } from "@/services/db/attachments";
+import { getEmailProvider } from "@/services/email/providerFactory";
 
 interface EmailRendererProps {
   html: string | null;
@@ -95,7 +96,6 @@ export function EmailRenderer({
 
     (async () => {
       try {
-        const { getEmailProvider } = await import("@/services/email/providerFactory");
         const provider = await getEmailProvider(accountId);
         const resolved = new Map<string, string>();
 

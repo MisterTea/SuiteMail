@@ -12,6 +12,15 @@ import { getAccountNotificationPreferences, isDuringQuietHours } from "./notific
 import { createBackgroundChecker } from "../backgroundCheckers";
 import { normalizeEmail } from "@/utils/emailUtils";
 import { isNoReplyAddress } from "@/utils/noReply";
+import { getMailboxAiBoolean } from "../ai/mailboxAiSettings";
+import { isAiAvailable } from "../ai/providerManager";
+import { generateSmartReplies, summarizeInboxThread } from "../ai/aiService";
+import { getAllAccounts } from "../db/accounts";
+import { archiveThread, markThreadRead, sendEmail } from "../emailActions";
+import { escapeHtml } from "../../utils/sanitize";
+import { getDefaultSignature } from "../db/signatures";
+import { buildRawEmail } from "../../utils/emailBuilder";
+import { upsertContact } from "../db/contacts";
 
 let nextNotificationId = Date.now() % 1_000_000_000;
 const SUMMARY_TIMEOUT_MS = 5_000;
@@ -89,15 +98,11 @@ export async function requestMailNotificationPermission(): Promise<boolean> {
 }
 
 async function getNotificationSummary(accountId: string, threadId: string, signal: AbortSignal): Promise<string | null> {
-  const { getMailboxAiBoolean } = await import("../ai/mailboxAiSettings");
   if (!(await getMailboxAiBoolean("ai_auto_summarize", accountId)) || signal.aborted) return null;
-  const { isAiAvailable } = await import("../ai/providerManager");
   const available = !signal.aborted && await isAiAvailable(accountId);
   if (!available || signal.aborted) return null;
   const thread = await getThreadById(accountId, threadId);
   if (!thread || signal.aborted) return null;
-  const { summarizeInboxThread } = await import("../ai/aiService");
-  if (signal.aborted) return null;
   return summarizeInboxThread({
     accountId,
     id: threadId,
@@ -137,13 +142,10 @@ async function getNotificationSmartReplies(context?: NotificationContext): Promi
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const fetchReplies = async (): Promise<string[]> => {
-      const { isAiAvailable } = await import("../ai/providerManager");
       if (!(await isAiAvailable(context.accountId))) return [];
-      const aiService = await import("../ai/aiService");
-      if (typeof aiService.generateSmartReplies !== "function") return [];
       const messages = await getMessagesForThread(context.accountId!, context.threadId!);
       if (!messages || messages.length === 0) return [];
-      const replies = await aiService.generateSmartReplies(context.threadId!, context.accountId!, messages);
+      const replies = await generateSmartReplies(context.threadId!, context.accountId!, messages);
       return Array.isArray(replies)
         ? replies.map((r) => r.trim()).filter(Boolean).slice(0, 3)
         : [];
@@ -482,7 +484,6 @@ async function resolveAccountEmail(accountId: string): Promise<string | null> {
   const inStore = useAccountStore.getState().accounts.find((account) => account.id === accountId);
   if (inStore?.email) return inStore.email;
   try {
-    const { getAllAccounts } = await import("../db/accounts");
     const accounts = await getAllAccounts();
     return accounts.find((account) => account.id === accountId)?.email ?? null;
   } catch {
@@ -512,13 +513,11 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
     const messageIds = messages.map((m) => m.id);
 
     if (event.action === "archive") {
-      const { archiveThread } = await import("../emailActions");
       await archiveThread(accountId, threadId, messageIds);
       return;
     }
 
     if (event.action === "mark_read") {
-      const { markThreadRead } = await import("../emailActions");
       await markThreadRead(accountId, threadId, messageIds, true);
       return;
     }
@@ -536,10 +535,8 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
 
       const rawSubject = lastMessage?.subject ?? event.context?.subject ?? "";
       const subject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`;
-      const { escapeHtml } = await import("../../utils/sanitize");
       let htmlBody = `<p>${escapeHtml(replyText).replace(/\r?\n/g, "<br>")}</p>`;
       try {
-        const { getDefaultSignature } = await import("../db/signatures");
         const sig = await getDefaultSignature(accountId);
         if (sig?.body_html) {
           htmlBody += `<div style="margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px">${sig.body_html}</div>`;
@@ -555,7 +552,6 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
       ].filter((part): part is string => Boolean(part));
       const references = referencesParts.length > 0 ? referencesParts.join(" ") : undefined;
 
-      const { buildRawEmail } = await import("../../utils/emailBuilder");
       const raw = buildRawEmail({
         from: accountEmail,
         to: [recipient],
@@ -566,7 +562,6 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
         threadId,
       });
 
-      const { sendEmail, markThreadRead } = await import("../emailActions");
       const result = await sendEmail(accountId, raw, threadId);
       if (result.success) {
         try {
@@ -575,7 +570,6 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
           // Best-effort mark as read after replying
         }
         try {
-          const { upsertContact } = await import("../db/contacts");
           await upsertContact(recipient, null);
         } catch {
           // Best-effort contact frequency update

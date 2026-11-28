@@ -16,6 +16,7 @@ import { hasCalendarSupport, getCalendarProvider } from "../calendar/providerFac
 import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "../db/calendars";
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
 import { classifyError } from "@/utils/networkErrors";
+import { platformInvoke } from "@/platform";
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
 /**
@@ -406,7 +407,6 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
     if (!repairedProton && account?.imap_host === "supermail-proton-android") {
       repairedProton = true;
       try {
-        const { platformInvoke } = await import("@/platform");
         await platformInvoke("proton_repair");
       } catch (err) {
         console.warn("[syncManager] Proton Bridge repair failed before full resync:", err);
@@ -428,7 +428,6 @@ export async function resyncAccount(accountId: string): Promise<void> {
   const account = await getAccount(accountId);
   if (account?.imap_host === "supermail-proton-android") {
     try {
-      const { platformInvoke } = await import("@/platform");
       await platformInvoke("proton_repair");
     } catch (err) {
       console.warn("[syncManager] Proton Bridge repair failed before resync:", err);

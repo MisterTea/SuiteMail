@@ -1,4 +1,4 @@
-import { DAVClient, type DAVCalendar, type DAVObject } from "tsdav";
+import type { DAVClient, DAVCalendar, DAVObject } from "tsdav";
 import type {
   CalendarProvider,
   CalendarProviderType,
@@ -33,6 +33,7 @@ export class CalDAVProvider implements CalendarProvider {
       throw new Error("CalDAV credentials not configured");
     }
 
+    const { DAVClient } = await import("tsdav");
     this.client = new DAVClient({
       serverUrl,
       credentials: { username, password },

@@ -11,9 +11,10 @@ import { applyFiltersToMessages, isEmailFiltered, markEmailFiltered } from "../f
 import { getSetting, setSetting } from "../db/settings";
 import { getMailboxAutoArchiveCategories } from "../ai/mailboxAiSettings";
 import { getMutedThreadIds } from "../db/threads";
-import { getThreadCategory } from "../db/threadCategories";
+import { getThreadCategory, getThreadCategoryWithManual, setThreadCategory } from "../db/threadCategories";
 import { getVipSenders } from "../db/notificationVips";
 import { getPendingOpsForResource } from "../db/pendingOperations";
+import { getBundleRule, holdThread, getNextDeliveryTime } from "../db/bundleRules";
 
 /** threads.list page size (Gmail's maximum). */
 const LIST_PAGE_SIZE = 500;
@@ -66,7 +67,6 @@ async function categorizeInboxThread(
   autoArchiveCategories?: Set<string>,
 ): Promise<Set<string>> {
   if (!labelIds.has("INBOX")) return labelIds;
-  const { getThreadCategoryWithManual, setThreadCategory } = await import("@/services/db/threadCategories");
   const existing = await getThreadCategoryWithManual(accountId, threadId);
   // Skip if manually categorized
   if (existing && existing.isManual) return labelIds;
@@ -92,7 +92,6 @@ async function categorizeInboxThread(
   // Hold thread if delivery schedule is active for this category
   if (category !== "Primary") {
     try {
-      const { getBundleRule, holdThread, getNextDeliveryTime } = await import("@/services/db/bundleRules");
       const rule = await getBundleRule(accountId, category);
       if (rule?.delivery_enabled && rule.delivery_schedule) {
         const schedule = JSON.parse(rule.delivery_schedule);

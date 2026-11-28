@@ -63,6 +63,7 @@ debug-*.mjs
 *.pfx
 *.cert
 *.jks
+credentials.json
 
 # Coverage
 coverage/

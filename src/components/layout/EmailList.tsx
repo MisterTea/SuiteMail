@@ -45,6 +45,8 @@ import {
   SnoozedEmptyIllustration,
   TrashEmptyIllustration,
 } from "../ui/illustrations";
+import { getMailboxAiBoolean } from "@/services/ai/mailboxAiSettings";
+import { isAiAvailable } from "@/services/ai/providerManager";
 
 const PAGE_SIZE = 50;
 
@@ -104,9 +106,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       const current = ++check;
       setInboxSummariesEnabled(false);
       try {
-        const { getMailboxAiBoolean } = await import("@/services/ai/mailboxAiSettings");
         if (!(await getMailboxAiBoolean("ai_auto_summarize", activeAccountId)) || current !== check) return;
-        const { isAiAvailable } = await import("@/services/ai/providerManager");
         const available = await isAiAvailable(activeAccountId);
         if (current === check) setInboxSummariesEnabled(available);
       } catch {

@@ -169,6 +169,9 @@ export function Composer() {
   applySnippetRef.current = applySnippet;
 
   const editor = useEditor({
+    // The lazy composer can yield before its first commit. Create the editor
+    // after mount so TipTap cannot dispose of it during that gap.
+    immediatelyRender: false,
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
@@ -326,7 +329,7 @@ export function Composer() {
 
   // Synchronize editor content when composer opens with prefilled content
   useEffect(() => {
-    if (isOpen && editor) {
+    if (isOpen && editor && !editor.isDestroyed) {
       const initialBody = useComposerStore.getState().bodyHtml || "";
       if (editor.getHTML() !== initialBody) {
         editor.commands.setContent(initialBody);

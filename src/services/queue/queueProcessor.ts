@@ -20,6 +20,7 @@ import type { PendingOperation } from "../db/pendingOperations";
 import { getAccount } from "../db/accounts";
 import { getMessageIdsForThreads } from "../db/messages";
 import { gmailLabelDelta } from "../gmail/labelActions";
+import { getGmailClient } from "../gmail/tokenManager";
 
 const BATCH_SIZE = 50;
 
@@ -162,7 +163,6 @@ export async function executeGmailLabelGroups(ops: PendingOperation[]): Promise<
       await updateOperationStatus(op.id, "executing");
     }
     try {
-      const { getGmailClient } = await import("../gmail/tokenManager");
       const client = await getGmailClient(group.accountId);
       await client.batchModifyMessages(
         ready.flatMap((op) => messageIds.get(op.resource_id) ?? []),

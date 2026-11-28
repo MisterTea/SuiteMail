@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import type { PlatformBridge } from "./index";
+import { checkForUpdateAutomatically } from "../services/updateManager";
 import { installMobileViewport } from "./mobileViewport";
 
 interface NativeCore {
@@ -67,7 +68,7 @@ if (Capacitor.getPlatform() === "android") {
   };
   window.supermail = bridge;
   App.addListener("appStateChange", ({ isActive }) => {
-    if (isActive) void import("../services/updateManager").then(({ checkForUpdateAutomatically }) => checkForUpdateAutomatically());
+    if (isActive) void checkForUpdateAutomatically();
   });
   App.addListener("backButton", () => {
     // Dismiss the topmost surface before navigating away from the message.

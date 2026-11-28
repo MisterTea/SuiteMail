@@ -6,6 +6,7 @@ import { PI_EMAIL_TOOLS, executePiEmailTool } from "./piEmailTools";
 import type { SearchResult } from "@/services/db/search";
 import type { FilterCriteria, FilterActions } from "@/services/db/filters";
 import type { ConsentRequest } from "./consent/types";
+import { getAffectedEmailsForFilter } from "../filters/filterEngine";
 
 const safeFetch: typeof fetch = async (input, init) => {
   try {
@@ -466,7 +467,6 @@ export async function suggestFilterWithPiAgent(
 ): Promise<SuggestFilterResult> {
   const { prompt, accountId, maxSteps = 12, onProgress } = options;
   const { runPiFilterRuntime } = await import("./piFilterRuntime");
-  const { getAffectedEmailsForFilter } = await import("../filters/filterEngine");
   const readonlyNames = new Set(["search_emails", "get_thread", "get_email_stats", "run_readonly_sql", "list_labels", "suggest_filter"]);
   const definitions = PI_EMAIL_TOOLS.filter((tool) => tool.type === "function" && readonlyNames.has(tool.function.name));
   let step = 0;

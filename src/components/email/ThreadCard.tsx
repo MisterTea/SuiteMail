@@ -8,6 +8,10 @@ import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { formatRelativeDate } from "@/utils/date";
 import { Paperclip, Star, Check, Pin, BellRing, VolumeX, Archive, Trash2, FileEdit, Clock } from "lucide-react";
 import type { DragData } from "@/components/dnd/DndProvider";
+import { starThread, permanentDeleteThread, archiveThread } from "@/services/emailActions";
+import { pinThread, unpinThread, deleteThread } from "@/services/db/threads";
+import { useToastStore } from "@/stores/toastStore";
+import { summarizeInboxThread } from "@/services/ai/aiService";
 
 const CATEGORY_COLORS: Record<string, string> = {
   Updates: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400",
@@ -93,8 +97,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
       if (request) return;
       request = new AbortController();
       const { signal } = request;
-      void import("@/services/ai/aiService")
-        .then(({ summarizeInboxThread }) => signal.aborted ? null : summarizeInboxThread({ accountId, id, subject, lastMessageAt, messageCount }, signal))
+      void summarizeInboxThread({ accountId, id, subject, lastMessageAt, messageCount }, signal)
         .then((text) => {
           if (text && !signal.aborted) setPreviewSummary({ key: summaryKey, text });
         })
@@ -149,7 +152,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     e.stopPropagation();
     e.preventDefault();
     try {
-      const { starThread } = await import("@/services/emailActions");
       await starThread(thread.accountId, thread.id, [], !thread.isStarred);
     } catch (err) {
       console.error("Failed to toggle star:", err);
@@ -169,7 +171,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
       e.stopPropagation();
       e.preventDefault();
       try {
-        const { starThread } = await import("@/services/emailActions");
         await starThread(thread.accountId, thread.id, [], !thread.isStarred);
       } catch (err) {
         console.error("Failed to toggle star:", err);
@@ -183,8 +184,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     const newPinned = !thread.isPinned;
     useThreadStore.getState().updateThread?.(thread.id, { isPinned: newPinned });
     try {
-      const { pinThread, unpinThread } = await import("@/services/db/threads");
-      const { useToastStore } = await import("@/stores/toastStore");
       if (newPinned) {
         await pinThread(thread.accountId, thread.id);
         useToastStore.getState().showToast?.({
@@ -219,8 +218,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
       const newPinned = !thread.isPinned;
       useThreadStore.getState().updateThread?.(thread.id, { isPinned: newPinned });
       try {
-        const { pinThread, unpinThread } = await import("@/services/db/threads");
-        const { useToastStore } = await import("@/stores/toastStore");
         if (newPinned) {
           await pinThread(thread.accountId, thread.id);
           useToastStore.getState().showToast?.({
@@ -334,10 +331,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     if (direction === "exit") {
       if (isDraft || activeLabel === "drafts") {
         try {
-          const { deleteThread } = await import("@/services/db/threads");
           await deleteThread(thread.accountId, thread.id);
           useThreadStore.getState().removeThreads?.([thread.id]);
-          const { useToastStore } = await import("@/stores/toastStore");
           useToastStore.getState().showToast({
             message: "Draft discarded",
             icon: <Trash2 size={15} className="text-red-500 shrink-0" aria-hidden="true" />,
@@ -350,7 +345,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         }
       } else if (activeLabel === "trash") {
         try {
-          const { permanentDeleteThread } = await import("@/services/emailActions");
           await permanentDeleteThread(thread.accountId, thread.id, []);
         } catch (err) {
           console.error("Failed to delete permanently on swipe:", err);
@@ -358,7 +352,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         }
       } else {
         try {
-          const { archiveThread } = await import("@/services/emailActions");
           await archiveThread(thread.accountId, thread.id, []);
         } catch (err) {
           console.error("Failed to archive on swipe:", err);
@@ -368,7 +361,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     } else {
       resetSwipe();
       try {
-        const { starThread } = await import("@/services/emailActions");
         await starThread(thread.accountId, thread.id, [], !thread.isStarred);
       } catch (err) {
         console.error("Failed to star on swipe:", err);

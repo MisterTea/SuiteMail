@@ -2,6 +2,9 @@ import { getDb } from "../db/connection";
 import { platformOpenUrl as openUrl, platformFetch as appFetch } from "@/platform";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
 import { normalizeEmail } from "@/utils/emailUtils";
+import { getGmailClient } from "../gmail/tokenManager";
+import { getAccount } from "../db/accounts";
+import { buildRawEmail } from "../../utils/emailBuilder";
 
 export interface ParsedUnsubscribe {
   httpUrl: string | null;
@@ -74,7 +77,6 @@ export async function executeUnsubscribe(
   // Method 2: mailto via Gmail API
   if (!success && parsed.mailtoAddress) {
     try {
-      const { getGmailClient } = await import("../gmail/tokenManager");
       const client = await getGmailClient(accountId);
       if (client) {
         const to = parsed.mailtoAddress.split("?")[0] ?? parsed.mailtoAddress;
@@ -82,9 +84,7 @@ export async function executeUnsubscribe(
         const subjectMatch = parsed.mailtoAddress.match(/subject=([^&]+)/i);
         const subject = subjectMatch ? decodeURIComponent(subjectMatch[1]!) : "unsubscribe";
 
-        const { getAccount } = await import("../db/accounts");
         const account = await getAccount(accountId);
-        const { buildRawEmail } = await import("../../utils/emailBuilder");
         const raw = buildRawEmail({
           from: account?.email ?? "",
           to: [to],

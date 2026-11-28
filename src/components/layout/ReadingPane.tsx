@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useAccountStore } from "@/stores/accountStore";
 import { getThreadById } from "@/services/db/threads";
 import { mapDbThread } from "@/services/db/mapThread";
-import { ThreadView } from "../email/ThreadView";
+import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { EmptyState } from "../ui/EmptyState";
@@ -36,7 +36,7 @@ export function ReadingPane() {
 
   return (
     <div className="flex-1 bg-bg-primary/50 overflow-hidden glass-panel">
-      <ThreadView key={JSON.stringify([selectedThread.accountId, selectedThread.id])} thread={selectedThread} />
+      <ThreadViewLoader key={JSON.stringify([selectedThread.accountId, selectedThread.id])} thread={selectedThread} />
     </div>
   );
 }

@@ -76,7 +76,8 @@ jobs:
           npx electron-builder --linux --x64 --publish never --config.extraMetadata.version="$NEXT_VERSION" --config.directories.output=dist-electron-update
       - name: Install Debian package and validate desktop registration
         run: |
-          sudo apt-get install -y ./dist-electron/*.deb
+          # Reused act runners can already have this version or the upgrade fixture installed.
+          sudo apt-get install -y --reinstall --allow-downgrades ./dist-electron/*.deb
           desktop-file-validate /usr/share/applications/com.suitemail.app.desktop
           test -x /opt/SuiteMail/suitemail
       - name: Exercise both packages and upgrades

@@ -3,6 +3,7 @@ import { askInbox as callAskInbox } from "./aiService";
 import { getActiveProviderName } from "./providerManager";
 import { runPiEmailAgent } from "./piEmailAgent";
 import type { ConsentRequest } from "./consent/types";
+import { searchSimilarMessages } from "./embeddingService";
 
 /**
  * Extract key search terms from a natural language question.
@@ -86,7 +87,6 @@ export async function askMyInbox(
 
   // Hybrid search: augment with vector embeddings if few results or conceptual query
   try {
-    const { searchSimilarMessages } = await import("./embeddingService");
     const semanticResults = await searchSimilarMessages(accountId, question, 8);
     const existingIds = new Set(results.map((r) => r.message_id));
     for (const sem of semanticResults) {

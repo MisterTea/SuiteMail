@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { Sidebar } from "./components/layout/Sidebar";
 import { AddAccount } from "./components/accounts/AddAccount";
-import { Composer } from "./components/composer/Composer";
+import { ComposerLoader } from "./components/composer/ComposerLoader";
 import { UndoSendToast } from "./components/composer/UndoSendToast";
 import { ScheduledSendToast } from "./components/composer/ScheduledSendToast";
 import { CommandPalette } from "./components/search/CommandPalette";
@@ -111,6 +111,7 @@ function useRouterSyncBridge() {
 }
 
 import { useThreadStore } from "./stores/threadStore";
+import { initSettingsSidecarAutoSync } from "./services/imap/settingsSidecarSync";
 
 function toStoreAccounts(dbAccounts: DbAccount[]) {
   return dbAccounts.map((a) => ({
@@ -249,7 +250,6 @@ export default function App() {
 
         // Initialize settings sidecar auto-sync for IMAP accounts
         try {
-          const { initSettingsSidecarAutoSync } = await import("./services/imap/settingsSidecarSync");
           initSettingsSidecarAutoSync();
         } catch (settingsErr) {
           console.warn("[App] Failed to initialize settings sidecar auto-sync:", settingsErr);
@@ -714,7 +714,7 @@ export default function App() {
       )}
 
       <ErrorBoundary name="Composer">
-        <Composer />
+        <ComposerLoader />
       </ErrorBoundary>
       <UndoSendToast />
       <ScheduledSendToast />

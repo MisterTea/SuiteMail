@@ -1,6 +1,6 @@
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import { ImageAllowlistSettings } from "./ImageAllowlistSettings";
-import { isElectron, platformInvoke } from "@/platform";
+import { isElectron, platformInvoke, platformOpenUrl } from "@/platform";
 import { requestMailNotificationPermission } from "@/services/notifications/notificationManager";
 import { SEND_CHECKS } from "../composer/SendChecks";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@/services/ai/androidHostAi";
@@ -24,7 +24,7 @@ import {
 } from "@/services/ai/mailboxAiSettings";
 import { PROVIDER_MODELS } from "@/services/ai/types";
 import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services/ai/llamaServer";
-import { deleteAccount, getAllAccounts } from "@/services/db/accounts";
+import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
 import { triggerSync, forceFullSync, resyncAccount } from "@/services/gmail/syncManager";
 import {
@@ -81,6 +81,10 @@ import type { SidebarNavItem } from "@/stores/uiStore";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/TextField";
 import appIcon from "@/assets/icon.png";
+import { getActiveProviderName, clearProviderClients } from "@/services/ai/providerManager";
+import { testConnection } from "@/services/ai/aiService";
+import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
+import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
 
 type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about";
 
@@ -237,7 +241,6 @@ export function SettingsPage() {
 
       const emulator = await isAndroidEmulator();
       setAndroidEmulator(emulator);
-      const { getActiveProviderName } = await import("@/services/ai/providerManager");
       setAiProvider(await getActiveProviderName());
       const ollamaUrl = await getSetting("ollama_server_url");
       setOllamaServerUrl(await resolveOllamaServerUrl(ollamaUrl));
@@ -1158,7 +1161,6 @@ export function SettingsPage() {
                           setAiProvider(val);
                           setAiTestResult(null);
                           await setSetting("ai_provider", val);
-                          const { clearProviderClients } = await import("@/services/ai/providerManager");
                           clearProviderClients();
                         }}
                         className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
@@ -1219,7 +1221,6 @@ export function SettingsPage() {
                             onClick={async () => {
                               await setSetting("pi_server_url", piServerUrl.trim());
                               await setSetting("pi_model", piModel.trim());
-                              const { clearProviderClients } = await import("@/services/ai/providerManager");
                               clearProviderClients();
                               setAiKeySaved(true);
                               setTimeout(() => setAiKeySaved(false), 2000);
@@ -1233,7 +1234,6 @@ export function SettingsPage() {
                             size="md"
                             onClick={async () => {
                               try {
-                                const { platformInvoke } = await import("@/platform");
                                 await platformInvoke("start_llama_server", {
                                   modelId: piModel,
                                   port: piServerPort(piServerUrl),
@@ -1253,7 +1253,6 @@ export function SettingsPage() {
                               setAiTesting(true);
                               setAiTestResult(null);
                               try {
-                                const { testConnection } = await import("@/services/ai/aiService");
                                 const ok = await testConnection();
                                 setAiTestResult(ok ? "success" : "fail");
                               } catch {
@@ -1307,7 +1306,6 @@ export function SettingsPage() {
                             onClick={async () => {
                               await setSetting("ollama_server_url", ollamaServerUrl.trim());
                               await setSetting("ollama_model", ollamaModel.trim());
-                              const { clearProviderClients } = await import("@/services/ai/providerManager");
                               clearProviderClients();
                               setAiKeySaved(true);
                               setTimeout(() => setAiKeySaved(false), 2000);
@@ -1323,7 +1321,6 @@ export function SettingsPage() {
                               setAiTesting(true);
                               setAiTestResult(null);
                               try {
-                                const { testConnection } = await import("@/services/ai/aiService");
                                 const ok = await testConnection();
                                 setAiTestResult(ok ? "success" : "fail");
                               } catch {
@@ -1398,7 +1395,6 @@ export function SettingsPage() {
                               else if (aiProvider === "copilot") setCopilotModel(val);
                               else setGeminiModel(val);
                               await setSetting(modelSettingMap[aiProvider], val);
-                              const { clearProviderClients } = await import("@/services/ai/providerManager");
                               clearProviderClients();
                             }}
                             className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
@@ -1426,7 +1422,6 @@ export function SettingsPage() {
                                 : geminiApiKey.trim();
                               if (keyValue) {
                                 await setSecureSetting(keySettingMap[aiProvider], keyValue);
-                                const { clearProviderClients } = await import("@/services/ai/providerManager");
                                 clearProviderClients();
                               }
                               setAiKeySaved(true);
@@ -1448,7 +1443,6 @@ export function SettingsPage() {
                               setAiTesting(true);
                               setAiTestResult(null);
                               try {
-                                const { testConnection } = await import("@/services/ai/aiService");
                                 const ok = await testConnection();
                                 setAiTestResult(ok ? "success" : "fail");
                               } catch {
@@ -1820,7 +1814,6 @@ function DeveloperTab() {
       setPlatformLabel(/android/i.test(ua) ? "Android" : isMac ? "macOS" : isWin ? "Windows" : isLinux ? "Linux" : "Desktop");
 
       // Check if there's already a known update
-      const { getAvailableUpdate } = await import("@/services/updateManager");
       const existing = getAvailableUpdate();
       if (existing) setUpdateVersion(existing.version);
     }
@@ -1833,7 +1826,6 @@ function DeveloperTab() {
     setUpdateCheckDone(false);
     setUpdateVersion(null);
     try {
-      const { checkForUpdateNow } = await import("@/services/updateManager");
       const result = await checkForUpdateNow();
       if (result) {
         setUpdateVersion(result.version);
@@ -1852,7 +1844,6 @@ function DeveloperTab() {
     setInstallingUpdate(true);
     setUpdateError(null);
     try {
-      const { installUpdate } = await import("@/services/updateManager");
       await installUpdate();
     } catch (err) {
       console.error("Update install failed:", err);
@@ -1925,7 +1916,6 @@ function DeveloperTab() {
             variant="secondary"
             size="md"
             onClick={async () => {
-              const { platformInvoke } = await import("@/platform");
               await platformInvoke("open_devtools");
             }}
             className="bg-bg-tertiary text-text-primary border border-border-primary"
@@ -1946,7 +1936,6 @@ function AboutTab() {
   }, []);
 
   const openExternal = async (url: string) => {
-    const { platformOpenUrl } = await import("@/platform");
     await platformOpenUrl(url);
   };
 
@@ -2182,15 +2171,13 @@ function ShortcutsTab() {
 
 function ImapCalDavSection({ accountId }: { accountId: string }) {
   const accounts = useAccountStore((s) => s.accounts);
-  const [account, setAccount] = useState<import("@/services/db/accounts").DbAccount | null>(null);
+  const [account, setAccount] = useState<DbAccount | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setAccount(null);
-    import("@/services/db/accounts").then(({ getAccount }) => {
-      getAccount(accountId).then((loaded) => {
-        if (!cancelled) setAccount(loaded);
-      });
+    void getAccount(accountId).then((loaded) => {
+      if (!cancelled) setAccount(loaded);
     });
     return () => { cancelled = true; };
   }, [accountId]);
@@ -2204,15 +2191,13 @@ function ImapCalDavSection({ accountId }: { accountId: string }) {
     <Section title="Calendar (CalDAV)">
       <CalDavSettingsInline key={account.id} account={account} onSaved={() => {
         // Reload account
-        import("@/services/db/accounts").then(({ getAccount }) => {
-          getAccount(account.id).then(setAccount);
-        });
+        void getAccount(account.id).then(setAccount);
       }} />
     </Section>
   );
 }
 
-function CalDavSettingsInline({ account, onSaved }: { account: import("@/services/db/accounts").DbAccount; onSaved: () => void }) {
+function CalDavSettingsInline({ account, onSaved }: { account: DbAccount; onSaved: () => void }) {
   const [CalDav, setCalDav] = useState<typeof import("@/components/settings/CalDavSettings").CalDavSettings | null>(null);
 
   useEffect(() => {
@@ -2565,8 +2550,7 @@ function BundleSettings({ accountId }: { accountId: string }) {
   useEffect(() => {
     if (!accountId) return;
     let active = true;
-    import("@/services/db/bundleRules").then(async ({ getBundleRules }) => {
-      const dbRules = await getBundleRules(accountId);
+    void getBundleRules(accountId).then((dbRules) => {
       if (!active) return;
       const map: typeof rules = {};
       for (const r of dbRules) {
@@ -2594,7 +2578,6 @@ function BundleSettings({ accountId }: { accountId: string }) {
     const current = rules[category] ?? { bundled: false, delivery: false, days: [6], hour: 9, minute: 0 };
     const merged = { ...current, ...update };
     setRules((prev) => ({ ...prev, [category]: merged }));
-    const { setBundleRule } = await import("@/services/db/bundleRules");
     await setBundleRule(
       accountId,
       category,

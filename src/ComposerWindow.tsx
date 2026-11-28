@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Composer } from "./components/composer/Composer";
+import { ComposerLoader } from "./components/composer/ComposerLoader";
 import { UndoSendToast } from "./components/composer/UndoSendToast";
 import { useAccountStore } from "./stores/accountStore";
 import { useComposerStore } from "./stores/composerStore";
@@ -188,7 +188,7 @@ export default function ComposerWindow() {
 
   return (
     <div className="flex flex-col h-screen bg-bg-primary text-text-primary">
-      <Composer />
+      <ComposerLoader />
       <UndoSendToast />
     </div>
   );

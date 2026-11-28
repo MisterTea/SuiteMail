@@ -7,7 +7,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread } from "@/services/emailActions";
 import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
-import { snoozeThread } from "@/services/snooze/snoozeManager";
+import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { useToastStore } from "@/stores/toastStore";
+import { insertFilter } from "@/services/db/filters";
 
 interface ActionBarProps {
   thread: Thread;
@@ -190,7 +191,6 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
         onClick: async () => {
           try {
             useToastStore.getState().dismissToast();
-            const { unsnoozeThread } = await import("@/services/snooze/snoozeManager");
             await unsnoozeThread(activeAccountId, thread.id);
           } catch (err) {
             console.error("Failed to undo snooze:", err);
@@ -238,7 +238,6 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       if (result.success) {
         setUnsubscribeStatus("done");
         try {
-          const { insertFilter } = await import("@/services/db/filters");
           if (unsubscribeMessage.from_address && !androidMobile) {
             await insertFilter({
               accountId: activeAccountId,

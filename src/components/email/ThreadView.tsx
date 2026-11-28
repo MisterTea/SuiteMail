@@ -29,6 +29,7 @@ import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { MessageSkeleton } from "@/components/ui/Skeleton";
 import { RawMessageModal } from "./RawMessageModal";
 import { exportThreadToFile } from "@/utils/mailboxExport";
+import { translateEmail } from "@/services/ai/aiService";
 
 interface ThreadViewProps {
   thread: Thread;
@@ -308,7 +309,6 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
     setTranslations((current) => ({ ...current, [id]: { status: "translating" } }));
     try {
-      const { translateEmail } = await import("@/services/ai/aiService");
       const text = await translateEmail(body_text || snippet || "", "English");
       setTranslations((current) => ({ ...current, [id]: { status: "ready", text, visible: true } }));
     } catch (error) {

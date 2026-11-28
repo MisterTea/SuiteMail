@@ -1,4 +1,5 @@
 import { getDb } from "./connection";
+import { getGmailClient } from "@/services/gmail/tokenManager";
 
 export interface DbLabel {
   id: string;
@@ -113,7 +114,6 @@ export async function ensureLabelOrFolder(
   let newId = `label_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
   try {
-    const { getGmailClient } = await import("@/services/gmail/tokenManager");
     const client = await getGmailClient(accountId);
     if (client) {
       const remote = await client.createLabel(trimmed);

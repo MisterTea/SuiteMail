@@ -23,6 +23,7 @@ import {
 } from "./consent/types";
 import { requestAgentConsent } from "./consent/consentStore";
 import { buildConsentRequest } from "./consent/agentConsentHelper";
+import { searchSimilarMessages } from "./embeddingService";
 
 export { isMutableTool, MUTABLE_TOOLS };
 
@@ -527,7 +528,6 @@ export async function executePiEmailTool(
         return { text: "Error: concept is required for semantic search." };
       }
       const limit = Math.min(Math.max(1, typeof args.limit === "number" ? args.limit : 5), 15);
-      const { searchSimilarMessages } = await import("./embeddingService");
       const results = await searchSimilarMessages(accountId, concept, limit);
 
       if (results.length === 0) {
