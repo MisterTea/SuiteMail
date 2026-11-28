@@ -9,6 +9,7 @@ vi.mock("./sync", () => ({
   initialSync: vi.fn(),
   deltaSync: vi.fn(),
   backfillBodies: vi.fn().mockResolvedValue(0),
+  filterUnfilteredThreads: vi.fn().mockResolvedValue(0),
   BODY_PREFETCH_DAYS: 30,
 }));
 vi.mock("../db/accounts", () => ({

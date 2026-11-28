@@ -4,6 +4,7 @@ import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { base64Encode } from "@/utils/crypto";
 import type { PlatformBridge } from "./index";
 import { installMobileViewport } from "./mobileViewport";
+import { installConsoleForwarding, type LogEntry } from "./iosLog";
 
 interface IOSBridge {
   invoke(options: { command: string; args: Record<string, unknown> }): Promise<{ value: unknown }>;
@@ -14,6 +15,7 @@ interface IOSBridge {
   googleRequest(options: { account: string; url: string; method?: string; headers: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   backgroundMail(options: { action: "discard"; account: string }): Promise<void>;
   backgroundMail(options: { action: "sendScheduled" }): Promise<{ sent: number; failed: number }>;
+  log(options: { entries: LogEntry[] }): Promise<void>;
 }
 
 export const iosNative = registerPlugin<IOSBridge>("SuiteMailIOS");
@@ -27,6 +29,8 @@ export function iosBytes(data: string): Uint8Array<ArrayBuffer> {
 }
 
 if (isIOS()) {
+  installConsoleForwarding((entries) => iosNative.log({ entries }));
+  console.info("[app] SuiteMail iOS web layer started");
   document.documentElement.classList.add("ios-app", "native-phone");
   installMobileViewport();
 

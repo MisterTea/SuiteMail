@@ -174,7 +174,7 @@ final class BackgroundMail {
                 try? await Task.sleep(nanoseconds: UInt64(max(0, delay - elapsed) * 1_000_000_000))
                 elapsed = delay
                 guard !foreground else { break }
-                NSLog("SuiteMail debug background refresh at +%.0fs", delay)
+                AppLog.write(level: "info", category: "background", message: String(format: "SuiteMail debug background refresh at +%.0fs", delay))
                 try? await refreshWork()
             }
             UIApplication.shared.endBackgroundTask(assertion)
@@ -525,7 +525,7 @@ final class BackgroundMail {
                 }
             }
         } catch {
-            NSLog("SuiteMail scheduled send run failed: %@", error.localizedDescription)
+            AppLog.write(level: "error", category: "background", message: String(format: "SuiteMail scheduled send run failed: %@", error.localizedDescription))
         }
         return result
     }
@@ -587,7 +587,7 @@ final class BackgroundMail {
             await setStatus(id, "pending") // Gmail never saw it: safe to try again later.
             return nil
         } catch {
-            NSLog("SuiteMail scheduled email %@ failed: %@", id, error.localizedDescription)
+            AppLog.write(level: "error", category: "background", message: String(format: "SuiteMail scheduled email %@ failed: %@", id, error.localizedDescription))
             await setStatus(id, "failed")
             return false
         }

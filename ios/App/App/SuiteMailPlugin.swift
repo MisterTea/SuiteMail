@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import OSLog
 import QuickLook
 import Security
 import SuiteMailCore
@@ -63,6 +64,71 @@ enum MailStorage {
     }
 }
 
+/// App log: os_log under subsystem com.suitemail.app (read with `log stream`, see docs/ios.md) plus a rotating
+/// file at Library/Logs/suitemail.log (5 MB, current + 2 old). Callers must not pass tokens or message bodies.
+enum AppLog {
+    static let subsystem = "com.suitemail.app"
+    private static let queue = DispatchQueue(label: "com.suitemail.app.log")
+    private static let maxBytes: UInt64 = 5 * 1024 * 1024
+    private static let keep = 3
+    private static var loggers: [String: Logger] = [:]
+    private static var handle: FileHandle?
+    private static var size: UInt64 = 0
+    private static let stamp: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    static var fileURL: URL? {
+        try? FileManager.default.url(for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("Logs", isDirectory: true).appendingPathComponent("suitemail.log")
+    }
+
+    static func write(level: String, category: String, message: String) {
+        let category = String(category.prefix(32))
+        let message = message.count > 4000 ? String(message.prefix(4000)) + "…" : message
+        let date = Date()
+        queue.async {
+            let logger = loggers[category] ?? Logger(subsystem: subsystem, category: category)
+            loggers[category] = logger
+            switch level {
+            case "error": logger.error("\(message, privacy: .public)")
+            case "warn": logger.warning("\(message, privacy: .public)")
+            case "debug": logger.debug("\(message, privacy: .public)")
+            default: logger.notice("\(message, privacy: .public)")
+            }
+            append("\(stamp.string(from: date)) \(level.uppercased()) [\(category)] \(message)\n")
+        }
+    }
+
+    private static func append(_ line: String) {
+        guard let url = fileURL, let data = line.data(using: .utf8) else { return }
+        if handle == nil {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            handle = try? FileHandle(forWritingTo: url)
+            size = (try? handle?.seekToEnd()) ?? 0
+        }
+        if size + UInt64(data.count) > maxBytes {
+            try? handle?.close()
+            handle = nil
+            let manager = FileManager.default
+            for index in stride(from: keep - 1, through: 1, by: -1) {
+                let older = url.appendingPathExtension("\(index)")
+                let newer = index == 1 ? url : url.appendingPathExtension("\(index - 1)")
+                try? manager.removeItem(at: older)
+                try? manager.moveItem(at: newer, to: older)
+            }
+            manager.createFile(atPath: url.path, contents: nil)
+            handle = try? FileHandle(forWritingTo: url)
+            size = 0
+        }
+        try? handle?.write(contentsOf: data)
+        size += UInt64(data.count)
+    }
+}
+
 enum MailCore {
     // Accessed exclusively from this queue.
     static let database = DispatchQueue(label: "com.suitemail.app.database")
@@ -107,7 +173,17 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "backgroundMail", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "getPendingNotificationActions", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "acknowledgeNotificationAction", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise)!,
     ]
+
+    /// JS console output (already redacted in src/platform/iosLog.ts), batched to keep bridge traffic low.
+    @objc func log(_ call: CAPPluginCall) {
+        for case let entry as [String: Any] in call.getArray("entries") ?? [] {
+            AppLog.write(level: entry["level"] as? String ?? "info", category: entry["category"] as? String ?? "app",
+                         message: entry["message"] as? String ?? "")
+        }
+        call.resolve()
+    }
 
     @objc func invoke(_ call: CAPPluginCall) {
         guard let command = call.getString("command") else { call.reject("Missing command."); return }

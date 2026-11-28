@@ -37,7 +37,9 @@
     "ios:test-actions": "bash scripts/ios-test-notification-actions.sh",
     "test:ios-rules": "swiftc -o /tmp/suitemail-ios-rules-tests ios/App/App/NotificationActionRules.swift scripts/ios-rules-tests/main.swift && /tmp/suitemail-ios-rules-tests",
     "dev:ios": "npm run build:ios && cap open ios",
-    "run:ios-mac": "bash scripts/run-ios-mac.sh"
+    "run:ios-mac": "bash scripts/run-ios-mac.sh",
+    "logs:ios-mac": "bash scripts/ios-logs.sh mac",
+    "logs:ios-sim": "bash scripts/ios-logs.sh sim"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

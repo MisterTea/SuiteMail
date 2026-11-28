@@ -51,6 +51,19 @@ export async function getThreadsForAccount(
   );
 }
 
+/** Threads that have messages but were never run through client-side filters (hidden from mail lists), newest first. */
+export async function getUnfilteredThreadIds(accountId: string, limit = 200): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.select<{ id: string }[]>(
+    `SELECT t.id FROM threads t
+     WHERE t.account_id = $1 AND t.is_filtered = 0
+       AND EXISTS (SELECT 1 FROM messages m WHERE m.account_id = t.account_id AND m.thread_id = t.id)
+     ORDER BY t.last_message_at DESC LIMIT $2`,
+    [accountId, limit],
+  );
+  return rows.map((row) => row.id);
+}
+
 export async function getThreadsForCategory(
   accountId: string,
   category: string,

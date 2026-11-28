@@ -316,7 +316,10 @@ export class GmailClient {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
-      if (!response.ok) throw new GmailApiError(response.status, await response.text());
+      if (!response.ok) {
+        console.warn(`[gmail] Batch request of ${pending.length} calls failed with HTTP ${response.status}`);
+        throw new GmailApiError(response.status, await response.text());
+      }
       const parsed = parseBatchResponse(response.headers.get("Content-Type") ?? "", await response.text());
       const retry: number[] = [];
       let unauthorized = false;
@@ -329,6 +332,10 @@ export class GmailClient {
         results[i] = item.status >= 200 && item.status < 300
           ? { status: item.status, body: parseJson(item.body) as T }
           : { status: item.status, error: new GmailApiError(item.status, item.body) };
+      }
+      const failed = pending.filter((i) => results[i]?.error && results[i]!.status !== 404).map((i) => results[i]!.status);
+      if (failed.length || retry.length) {
+        console.warn(`[gmail] Batch of ${pending.length} calls: ${parsed.size} parsed, ${failed.length} failed (${[...new Set(failed)].join(",") || "-"}), ${retry.length} to retry`);
       }
       if (!retry.length) return;
       attempt++;

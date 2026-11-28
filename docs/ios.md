@@ -55,6 +55,28 @@ The iOS client is public and needs no OAuth client secret. Google sign-in uses t
 - Drafts created on iOS are saved on the device. They appear under **On this device** in Drafts and survive app relaunch. When delivery is uncertain, check Sent before retrying.
 - The picker uses the iOS Files interface. Supported attachments open in Quick Look, and export uses the iOS share sheet.
 
+## Logs
+
+The app writes JS console output (sync, Gmail client, quota, notifications, errors) and native messages to two places:
+
+- **os_log**, subsystem `com.suitemail.app`, categories `sync`, `gmail`, `quota`, `notifications`, `background`, `imap`, `db`, `app`. No permissions are needed to read it.
+- **A rotating file** in the app container: `Library/Logs/suitemail.log` (5 MB, plus `suitemail.log.1` and `.2`).
+  - Simulator: `$(xcrun simctl get_app_container booted com.suitemail.app data)/Library/Logs/suitemail.log`
+  - Mac (Designed for iPad): `~/Library/Containers/<UUID>/Data/Library/Logs/suitemail.log`. macOS blocks other apps from reading app containers, so the terminal needs Full Disk Access to read it. Use os_log instead when it doesn't have that access.
+
+Tokens, `Authorization` headers, client secrets and message bodies are redacted in the web view before anything is logged (`src/platform/iosLog.ts`). Each entry is capped at 2,000 characters.
+
+```sh
+npm run logs:ios-mac                        # live stream from the app on this Mac
+npm run logs:ios-sim                        # live stream from the booted Simulator
+npm run logs:ios-mac -- --last 30m          # history instead of a live stream
+npm run logs:ios-mac -- --category sync     # one category
+npm run logs:ios-mac -- --file              # print the log file (current + rotated)
+npm run logs:ios-sim -- --file
+```
+
+The raw command is `log stream --style compact --predicate 'subsystem == "com.suitemail.app"'`. For the Simulator, prefix it with `xcrun simctl spawn booted`.
+
 ## Device and TestFlight verification
 
 Install a signed build on an iPad with iPadOS 26 or later. Exercise Gmail sign-in and reconnect, outgoing IMAP/SMTP, account isolation and removal, Files and sharing, VoiceOver, and the background launch and expiration paths. Open and lock the device between sync attempts. Repeat the core flows with two Gmail accounts and a password-based IMAP account.

@@ -1,8 +1,8 @@
 import { GmailClient, type GmailMessage, type GmailThread } from "./client";
 import { parseGmailMessage, type ParsedMessage } from "./messageParser";
 import { upsertLabel } from "../db/labels";
-import { deleteThread, upsertThread, setThreadLabels, getThreadLabelIds, getThreadById } from "../db/threads";
-import { upsertMessage, getThreadMessageStates, setMessageFlags, deleteThreadMessagesExcept, getThreadsMissingBodies } from "../db/messages";
+import { deleteThread, upsertThread, setThreadLabels, getThreadLabelIds, getThreadById, getUnfilteredThreadIds } from "../db/threads";
+import { upsertMessage, getThreadMessageStates, setMessageFlags, deleteThreadMessagesExcept, getThreadsMissingBodies, getMessagesForThread } from "../db/messages";
 import { upsertAttachment } from "../db/attachments";
 import { updateAccountSyncState } from "../db/accounts";
 import { deleteEmbeddingsForMessages } from "../db/embeddings";
@@ -148,10 +148,15 @@ async function storeMessages(accountId: string, parsedMessages: ParsedMessage[],
   }));
 }
 
-async function applyFiltersOnce(accountId: string, threadId: string, messages: ParsedMessage[]): Promise<void> {
+/**
+ * Run client-side filters on a thread once, then mark it filtered. Mail lists only show filtered threads,
+ * so this must also run for threads stored from metadata: those get the filters that don't need a body now,
+ * and storeThreadBodies runs the body filters when the body arrives.
+ */
+async function applyFiltersOnce(accountId: string, threadId: string, messages: ParsedMessage[], mode: StoreMode = "full"): Promise<void> {
   try {
     if (!(await isEmailFiltered(accountId, threadId))) {
-      await applyFiltersToMessages(accountId, messages);
+      await applyFiltersToMessages(accountId, messages, mode === "metadata" ? "withoutBody" : "all");
       await markEmailFiltered(accountId, threadId, true);
     }
   } catch (err) {
@@ -200,8 +205,8 @@ async function processAndStoreThread(
   // The server copy is authoritative: drop local messages that were deleted remotely.
   await deleteThreadMessagesExcept(accountId, thread.id, parsedMessages.map((m) => m.id));
 
-  // Client-side filters may match on bodies, so they wait until the full message is stored.
-  if (mode === "full") await applyFiltersOnce(accountId, thread.id, parsedMessages);
+  // Body filters for metadata-only messages run later, in storeThreadBodies.
+  await applyFiltersOnce(accountId, thread.id, parsedMessages, mode);
 }
 
 /**
@@ -264,6 +269,7 @@ export async function initialSync(
     const response = await client.listThreads({maxResults:LIST_PAGE_SIZE,pageToken:checkpoint.pageToken,q:checkpoint.query});
     const stubs = response.threads || [];
     checkpoint.total = Math.max(checkpoint.total, checkpoint.completed+stubs.length, response.resultSizeEstimate || 0);
+    console.info(`[sync] Initial listing for ${accountId}: page of ${stubs.length} threads, ${checkpoint.completed}/${checkpoint.total} stored so far`);
     onProgress?.({phase:"messages",current:checkpoint.completed,total:checkpoint.total});
     const stored = new Set(checkpoint.storedIds);
     const remaining = stubs.filter((stub) => !stored.has(stub.id));
@@ -300,6 +306,7 @@ export async function initialSync(
   }
   await updateAccountSyncState(accountId,checkpoint.historyId);
   await setSetting(key,"",{skipNotify:true});
+  console.info(`[sync] Initial listing for ${accountId} complete: ${checkpoint.completed} threads`);
   onProgress?.({
     phase: "done",
     current: checkpoint.completed,
@@ -324,12 +331,22 @@ export async function storeThreadBodies(client: GmailClient, accountId: string, 
       continue;
     }
     const before = await getThreadMessageStates(accountId, threadId);
+    const wasFiltered = await isEmailFiltered(accountId, threadId);
     const parsed = thread.messages.map((m) => parseForStorage(m, "full"));
     if ((await getPendingOpsForResource(accountId, threadId)).length > 0) {
       // Keep queued local label edits: only fill in the bodies.
       await storeMessages(accountId, parsed, "full");
     } else {
       await processAndStoreThread(thread, accountId, parsed, client, autoArchiveCategories, "full");
+    }
+    if (wasFiltered) {
+      // Filtered from metadata: the filters that match on bodies haven't seen these messages yet.
+      const metadataOnly = new Set(before.filter((m) => !m.body_cached).map((m) => m.id));
+      const hydrated = parsed.filter((m) => metadataOnly.has(m.id));
+      if (hydrated.length) {
+        await applyFiltersToMessages(accountId, hydrated, "bodyOnly").catch((err) =>
+          console.error(`Failed to apply body filters to thread ${threadId}:`, err));
+      }
     }
     // Embeddings built from the snippet alone are rebuilt from the full body.
     await deleteEmbeddingsForMessages(accountId, before.filter((m) => !m.body_cached).map((m) => m.id)).catch(() => {});
@@ -359,6 +376,46 @@ export async function backfillBodies(
     total += await storeThreadBodies(client, accountId, threadIds);
   }
   return total;
+}
+
+/**
+ * Filter threads that were stored but never filtered, so they show up in mail lists: threads from builds
+ * that skipped filtering for metadata-only mail, native background downloads, and failed filter runs.
+ * Returns the number of threads marked filtered.
+ */
+export async function filterUnfilteredThreads(accountId: string, options: BackfillLimits & { batchSize?: number } = {}): Promise<number> {
+  let marked = 0;
+  const attempted = new Set<string>();
+  while (!shouldStop(options)) {
+    const ids = (await getUnfilteredThreadIds(accountId, options.batchSize ?? 200)).filter((id) => !attempted.has(id));
+    if (!ids.length) break;
+    for (const threadId of ids) {
+      if (shouldStop(options)) break;
+      attempted.add(threadId);
+      if (await isEmailFiltered(accountId, threadId)) {
+        // Filtered per its metadata doc, but the thread row was never updated: just sync the row.
+        await markEmailFiltered(accountId, threadId, true);
+        marked++;
+        continue;
+      }
+      const thread = await getThreadById(accountId, threadId);
+      const rows = await getMessagesForThread(accountId, threadId);
+      if (!rows.length) continue;
+      const messages: ParsedMessage[] = rows.map((m) => ({
+        id: m.id, threadId, fromAddress: m.from_address, fromName: m.from_name, toAddresses: m.to_addresses,
+        ccAddresses: m.cc_addresses, bccAddresses: m.bcc_addresses, replyTo: m.reply_to, subject: m.subject,
+        snippet: m.snippet ?? "", date: m.date, isRead: Boolean(m.is_read), isStarred: Boolean(m.is_starred),
+        bodyHtml: m.body_html, bodyText: m.body_text, rawSize: m.raw_size ?? 0, internalDate: m.internal_date ?? m.date,
+        labelIds: [], hasAttachments: Boolean(thread?.has_attachments), attachments: [],
+        listUnsubscribe: m.list_unsubscribe, listUnsubscribePost: m.list_unsubscribe_post, authResults: m.auth_results,
+      }));
+      await applyFiltersOnce(accountId, threadId, messages, rows.every((m) => m.body_cached) ? "full" : "metadata");
+      if (await isEmailFiltered(accountId, threadId)) marked++;
+    }
+    if (marked) window.dispatchEvent(new Event("suitemail-sync-progress"));
+  }
+  if (attempted.size) console.info(`[sync] Filtered ${marked}/${attempted.size} stored threads for ${accountId}`);
+  return marked;
 }
 
 interface MessageChange {

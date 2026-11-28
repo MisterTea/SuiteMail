@@ -7,7 +7,7 @@ import { getSetting, setSetting } from "../db/settings";
 import { upsertMessage, getThreadMessageStates, setMessageFlags, getThreadsMissingBodies, deleteThreadMessagesExcept, type MessageState } from "../db/messages";
 import { updateAccountSyncState } from "../db/accounts";
 import { deleteEmbeddingsForMessages } from "../db/embeddings";
-import { applyFiltersToMessages } from "../filters/filterEngine";
+import { applyFiltersToMessages, markEmailFiltered } from "../filters/filterEngine";
 
 vi.mock("../db/labels",()=>({upsertLabel:vi.fn()}));
 vi.mock("@/services/ai/embeddingIndexer",()=>({indexBatchForAccount:vi.fn()}));
@@ -284,7 +284,7 @@ describe("deltaSync incremental changes", () => {
     expect(upsertMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "m3", bodyCached: true }));
     expect(setThreadLabels).toHaveBeenCalledWith("account-1", "T", expect.arrayContaining(["Label_1", "INBOX", "UNREAD"]));
     expect(upsertThread).toHaveBeenCalledWith(expect.objectContaining({ id: "T", messageCount: 3, isRead: false }));
-    expect(applyFiltersToMessages).toHaveBeenCalledWith("account-1", [expect.objectContaining({ id: "m3" })]);
+    expect(applyFiltersToMessages).toHaveBeenCalledWith("account-1", [expect.objectContaining({ id: "m3" })], "all");
     expect(onMessagesStored).toHaveBeenCalledExactlyOnceWith(1);
   });
 
@@ -359,13 +359,15 @@ describe("initialSync streaming and recovery",()=>{
   expect(progress).toHaveBeenLastCalledWith({phase:"done",current:2,total:2});
   expect(event).toHaveBeenCalledWith(expect.objectContaining({type:"suitemail-sync-progress"}));event.mockRestore();
  });
- it("downloads headers in batched format=metadata requests and defers bodies and filters",async()=>{
+ it("downloads headers in batched format=metadata requests, defers bodies and body filters, and marks threads filtered",async()=>{
   const c=client();vi.mocked(c.listThreads).mockResolvedValue({threads:Array.from({length:30},(_,i)=>({id:`t${i}`,snippet:"",historyId:""}))});
   await initialSync(c,"meta");
   expect(vi.mocked(c.getThreads).mock.calls.map(([ids,format])=>[ids.length,format])).toEqual([[25,"metadata"],[5,"metadata"]]);
   expect(c.getThread).not.toHaveBeenCalled();
   expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({id:"m-t0",bodyHtml:null,bodyText:null,bodyCached:false}));
-  expect(applyFiltersToMessages).not.toHaveBeenCalled();
+  // Regression: mail lists only show filtered threads, so metadata-only threads must be marked filtered now.
+  expect(applyFiltersToMessages).toHaveBeenCalledWith("meta",[expect.objectContaining({id:"m-t0"})],"withoutBody");
+  expect(markEmailFiltered).toHaveBeenCalledWith("meta","t0",true);
  });
  it("reports saved messages and skips threads that disappeared before fetching", async () => {
   const c = client();

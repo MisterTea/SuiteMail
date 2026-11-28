@@ -175,7 +175,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let request = notification.request
         let content = request.content
         guard let context = NotificationActionRules.context(from: content.userInfo) else {
-            NSLog("SuiteMail notification action %@ ignored: notification has no mail context", action.rawValue)
+            AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail notification action %@ ignored: notification has no mail context", action.rawValue))
             done()
             return
         }
@@ -187,17 +187,17 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
             title: content.title, subtitle: content.subtitle.isEmpty ? nil : content.subtitle,
             body: content.body, created: Date(), inFlightUntil: nil)
         if action == .reply && item.replyText == nil {
-            NSLog("SuiteMail notification action reply ignored: empty text")
+            AppLog.write(level: "info", category: "notifications", message: "SuiteMail notification action reply ignored: empty text")
             Task { _ = await complete(item, .failed, viaJS: false) }
             done()
             return
         }
         let foreground = BackgroundMail.shared.isForeground
-        NSLog("SuiteMail notification action %@ thread=%@ account=%@ foreground=%d", action.rawValue, context.threadId, context.accountId, foreground ? 1 : 0)
+        AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail notification action %@ thread=%@ account=%@ foreground=%d", action.rawValue, context.threadId, context.accountId, foreground ? 1 : 0))
         store.add(item)
         if foreground, let plugin {
             _ = store.claim([item.id], for: Self.jsClaimSeconds)
-            NSLog("SuiteMail notification action %@ handed to the app's JS handler", action.rawValue)
+            AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail notification action %@ handed to the app's JS handler", action.rawValue))
             plugin.deliver(Self.jsPayload(item))
             done()
         } else {
@@ -262,7 +262,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     /// Records the result. iOS has no toasts, so feedback is a quiet replacement of the notification itself.
     /// Returns the cleanup that removes a transient confirmation after a few seconds.
     private func complete(_ item: PendingNotificationAction, _ outcome: MailActionOutcome, viaJS: Bool) async -> (() async -> Void)? {
-        NSLog("SuiteMail notification action %@ outcome=%@ via=%@", item.action.rawValue, outcome.rawValue, viaJS ? "js" : "native")
+        AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail notification action %@ outcome=%@ via=%@", item.action.rawValue, outcome.rawValue, viaJS ? "js" : "native"))
         let center = UNUserNotificationCenter.current()
         // A native run that could not start yet (offline, IMAP) stays pending for the retry and the app's own queue.
         if outcome == .queued && !viaJS { store.release(item.id) } else { store.remove(item.id) }
@@ -301,10 +301,10 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let request = UNNotificationRequest(identifier: item.notificationId, content: content, trigger: nil)
         do {
             try await UNUserNotificationCenter.current().add(request)
-            NSLog("SuiteMail notification action feedback posted: %@", content.title)
+            AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail notification action feedback posted: %@", content.title))
         } catch {
             // Usually notification permission was never granted; the action itself still ran.
-            NSLog("SuiteMail notification action feedback not posted: %@", error.localizedDescription)
+            AppLog.write(level: "error", category: "notifications", message: String(format: "SuiteMail notification action feedback not posted: %@", error.localizedDescription))
         }
     }
 
@@ -415,7 +415,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
                     $0.request.content.categoryIdentifier == NotificationActionRules.categoryIdentifier
                         && $0.request.content.userInfo["suitemail_feedback"] == nil
                 }) else { continue }
-                NSLog("SuiteMail debug: simulating notification actions %@ on %@", list, notification.request.identifier)
+                AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail debug: simulating notification actions %@ on %@", list, notification.request.identifier))
                 for action in actions {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                         self.process(action, userText: action == .reply ? reply : nil, notification: notification) {

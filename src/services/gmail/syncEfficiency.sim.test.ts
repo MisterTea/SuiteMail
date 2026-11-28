@@ -154,6 +154,14 @@ describe("Gmail sync efficiency simulation", () => {
       const missingRecent = row<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE account_id = $1 AND body_cached = 0 AND date >= $2", ACCOUNT, recentCutoff).n;
       if (listed && !recentBodies && missingRecent === 0) recentBodies = Date.now();
       const missingAny = row<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE account_id = $1 AND body_cached = 0", ACCOUNT).n;
+      if (cycles === 1) {
+        // Regression: mail stored from metadata (bodies still missing) must already show in the inbox list.
+        const { getThreadsForAccount } = await import("../db/threads");
+        const inbox = row<{ n: number }>("SELECT COUNT(*) AS n FROM thread_labels WHERE account_id = $1 AND label_id = 'INBOX'", ACCOUNT).n;
+        expect(missingAny).toBeGreaterThan(0);
+        expect(inbox).toBeGreaterThan(0);
+        expect((await getThreadsForAccount(ACCOUNT, "INBOX", 10_000, 0)).length).toBe(inbox);
+      }
       if (listed && recentBodies && missingAny === 0) break;
       if (listed && recentBodies && process.env.GMAIL_SYNC_BENCH_RECENT_ONLY) break;
       if (Date.now() < cycleStart + 60_000) vi.setSystemTime(cycleStart + 60_000);
@@ -182,6 +190,14 @@ describe("Gmail sync efficiency simulation", () => {
     await run(triggerSync([ACCOUNT]));
     snapshot("deltaSync", started);
     expect(mismatches()).toEqual([]);
+  }, 120_000);
+
+  it("repairs threads a previous build stored without filtering", async () => {
+    const { triggerSync } = await import("./syncManager");
+    sqlite.prepare("UPDATE threads SET is_filtered = 0 WHERE account_id = ?").run(ACCOUNT);
+    vi.setSystemTime(Date.now() + 60_000);
+    await run(triggerSync([ACCOUNT]));
+    expect(row<{ n: number }>("SELECT COUNT(*) AS n FROM threads WHERE account_id = $1 AND is_filtered = 0", ACCOUNT).n).toBe(0);
   }, 120_000);
 
   it("drains 30 queued archive operations", async () => {

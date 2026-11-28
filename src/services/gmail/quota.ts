@@ -77,6 +77,7 @@ export async function waitForGmailQuota(accountId: string, cost: number): Promis
 
 /** Stop all requests for this account until `delayMs` from now, then resume at the steady rate (no burst). */
 export function pauseGmailQuota(accountId: string, delayMs: number): void {
+  console.warn(`[quota] Gmail rate limited account ${accountId}; pausing requests for ${Math.round(delayMs / 1000)}s`);
   const until = Date.now() + delayMs;
   cooldownUntil.set(accountId, Math.max(until, cooldownUntil.get(accountId) || 0));
   buckets.set(accountId, { tokens: 0, updatedAt: cooldownUntil.get(accountId)! });

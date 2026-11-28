@@ -96,12 +96,19 @@ export function computeFilterActions(actions: FilterActions): FilterResult {
 }
 
 /**
+ * Which filters to run. Mail stored from Gmail metadata has headers but no body yet, so it gets the
+ * "withoutBody" filters first and the "bodyOnly" filters once its body is downloaded; each filter runs once.
+ */
+export type FilterScope = "all" | "withoutBody" | "bodyOnly";
+
+/**
  * Apply all enabled filters to a set of new messages for the given account.
  * Modifies threads via the Gmail API and updates local DB.
  */
 export async function applyFiltersToMessages(
   accountId: string,
   messages: ParsedMessage[],
+  scope: FilterScope = "all",
 ): Promise<void> {
   const filters = await getEnabledFiltersForAccount(accountId);
   if (filters.length === 0) return;
@@ -109,10 +116,10 @@ export async function applyFiltersToMessages(
   // Pre-parse filter JSON once (not per-message) to avoid O(M×F) parse operations
   const parsedFilters = filters.flatMap((filter) => {
     try {
-      return [{
-        criteria: JSON.parse(filter.criteria_json) as FilterCriteria,
-        actions: JSON.parse(filter.actions_json) as FilterActions,
-      }];
+      const criteria = JSON.parse(filter.criteria_json) as FilterCriteria;
+      if (scope === "withoutBody" && criteria.body) return [];
+      if (scope === "bodyOnly" && !criteria.body) return [];
+      return [{ criteria, actions: JSON.parse(filter.actions_json) as FilterActions }];
     } catch {
       return [];
     }

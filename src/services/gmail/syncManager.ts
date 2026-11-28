@@ -2,7 +2,7 @@ import { isIOS } from "@/platform/ios";
 import { notifyNewlySyncedMail } from "../notifications/newMail";
 import { importBackgroundMail } from "./androidBackgroundSync";
 import { getGmailClient } from "./tokenManager";
-import { initialSync, deltaSync, syncInitialChanges, backfillBodies, BODY_PREFETCH_DAYS, type SyncProgress } from "./sync";
+import { initialSync, deltaSync, syncInitialChanges, backfillBodies, filterUnfilteredThreads, BODY_PREFETCH_DAYS, type SyncProgress } from "./sync";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
 import { getSetting, setSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
@@ -87,9 +87,17 @@ async function syncGmailAccount(accountId: string): Promise<void> {
   const deadline = Date.now() + accountBudgetMs;
   // A sync requested meanwhile (user refresh or the next timer tick) takes priority over backfill.
   const shouldStop = () => pendingAccountIds !== null;
+  // Threads stored without client-side filtering are hidden from mail lists; filtering them is local-only,
+  // so it goes before the network-bound backfill uses up the budget.
+  const filterStored = () => filterUnfilteredThreads(accountId, { deadline, shouldStop });
   // Historical backfill runs silently — don't mix older mail into the header's "X messages synced" counter.
-  const backfill = () => initialSync(client, accountId, syncDays, undefined, { deadline, shouldStop });
+  const backfill = async () => {
+    await filterStored();
+    await initialSync(client, accountId, syncDays, undefined, { deadline, shouldStop });
+  };
 
+  const started = Date.now();
+  console.info(`[sync] Gmail ${account.history_id ? "delta" : "initial"} sync for ${accountId} started`);
   if (account.history_id) {
     // Delta sync
     try {
@@ -110,11 +118,14 @@ async function syncGmailAccount(accountId: string): Promise<void> {
     await backfill();
   }
 
+  await filterStored();
+
   // Low priority: bodies for mail stored from metadata, recent mail first. Only once the listing is done.
   if (Date.now() < deadline && (await getAccount(accountId))?.history_id) {
     await backfillBodies(client, accountId, { deadline, shouldStop, sinceMs: Date.now() - BODY_PREFETCH_DAYS * 86_400_000 });
     await backfillBodies(client, accountId, { deadline, shouldStop });
   }
+  console.info(`[sync] Gmail sync for ${accountId} finished in ${Math.round((Date.now() - started) / 100) / 10}s, ${messagesSynced} new messages`);
 }
 
 /**
