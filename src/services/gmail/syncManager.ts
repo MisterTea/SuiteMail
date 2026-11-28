@@ -400,9 +400,21 @@ export async function triggerSync(accountIds: string[]): Promise<void> {
  * This re-downloads all threads from scratch.
  */
 export async function forceFullSync(accountIds: string[]): Promise<void> {
+  let repairedProton = false;
   for (const id of accountIds) {
+    const account = await getAccount(id);
+    if (!repairedProton && account?.imap_host === "supermail-proton-android") {
+      repairedProton = true;
+      try {
+        const { platformInvoke } = await import("@/platform");
+        await platformInvoke("proton_repair");
+      } catch (err) {
+        console.warn("[syncManager] Proton Bridge repair failed before full resync:", err);
+      }
+    }
     await clearAccountHistoryId(id);
     await setSetting(`gmail_initial_sync:${id}`, "", {skipNotify:true});
+    await clearAllFolderSyncStates(id);
   }
   await runSync(accountIds);
 }
@@ -413,6 +425,15 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
  * then runs a fresh initial sync.
  */
 export async function resyncAccount(accountId: string): Promise<void> {
+  const account = await getAccount(accountId);
+  if (account?.imap_host === "supermail-proton-android") {
+    try {
+      const { platformInvoke } = await import("@/platform");
+      await platformInvoke("proton_repair");
+    } catch (err) {
+      console.warn("[syncManager] Proton Bridge repair failed before resync:", err);
+    }
+  }
   await deleteAllThreadsForAccount(accountId);
   await deleteAllMessagesForAccount(accountId);
   await clearAccountHistoryId(accountId);

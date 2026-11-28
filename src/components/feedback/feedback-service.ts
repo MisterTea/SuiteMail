@@ -5,6 +5,7 @@ export interface IssueData {
   type: "bug" | "feature";
   text: string;
   screenshotDataUrl?: string;
+  diagnosticLogs?: string;
 }
 export interface IssueResult {
   success: boolean;
@@ -74,9 +75,12 @@ export async function submitFeedbackIssue(
 ): Promise<IssueResult> {
   const text = data.text.trim();
   if (!text) return { success: false, error: "Please enter a description before submitting." };
+  const fullText = data.diagnosticLogs?.trim()
+    ? `${text}\n\n<details>\n<summary>Recent diagnostic logs</summary>\n\n\`\`\`\n${data.diagnosticLogs.trim()}\n\`\`\`\n</details>`
+    : text;
   return submitBugcatcherReport(BUGCATCHER_URL, {
     type: data.type,
-    text,
+    text: fullText,
     screenshot: data.screenshotDataUrl || undefined,
     context: `SuperMail · ${location.pathname} · ${navigator.userAgent}`,
   }, fetchImpl);

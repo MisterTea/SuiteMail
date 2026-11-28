@@ -14,7 +14,7 @@ export function AndroidBackgroundSyncSettings(){
   },[android]);
   if(!android)return null;
   return <section className="mb-6 space-y-3">
-    <h3 className="font-semibold text-text-primary">Background Gmail sync</h3>
+    <h3 className="font-semibold text-text-primary">Background sync</h3>
     <label className="flex min-h-12 items-center gap-3 text-sm text-text-primary">
       <input type="checkbox" checked={status?.enabled??true} disabled={!status||saving} onChange={async event=>{
         setSaving(true);setError('');try{setStatus(await setBackgroundMailEnabled(event.target.checked));}catch{setError('Could not change background sync.');}finally{setSaving(false);}
@@ -30,7 +30,7 @@ export function AndroidBackgroundSyncSettings(){
       </div>
     )}
     {status?.lastSuccess ? <p className="text-sm text-text-secondary">Last background check: {new Date(status.lastSuccess).toLocaleString()}</p>:null}
-    {status?.lastError&&<p role="status" className="text-sm text-text-secondary">{status.lastError==='reconnect'?'Reconnect your Google account below to resume background checks.':'The last background check could not finish. It will retry when possible.'}</p>}
+    {status?.lastError&&<p role="status" className="text-sm text-text-secondary">{status.lastError==='reconnect'?'Reconnect your account in Mailbox settings to resume background checks.':'The last background check could not finish. It will retry when possible.'}</p>}
     {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
   </section>;
 }

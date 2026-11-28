@@ -6,6 +6,8 @@ import { isEmailFiltered, markEmailFiltered } from "../crdt/metadataCrdt";
 import {
   ensureMetadataDownloadedForEmail,
   pushSidecarMetadata,
+  pushSidecarMetadataBatch,
+  type SidecarPayload,
 } from "../imap/metadataSidecarSync";
 import { buildImapConfig } from "../imap/imapConfigBuilder";
 import type { ImapConfig } from "../imap/electronCommands";
@@ -176,12 +178,62 @@ export async function applyFiltersToMessages(
 // Client-side Filter Operations (Metadata-tracked)
 // ============================================================================
 
+export type PreparedFilterBatch = ((
+  threadId: string,
+  messages: ParsedMessage | ParsedMessage[],
+) => Promise<{ filtered: boolean }>) & {
+  flush: () => Promise<void>;
+};
+
 /** Prepare one batch against freshly downloaded rules and metadata. Failures defer filtering. */
-export async function prepareFilterBatch(accountId: string, config: ImapConfig) {
+export async function prepareFilterBatch(
+  accountId: string,
+  config: ImapConfig,
+): Promise<PreparedFilterBatch> {
   await syncFilterSettings(accountId, config, { strict: true });
   await ensureMetadataDownloadedForEmail(accountId, config);
-  return (threadId: string, messages: ParsedMessage | ParsedMessage[]) =>
-    addEmailLocally(accountId, threadId, messages, config);
+  const account = await getAccount(accountId);
+  const pendingPayloads: SidecarPayload[] = [];
+
+  const filterFn = (async (threadId: string, messages: ParsedMessage | ParsedMessage[]) => {
+    const result = await addEmailLocally(accountId, threadId, messages, config, {
+      skipSidecarPush: true,
+    });
+    if (result.filtered && account && account.provider === "imap") {
+      const effectiveId =
+        threadId || (Array.isArray(messages) ? messages[0]?.threadId : messages.threadId) || "";
+      if (effectiveId) {
+        const doc = await getThreadCrdtDoc(accountId, effectiveId, "personal");
+        pendingPayloads.push({
+          conversationId: effectiveId,
+          type: "personal",
+          updatedAt: Date.now(),
+          isFiltered: true,
+          crdtDocBase64: doc?.doc_base64,
+        });
+      }
+    }
+    return result;
+  }) as PreparedFilterBatch;
+
+  filterFn.flush = async () => {
+    if (pendingPayloads.length === 0 || !account || account.provider !== "imap") return;
+    const batch = pendingPayloads.splice(0, pendingPayloads.length);
+    try {
+      if (batch.length === 1) {
+        await pushSidecarMetadata(config, account.email, batch[0]!);
+      } else {
+        await pushSidecarMetadataBatch(config, account.email, batch);
+      }
+    } catch (err) {
+      console.warn(
+        `[filterEngine] Note on pushing batched sidecar metadata (${batch.length} threads):`,
+        err,
+      );
+    }
+  };
+
+  return filterFn;
 }
 
 /**
@@ -501,5 +553,6 @@ export async function retryUnfilteredEmails(accountId: string, config: ImapConfi
       }));
       if (messages.length > 0) await filter(id, messages);
     }
+    await filter.flush();
   }
 }

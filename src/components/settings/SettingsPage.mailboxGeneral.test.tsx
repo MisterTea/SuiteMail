@@ -1,0 +1,220 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+
+const mocks = vi.hoisted(() => ({
+  tab: "mailbox-general" as string,
+  settings: {} as Record<string, string>,
+  navigateToSettings: vi.fn(),
+  forceFullSync: vi.fn(async () => {}),
+  resyncAccount: vi.fn(async () => {}),
+  reauthorizeAccount: vi.fn(async () => {}),
+  deleteAccount: vi.fn(async () => {}),
+  getAccount: vi.fn(async (id: string) => ({
+    id,
+    email: id === "acc-2" ? "personal@example.com" : "work@example.com",
+    provider: id === "acc-2" ? "imap" : "gmail_api",
+    caldav_url: null,
+    caldav_username: null,
+    caldav_password: null,
+  })),
+  getAllowlistForAccount: vi.fn(async (accountId: string) =>
+    accountId === "acc-1"
+      ? [{ id: "a1", account_id: "acc-1", sender_address: "trusted@work.com" }]
+      : [{ id: "a2", account_id: "acc-2", sender_address: "trusted@personal.com" }],
+  ),
+  getAliasesForAccount: vi.fn(async (accountId: string) =>
+    accountId === "acc-1"
+      ? [{ id: "al1", account_id: "acc-1", email: "alias@work.com", display_name: "Work Alias", is_primary: 1, is_default: 1, verification_status: "accepted" }]
+      : [],
+  ),
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  useParams: () => ({ tab: mocks.tab }),
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { getPlatform: () => "web" },
+  registerPlugin: vi.fn(() => ({})),
+}));
+
+vi.mock("@/hooks/useNativePhone", () => ({
+  useNativePhone: () => false,
+}));
+
+vi.mock("@/platform", () => ({
+  isElectron: () => false,
+  platformInvoke: vi.fn(),
+}));
+
+vi.mock("@/router/navigate", () => ({
+  navigateToLabel: vi.fn(),
+  navigateToSettings: (...args: unknown[]) => mocks.navigateToSettings(...args),
+}));
+
+vi.mock("@/services/db/settings", () => ({
+  getSetting: vi.fn(async (key: string) => mocks.settings[key] ?? null),
+  setSetting: vi.fn(async (key: string, value: string) => {
+    mocks.settings[key] = value;
+  }),
+  getSecureSetting: vi.fn(async (key: string) => mocks.settings[key] ?? null),
+  setSecureSetting: vi.fn(async (key: string, value: string) => {
+    mocks.settings[key] = value;
+  }),
+}));
+
+vi.mock("@/services/db/accounts", () => ({
+  deleteAccount: mocks.deleteAccount,
+  getAllAccounts: vi.fn(async () => []),
+  getAccount: mocks.getAccount,
+  updateAccountCalDav: vi.fn(async () => {}),
+}));
+
+vi.mock("@/services/db/imageAllowlist", () => ({
+  addImageAllowlistChangeListener: () => () => {},
+  getAllowlistForAccount: mocks.getAllowlistForAccount,
+  addToAllowlist: vi.fn(async () => {}),
+  removeFromAllowlist: vi.fn(async () => {}),
+}));
+
+vi.mock("@/services/db/sendAsAliases", () => ({
+  getAliasesForAccount: mocks.getAliasesForAccount,
+  setDefaultAlias: vi.fn(async () => {}),
+  mapDbAlias: (row: {
+    id: string;
+    account_id: string;
+    email: string;
+    display_name: string | null;
+    is_primary: number;
+    is_default: number;
+    verification_status: string;
+  }) => ({
+    id: row.id,
+    accountId: row.account_id,
+    email: row.email,
+    displayName: row.display_name,
+    isPrimary: row.is_primary === 1,
+    isDefault: row.is_default === 1,
+    verificationStatus: row.verification_status,
+  }),
+}));
+
+vi.mock("@/services/gmail/tokenManager", () => ({
+  removeClient: vi.fn(),
+  reauthorizeAccount: mocks.reauthorizeAccount,
+  getEnvGmailCredentials: vi.fn(() => undefined),
+}));
+
+vi.mock("@/services/gmail/syncManager", () => ({
+  triggerSync: vi.fn(async () => {}),
+  forceFullSync: mocks.forceFullSync,
+  resyncAccount: mocks.resyncAccount,
+}));
+
+vi.mock("@/services/ai/providerManager", () => ({
+  getActiveProviderName: vi.fn(async () => "claude"),
+  clearProviderClients: vi.fn(),
+}));
+
+vi.mock("@/services/ai/androidHostAi", () => ({
+  isAndroidAiRuntime: () => false,
+  isAndroidEmulator: vi.fn(async () => false),
+  resolveOllamaServerUrl: vi.fn(async (url: string | null) => url ?? "http://localhost:11434"),
+}));
+
+vi.mock("@/services/ai/llamaServer", () => ({
+  DEFAULT_PI_SERVER_URL: "http://127.0.0.1:8080",
+  loadPiServerUrl: vi.fn(async () => "http://127.0.0.1:8080"),
+  piServerPort: () => 8080,
+}));
+
+vi.mock("@/services/attachments/cacheManager", () => ({
+  getCacheSize: vi.fn(async () => 0),
+  clearAllCache: vi.fn(async () => {}),
+}));
+
+vi.mock("@/services/crypto/pgpService", () => ({
+  getPgpIdentity: vi.fn(async () => null),
+}));
+
+vi.mock("@/services/calendar/autoDiscovery", () => ({
+  discoverCalDavSettings: vi.fn(async () => ({})),
+  testCalDavConnection: vi.fn(async () => ({ success: true, message: "ok" })),
+}));
+
+vi.mock("@/services/calendar/providerFactory", () => ({
+  removeCalendarProvider: vi.fn(),
+}));
+
+vi.mock("@/services/db/pendingOperations", () => ({
+  getPendingOpsCount: vi.fn(async () => 0),
+  getFailedOpsCount: vi.fn(async () => 0),
+  retryFailedOperations: vi.fn(async () => {}),
+  clearFailedOperations: vi.fn(async () => {}),
+}));
+
+import { SettingsPage } from "./SettingsPage";
+import { useAccountStore } from "@/stores/accountStore";
+import { getSettingsGroup, SETTINGS_GROUPS } from "@/constants/settingsGroups";
+
+describe("Mailbox General and Accounts settings reorganization", () => {
+  beforeEach(() => {
+    mocks.settings = {};
+    vi.clearAllMocks();
+    useAccountStore.setState({
+      accounts: [
+        { id: "acc-1", email: "work@example.com", displayName: "Work", avatarUrl: null, isActive: true, provider: "gmail_api" },
+        { id: "acc-2", email: "personal@example.com", displayName: "Personal", avatarUrl: null, isActive: true, provider: "imap" },
+      ],
+      activeAccountId: "acc-1",
+    });
+  });
+
+  it("sets mailbox-general as the first tab of Mailbox settings", () => {
+    expect(SETTINGS_GROUPS.mailbox.firstTab).toBe("mailbox-general");
+    expect(getSettingsGroup("mailbox-general")).toBe("mailbox");
+  });
+
+  it("removes Trusted image senders from General settings > General", async () => {
+    mocks.tab = "general";
+    render(<SettingsPage />);
+    expect(screen.getByRole("heading", { name: "General settings" })).toBeInTheDocument();
+    expect(screen.queryByText(/Trusted image senders/i)).not.toBeInTheDocument();
+  });
+
+  it("removes Mail Accounts, Send-As Aliases, and Calendar from General > Accounts and updates Full resync", async () => {
+    mocks.tab = "accounts";
+    render(<SettingsPage />);
+    expect(screen.getByRole("heading", { name: "General settings" })).toBeInTheDocument();
+    expect(screen.queryByText("Mail Accounts")).not.toBeInTheDocument();
+    expect(screen.queryByText("Send-As Aliases")).not.toBeInTheDocument();
+    expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
+    expect(screen.getByText("Re-sync all mailboxes from scratch")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Full resync" }));
+    await waitFor(() => {
+      expect(mocks.forceFullSync).toHaveBeenCalledWith(["acc-1", "acc-2"]);
+    });
+  });
+
+  it("shows account actions, trusted image senders, send-as aliases, and CalDAV scoped to the selected mailbox in Mailbox > General", async () => {
+    mocks.tab = "mailbox-general";
+    render(<SettingsPage />);
+
+    expect(screen.getByRole("heading", { name: "Mailbox settings" })).toBeInTheDocument();
+    expect(await screen.findByText("trusted@work.com")).toBeInTheDocument();
+    expect(await screen.findByText("Work Alias <alias@work.com>")).toBeInTheDocument();
+    expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
+
+    // Trigger Resync and Re-authorize for acc-1
+    fireEvent.click(screen.getByRole("button", { name: "Resync" }));
+    await waitFor(() => expect(mocks.resyncAccount).toHaveBeenCalledWith("acc-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Re-authorize" }));
+    await waitFor(() => expect(mocks.reauthorizeAccount).toHaveBeenCalledWith("acc-1", "work@example.com"));
+
+    // Switch to IMAP account (acc-2)
+    fireEvent.change(screen.getByLabelText("Mailbox account"), { target: { value: "acc-2" } });
+    expect(await screen.findByText("trusted@personal.com")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Calendar (CalDAV)", level: 3 })).toBeInTheDocument();
+  });
+});

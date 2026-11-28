@@ -205,6 +205,9 @@ export function isSettingsFolder(path: string): boolean {
  * Excludes special folders like [Gmail] parent folder and the hidden metadata sidecar folder.
  */
 export function getSyncableFolders(folders: ImapFolder[]): ImapFolder[] {
+  const hasArchiveFolder = folders.some(
+    (f) => mapFolderToLabel(f).labelId === "archive",
+  );
   return folders.filter((f) => {
     const lowerPath = f.path.toLowerCase();
     // Skip the Gmail parent container folder
@@ -215,6 +218,9 @@ export function getSyncableFolders(folders: ImapFolder[]): ImapFolder[] {
     if (isSidecarFolder(f.path) || isSidecarFolder(f.name)) return false;
     // Skip the settings sidecar folders (.settings, .settings/general, .settings/filters)
     if (isSettingsFolder(f.path) || isSettingsFolder(f.name)) return false;
+    // Skip redundant "All Mail" (\All) virtual folder when the server has a dedicated Archive folder
+    // (e.g. Proton Bridge, Fastmail, iCloud). Gmail IMAP has no Archive folder, so keep [Gmail]/All Mail there.
+    if (hasArchiveFolder && mapFolderToLabel(f).labelId === "all-mail") return false;
     return true;
   });
 }

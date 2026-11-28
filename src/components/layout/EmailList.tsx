@@ -8,6 +8,7 @@ import { CSSTransition } from "react-transition-group";
 import { ThreadCard } from "../email/ThreadCard";
 import { MailListScrollArea } from "./MailListScrollArea";
 import { CategoryTabs } from "../email/CategoryTabs";
+import { SyncLogPopover } from "./SyncLogPopover";
 import { SearchBar } from "../search/SearchBar";
 import { EmailListSkeleton } from "../ui/Skeleton";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
@@ -76,6 +77,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const syncProgress = useUIStore((s) => activeAccountId ? s.accountSyncProgress[activeAccountId] : undefined);
   const isAccountSyncing = syncProgress !== undefined;
   const [isCheckingForMail, setIsCheckingForMail] = useState(false);
+  const [syncLogOpen, setSyncLogOpen] = useState(false);
   const showsMessageProgress = accountProvider === "ews" || accountProvider === "imap"
     || accountProvider === "gmail" || accountProvider === "gmail_api";
   const syncedMessageCount = showsMessageProgress && syncProgress?.phase === "messages" ? syncProgress.current : 0;
@@ -636,12 +638,18 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
           </span>
           <div role="status">
             {syncedMessageCount > 0 && (
-              <span className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+              <button
+                type="button"
+                onClick={() => setSyncLogOpen(true)}
+                className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary underline-offset-2 hover:underline cursor-pointer text-left"
+                title="View sync activity log"
+              >
                 <RefreshCw size={12} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-spin" />
                 {syncedMessageCount.toLocaleString()} {syncedMessageCount === 1 ? "message" : "messages"} synced
-              </span>
+              </button>
             )}
           </div>
+          {syncLogOpen ? <SyncLogPopover onClose={() => setSyncLogOpen(false)} /> : null}
         </div>
         <select
           value={readFilter}

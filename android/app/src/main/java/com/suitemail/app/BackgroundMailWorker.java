@@ -11,9 +11,14 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.tasks.Tasks;
 import org.json.*;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -359,6 +364,371 @@ public class BackgroundMailWorker extends Worker {
             notifyNewMessages(id,accountEmail,arrivals);
         }
     }
+    private static final String BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    private static byte[] base64Decode(String input) {
+        String s = input.trim();
+        int len = s.length();
+        int pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+        byte[] out = new byte[(len * 3) / 4 - pad];
+        int outIdx = 0;
+        int val = 0, bits = -8;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '=') break;
+            int idx = BASE64_CHARS.indexOf(c);
+            if (idx < 0) continue;
+            val = (val << 6) | idx;
+            bits += 6;
+            if (bits >= 0) {
+                if (outIdx < out.length) out[outIdx++] = (byte) ((val >>> bits) & 0xFF);
+                bits -= 8;
+            }
+        }
+        return out;
+    }
+
+    private static String base64Encode(byte[] data) {
+        StringBuilder sb = new StringBuilder(((data.length + 2) / 3) * 4);
+        for (int i = 0; i < data.length; i += 3) {
+            int b0 = data[i] & 0xFF;
+            int b1 = (i + 1 < data.length) ? (data[i + 1] & 0xFF) : 0;
+            int b2 = (i + 2 < data.length) ? (data[i + 2] & 0xFF) : 0;
+            sb.append(BASE64_CHARS.charAt((b0 >>> 2) & 0x3F));
+            sb.append(BASE64_CHARS.charAt(((b0 << 4) | (b1 >>> 4)) & 0x3F));
+            sb.append((i + 1 < data.length) ? BASE64_CHARS.charAt(((b1 << 2) | (b2 >>> 6)) & 0x3F) : '=');
+            sb.append((i + 2 < data.length) ? BASE64_CHARS.charAt(b2 & 0x3F) : '=');
+        }
+        return sb.toString();
+    }
+
+    private byte[] loadDeviceKey() {
+        File keyFile = new File(context.getFilesDir(), "suitemail.key");
+        if (!keyFile.exists()) keyFile = new File(context.getFilesDir(), "velo.key");
+        if (!keyFile.exists()) return null;
+        try (FileInputStream fis = new FileInputStream(keyFile)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = fis.read(buf)) != -1) out.write(buf, 0, n);
+            return base64Decode(out.toString("UTF-8").trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String decryptWithKey(String value, byte[] key) {
+        if (value == null || value.isEmpty() || key == null || key.length == 0) return value;
+        String[] parts = value.split(":", -1);
+        if (parts.length != 2 || parts[0].length() != 16 || parts[1].isEmpty()) return value;
+        try {
+            byte[] iv = base64Decode(parts[0]);
+            byte[] ciphertext = base64Decode(parts[1]);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
+    static String encryptWithKey(String plaintext, byte[] key) throws Exception {
+        byte[] iv = new byte[12];
+        new SecureRandom().nextBytes(iv);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+        byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        return base64Encode(iv) + ":" + base64Encode(ciphertext);
+    }
+
+    static NotifiableMessage extractImapNotifiableMessage(JSONObject msg, String accountEmail) {
+        if (msg == null) return null;
+        if (msg.optBoolean("is_read", false) || msg.optBoolean("is_draft", false)) return null;
+        int uid = msg.optInt("uid", -1);
+        String folder = msg.optString("folder", "INBOX");
+        if (uid <= 0) return null;
+        String fromAddr = msg.optString("from_address", "").trim().toLowerCase(Locale.US);
+        if (accountEmail != null && !accountEmail.isEmpty() && fromAddr.equalsIgnoreCase(accountEmail.trim())) return null;
+        String fromName = msg.optString("from_name", "").trim();
+        if (fromName.isEmpty()) fromName = fromAddr.isEmpty() ? "New mail" : fromAddr;
+        String subject = msg.optString("subject", "").trim();
+        String snippet = msg.optString("snippet", "").replaceAll("\\s+", " ").trim();
+        long ts = msg.optLong("date", -1L);
+        if (ts > 0 && ts < 1_000_000_000_000L) ts *= 1000L;
+        String id = "imap:" + folder + ":" + uid;
+        return new NotifiableMessage(id, id, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts);
+    }
+
+    static NotifiableMessage extractGraphNotifiableMessage(JSONObject msg, String accountEmail, String inboxFolderId) {
+        if (msg == null) return null;
+        if (msg.optBoolean("isRead", false) || msg.optBoolean("isDraft", false)) return null;
+        String parentFolder = msg.optString("parentFolderId", "");
+        if (inboxFolderId != null && !inboxFolderId.isEmpty() && !parentFolder.isEmpty() && !inboxFolderId.equals(parentFolder)) {
+            return null;
+        }
+        String messageId = msg.optString("id", "");
+        if (messageId.isEmpty()) return null;
+        String threadId = msg.optString("conversationId", messageId);
+        JSONObject from = msg.optJSONObject("from");
+        String fromAddr = from == null ? "" : from.optString("address", "").trim().toLowerCase(Locale.US);
+        if (accountEmail != null && !accountEmail.isEmpty() && fromAddr.equalsIgnoreCase(accountEmail.trim())) return null;
+        String fromName = from == null ? "" : from.optString("name", "").trim();
+        if (fromName.isEmpty()) fromName = fromAddr.isEmpty() ? "New mail" : fromAddr;
+        String subject = msg.optString("subject", "").trim();
+        String snippet = msg.optString("bodyPreview", "").replaceAll("\\s+", " ").trim();
+        long ts = parseIsoTimestamp(msg.optString("receivedDateTime", ""));
+        return new NotifiableMessage(messageId, threadId, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts);
+    }
+
+    private static long parseIsoTimestamp(String iso) {
+        if (iso == null || iso.isEmpty()) return -1L;
+        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ssXXX"};
+        for (String pattern : patterns) {
+            try {
+                SimpleDateFormat fmt = new SimpleDateFormat(pattern, Locale.US);
+                fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date d = fmt.parse(iso);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) {}
+        }
+        return -1L;
+    }
+
+    private static String mapImapSecurity(String security) {
+        if (security == null) return "tls";
+        String lower = security.toLowerCase(Locale.US);
+        if ("starttls".equals(lower)) return "starttls";
+        if ("none".equals(lower)) return "none";
+        return "tls";
+    }
+
+    private String ensureOAuthToken(JSONObject account, byte[] deviceKey) throws Exception {
+        String accountId = AppDatabase.string(account, "id");
+        String oauthProvider = AppDatabase.string(account, "oauth_provider");
+        String rawAccess = AppDatabase.string(account, "access_token");
+        String accessToken = decryptWithKey(rawAccess, deviceKey);
+        if (oauthProvider == null || oauthProvider.isEmpty()) return accessToken == null ? "" : accessToken;
+        long expiresAt = account.optLong("token_expires_at", 0L);
+        long nowSec = System.currentTimeMillis() / 1000L;
+        if (accessToken != null && !accessToken.isEmpty() && expiresAt - nowSec > 300L) {
+            return accessToken;
+        }
+        String refreshToken = decryptWithKey(AppDatabase.string(account, "refresh_token"), deviceKey);
+        String clientId = AppDatabase.string(account, "oauth_client_id");
+        String clientSecret = decryptWithKey(AppDatabase.string(account, "oauth_client_secret"), deviceKey);
+        String tenant = AppDatabase.string(account, "oauth_tenant");
+        if (tenant == null || tenant.trim().isEmpty()) tenant = "organizations";
+        if (refreshToken == null || refreshToken.isEmpty() || clientId == null || clientId.isEmpty()) {
+            throw new Reconnect();
+        }
+        String tokenUrl;
+        String scope = null;
+        String resource = null;
+        if ("microsoft_graph".equals(oauthProvider)) {
+            tokenUrl = "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token";
+            scope = "openid profile email offline_access User.Read Mail.ReadWrite Mail.Send";
+        } else if ("microsoft_ews".equals(oauthProvider)) {
+            tokenUrl = "https://login.microsoftonline.com/" + tenant + "/oauth2/token";
+            resource = "https://outlook.office.com";
+        } else if ("microsoft".equals(oauthProvider)) {
+            tokenUrl = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+            scope = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email";
+        } else if ("google".equals(oauthProvider) || "gmail".equals(oauthProvider)) {
+            tokenUrl = "https://oauth2.googleapis.com/token";
+        } else if ("yahoo".equals(oauthProvider)) {
+            tokenUrl = "https://api.login.yahoo.com/oauth2/get_token";
+        } else {
+            return accessToken == null ? "" : accessToken;
+        }
+        JSONObject args = new JSONObject()
+            .put("token_url", tokenUrl)
+            .put("refresh_token", refreshToken)
+            .put("client_id", clientId);
+        if (clientSecret != null && !clientSecret.isEmpty() && !"microsoft_ews".equals(oauthProvider)) {
+            args.put("client_secret", clientSecret);
+        }
+        if (scope != null) args.put("scope", scope);
+        if (resource != null) args.put("resource", resource);
+        JSONObject reply = new JSONObject(SuiteMailPlugin.coreCall(context, "oauth_refresh_token", args));
+        if (reply.has("error")) {
+            String err = reply.optString("error", "");
+            if (err.contains("invalid_grant") || err.contains("401") || err.contains("400")) throw new Reconnect();
+            throw new IOException(err);
+        }
+        JSONObject tokens = reply.getJSONObject("value");
+        String newAccess = tokens.getString("access_token");
+        String newRefresh = tokens.optString("refresh_token", "");
+        long newExpiresAt = nowSec + tokens.optLong("expires_in", 3600L);
+        String storedAccess = deviceKey != null ? encryptWithKey(newAccess, deviceKey) : newAccess;
+        if (!newRefresh.isEmpty()) {
+            String storedRefresh = deviceKey != null ? encryptWithKey(newRefresh, deviceKey) : newRefresh;
+            AppDatabase.transaction(context, new Object[]{
+                "UPDATE accounts SET access_token=$1, refresh_token=$2, token_expires_at=$3, updated_at=$4 WHERE id=$5",
+                storedAccess, storedRefresh, newExpiresAt, nowSec, accountId
+            });
+        } else {
+            AppDatabase.transaction(context, new Object[]{
+                "UPDATE accounts SET access_token=$1, token_expires_at=$2, updated_at=$3 WHERE id=$4",
+                storedAccess, newExpiresAt, nowSec, accountId
+            });
+        }
+        return newAccess;
+    }
+
+    private void syncImapAccount(JSONObject account, byte[] deviceKey) throws Exception {
+        check();
+        String id = AppDatabase.string(account, "id");
+        String accountEmail = AppDatabase.string(account, "email");
+        String host = AppDatabase.string(account, "imap_host");
+        if (host == null || host.isEmpty()) return;
+        String authMethod = "oauth2".equals(AppDatabase.string(account, "auth_method")) ? "oauth2" : "password";
+        String password = "oauth2".equals(authMethod)
+            ? ensureOAuthToken(account, deviceKey)
+            : decryptWithKey(AppDatabase.string(account, "imap_password"), deviceKey);
+        if (password == null) password = "";
+        String username = AppDatabase.string(account, "imap_username");
+        if (username == null || username.isEmpty()) username = accountEmail;
+        JSONObject config = new JSONObject()
+            .put("host", host)
+            .put("port", account.optInt("imap_port", 993))
+            .put("security", mapImapSecurity(AppDatabase.string(account, "imap_security")))
+            .put("username", username)
+            .put("password", password)
+            .put("auth_method", authMethod)
+            .put("accept_invalid_certs", account.optInt("accept_invalid_certs", 0) != 0);
+
+        String inboxFolder = "INBOX";
+        JSONArray labelRows = AppDatabase.select(context,
+            "SELECT imap_folder_path FROM labels WHERE account_id=$1 AND id='INBOX' LIMIT 1", id);
+        if (labelRows.length() > 0) {
+            String path = AppDatabase.string(labelRows.getJSONObject(0), "imap_folder_path");
+            if (path != null && !path.isEmpty()) inboxFolder = path;
+        }
+        JSONArray syncRows = AppDatabase.select(context,
+            "SELECT folder_path, uidvalidity, last_uid FROM folder_sync_state WHERE account_id=$1 AND lower(folder_path)=lower($2) LIMIT 1",
+            id, inboxFolder);
+        if (syncRows.length() == 0) return; // Wait for initial foreground sync to establish baseline.
+        JSONObject stateRow = syncRows.getJSONObject(0);
+        String folderPath = AppDatabase.string(stateRow, "folder_path");
+        long dbLastUid = stateRow.optLong("last_uid", 0L);
+        long dbUidValidity = stateRow.optLong("uidvalidity", 0L);
+        String uidKey = "imap_last_uid:" + id + ":" + folderPath;
+        String validityKey = "imap_uidvalidity:" + id + ":" + folderPath;
+        long savedValidity = prefs.getLong(validityKey, 0L);
+        long lastUid = (savedValidity == dbUidValidity && dbUidValidity != 0L)
+            ? Math.max(dbLastUid, prefs.getLong(uidKey, 0L))
+            : dbLastUid;
+
+        JSONObject deltaArgs = new JSONObject()
+            .put("config", config)
+            .put("folders", new JSONArray().put(new JSONObject()
+                .put("folder", folderPath)
+                .put("last_uid", lastUid)
+                .put("uidvalidity", dbUidValidity)));
+        JSONObject deltaReply = new JSONObject(SuiteMailPlugin.coreCall(context, "imap_delta_check", deltaArgs));
+        if (deltaReply.has("error")) {
+            String err = deltaReply.optString("error", "");
+            if (err.toLowerCase(Locale.US).contains("auth") || err.toLowerCase(Locale.US).contains("login")) throw new Reconnect();
+            throw new IOException(err);
+        }
+        JSONArray results = deltaReply.optJSONArray("value");
+        if (results == null || results.length() == 0) return;
+        JSONObject delta = results.getJSONObject(0);
+        JSONArray newUids = delta.optJSONArray("new_uids");
+        if (newUids == null || newUids.length() == 0) return;
+        JSONArray fetchUids = new JSONArray();
+        int start = Math.max(0, newUids.length() - 15);
+        long maxUid = lastUid;
+        for (int i = start; i < newUids.length(); i++) {
+            long uid = newUids.getLong(i);
+            fetchUids.put(uid);
+            if (uid > maxUid) maxUid = uid;
+        }
+        check();
+        JSONObject fetchArgs = new JSONObject()
+            .put("config", config)
+            .put("folder", folderPath)
+            .put("uids", fetchUids);
+        JSONObject fetchReply = new JSONObject(SuiteMailPlugin.coreCall(context, "imap_fetch_messages", fetchArgs));
+        if (fetchReply.has("error")) throw new IOException(fetchReply.optString("error", "IMAP fetch failed"));
+        JSONArray messages = fetchReply.optJSONArray("value");
+        List<NotifiableMessage> arrivals = new ArrayList<>();
+        if (messages != null) {
+            for (int i = 0; i < messages.length(); i++) {
+                NotifiableMessage note = extractImapNotifiableMessage(messages.optJSONObject(i), accountEmail);
+                if (note != null) arrivals.add(note);
+            }
+        }
+        notifyNewMessages(id, accountEmail, arrivals);
+        prefs.edit().putLong(uidKey, maxUid).putLong(validityKey, delta.optLong("uidvalidity", dbUidValidity)).commit();
+    }
+
+    private void syncGraphOrEwsAccount(JSONObject account, String provider, byte[] deviceKey) throws Exception {
+        check();
+        String id = AppDatabase.string(account, "id");
+        String accountEmail = AppDatabase.string(account, "email");
+        String dbCursor = AppDatabase.string(account, "history_id");
+        if (dbCursor == null || dbCursor.isEmpty()) return; // Wait for initial foreground sync.
+        String accessToken = ensureOAuthToken(account, deviceKey);
+        if (accessToken == null || accessToken.isEmpty()) throw new Reconnect();
+
+        String inboxFolderId = null;
+        JSONArray labelRows = AppDatabase.select(context,
+            "SELECT imap_folder_path FROM labels WHERE account_id=$1 AND id='INBOX' LIMIT 1", id);
+        if (labelRows.length() > 0) inboxFolderId = AppDatabase.string(labelRows.getJSONObject(0), "imap_folder_path");
+
+        String cursorKey = provider + "_cursor:" + id;
+        String baseKey = provider + "_base:" + id;
+        String cursor = dbCursor.equals(prefs.getString(baseKey, ""))
+            ? prefs.getString(cursorKey, dbCursor)
+            : dbCursor;
+
+        List<NotifiableMessage> arrivals = new ArrayList<>();
+        for (int page = 0; page < 2; page++) {
+            check();
+            JSONObject args = new JSONObject().put("token", accessToken).put("limit", 25);
+            String cmd;
+            if ("msgraph".equals(provider)) {
+                cmd = "msgraph_sync_page";
+                args.put("link", cursor);
+            } else {
+                cmd = "ews_sync_page";
+                args.put("anchor", accountEmail);
+                args.put("checkpoint", cursor);
+            }
+            JSONObject reply = new JSONObject(SuiteMailPlugin.coreCall(context, cmd, args));
+            if (reply.has("error")) {
+                String err = reply.optString("error", "");
+                if (err.contains("401") || err.contains("403") || err.toLowerCase(Locale.US).contains("unauthorized")) throw new Reconnect();
+                throw new IOException(err);
+            }
+            JSONObject value = reply.getJSONObject("value");
+            JSONArray messages = value.optJSONArray("messages");
+            if (messages != null) {
+                for (int i = 0; i < messages.length(); i++) {
+                    NotifiableMessage note = extractGraphNotifiableMessage(messages.optJSONObject(i), accountEmail, inboxFolderId);
+                    if (note != null) arrivals.add(note);
+                }
+            }
+            if ("msgraph".equals(provider)) {
+                String deltaLink = value.optString("deltaLink", "");
+                String nextLink = value.optString("nextLink", "");
+                if (!deltaLink.isEmpty()) {
+                    cursor = deltaLink;
+                    break;
+                }
+                if (nextLink.isEmpty()) break;
+                cursor = nextLink;
+            } else {
+                String nextCheckpoint = value.optString("checkpoint", "");
+                if (!nextCheckpoint.isEmpty()) cursor = nextCheckpoint;
+                if (value.optBoolean("caughtUp", true)) break;
+            }
+        }
+        notifyNewMessages(id, accountEmail, arrivals);
+        prefs.edit().putString(baseKey, dbCursor).putString(cursorKey, cursor).commit();
+    }
+
     @NonNull @Override public Result doWork(){
         if(!BackgroundMailScheduler.enabled(context) || BackgroundMailScheduler.foreground)return Result.success();
         prefs.edit().putLong("last_attempt",System.currentTimeMillis()).commit();
@@ -367,10 +737,24 @@ public class BackgroundMailWorker extends Worker {
         if(!file.exists())return Result.success();
         try{
             // Through the app's own Rust connection (initialized here if WorkManager cold-started the process).
-            JSONArray accounts=AppDatabase.select(context,"SELECT id,email,history_id FROM accounts WHERE is_active=1 AND provider='gmail_api'");
+            JSONArray accounts=AppDatabase.select(context,
+                "SELECT id,email,history_id,provider,imap_host,imap_port,imap_security,imap_username,imap_password,"
+                + "auth_method,oauth_provider,oauth_client_id,oauth_client_secret,oauth_tenant,access_token,refresh_token,"
+                + "token_expires_at,accept_invalid_certs FROM accounts "
+                + "WHERE is_active=1 AND provider IN ('gmail_api','imap','msgraph','ews')");
+            byte[] deviceKey = loadDeviceKey();
             for(int i=0;i<accounts.length();i++){
                 JSONObject account=accounts.getJSONObject(i);
-                try{if(!syncAccount(AppDatabase.string(account,"id"),AppDatabase.string(account,"email"),AppDatabase.string(account,"history_id")))retry=true;}
+                String provider = AppDatabase.string(account, "provider");
+                try{
+                    if("gmail_api".equals(provider)){
+                        if(!syncAccount(AppDatabase.string(account,"id"),AppDatabase.string(account,"email"),AppDatabase.string(account,"history_id")))retry=true;
+                    } else if("imap".equals(provider)){
+                        syncImapAccount(account, deviceKey);
+                    } else if("msgraph".equals(provider) || "ews".equals(provider)){
+                        syncGraphOrEwsAccount(account, provider, deviceKey);
+                    }
+                }
                 catch(Paused e){return Result.success();}
                 catch(Reconnect e){failure="reconnect";}
                 catch(Exception e){

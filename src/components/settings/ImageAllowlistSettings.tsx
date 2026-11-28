@@ -10,30 +10,34 @@ import {
 import { Button } from "../ui/Button";
 
 interface ImageAllowlistSettingsProps {
-  accounts: Account[];
-  activeAccountId: string | null;
+  accountId?: string | null;
+  accounts?: Account[];
+  activeAccountId?: string | null;
+  hideHeading?: boolean;
 }
 
-export function ImageAllowlistSettings({ accounts, activeAccountId }: ImageAllowlistSettingsProps) {
+export function ImageAllowlistSettings({ accountId, accounts = [], activeAccountId = null, hideHeading = false }: ImageAllowlistSettingsProps) {
   const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-  const account = mailAccounts.find(({ id }) => id === (selectedAccountId ?? activeAccountId)) ?? mailAccounts[0];
-  if (!account) return null;
+  const resolvedAccountId = accountId ?? mailAccounts.find(({ id }) => id === (selectedAccountId ?? activeAccountId))?.id ?? mailAccounts[0]?.id ?? null;
+  if (!resolvedAccountId) return null;
 
   return (
     <div className="space-y-2 text-sm">
-      <h4 className="font-medium text-text-primary">Trusted image senders</h4>
-      <label className="flex flex-wrap items-center gap-2 text-text-secondary">
-        Mailbox
-        <select
-          value={account.id}
-          onChange={(event) => setSelectedAccountId(event.target.value)}
-          className="max-w-full rounded-md border border-border-primary bg-bg-tertiary p-2"
-        >
-          {mailAccounts.map(({ id, email }) => <option key={id} value={id}>{email}</option>)}
-        </select>
-      </label>
-      <TrustedSenders key={account.id} accountId={account.id} />
+      {!hideHeading && <h4 className="font-medium text-text-primary">Trusted image senders</h4>}
+      {!accountId && mailAccounts.length > 0 && (
+        <label className="flex flex-wrap items-center gap-2 text-text-secondary">
+          Mailbox
+          <select
+            value={resolvedAccountId}
+            onChange={(event) => setSelectedAccountId(event.target.value)}
+            className="max-w-full rounded-md border border-border-primary bg-bg-tertiary p-2"
+          >
+            {mailAccounts.map(({ id, email }) => <option key={id} value={id}>{email}</option>)}
+          </select>
+        </label>
+      )}
+      <TrustedSenders key={resolvedAccountId} accountId={resolvedAccountId} />
     </div>
   );
 }

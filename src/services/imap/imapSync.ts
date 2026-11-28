@@ -14,6 +14,7 @@ import {
   syncFoldersToLabels,
   getSyncableFolders,
 } from "./folderMapper";
+import { isSidecarEmailSubject } from "./sidecarBody";
 import type { ParsedMessage, ParsedAttachment } from "../gmail/messageParser";
 import type { SyncResult } from "../email/types";
 import { upsertMessage, updateMessageThreadIds, getMessagesForThread } from "../db/messages";
@@ -238,6 +239,8 @@ async function storeThreadsAndMessages(
       return undefined;
     });
 
+    const threadsToFilter: { threadId: string; messages: ParsedMessage[] }[] = [];
+
     await withTransaction(async () => {
       for (const group of batch) {
         if (skippedThreadIds.has(group.threadId)) continue;
@@ -362,17 +365,25 @@ async function storeThreadsAndMessages(
           storedMessages.push(parsed);
         }
 
-        // Apply client-side filters if thread has not been filtered
+        threadsToFilter.push({ threadId: group.threadId, messages });
+      }
+    });
+
+    // Apply client-side filters & flush sidecar metadata OUTSIDE the SQLite transaction
+    // so network/IMAP I/O never holds a DB write lock open.
+    if (filterBatch) {
+      for (const { threadId, messages } of threadsToFilter) {
         try {
-          if (filterBatch) await filterBatch(group.threadId, messages);
+          await filterBatch(threadId, messages);
         } catch (filterErr) {
           console.error(
-            `[imapSync] Failed to apply client-side filters to thread ${group.threadId}:`,
+            `[imapSync] Failed to apply client-side filters to thread ${threadId}:`,
             filterErr,
           );
         }
       }
-    });
+      await filterBatch.flush?.();
+    }
     if (storedMessages.length > previousCount) onMessagesSynced?.(storedMessages.length);
   }
 
@@ -572,6 +583,7 @@ export async function imapInitialSync(
 
         for (const msg of chunkResult.messages) {
           if (msg.uid > lastUid) lastUid = msg.uid;
+          if (isSidecarEmailSubject(msg.subject)) continue;
           folderFetchedCount++;
 
           // Date filter
@@ -762,6 +774,8 @@ export async function imapInitialSync(
       }
     }
 
+    const threadIdsToFilter: string[] = [];
+
     await withTransaction(async () => {
       for (const group of batch) {
         if (skippedThreadIds.has(group.threadId)) continue;
@@ -818,9 +832,15 @@ export async function imapInitialSync(
         const messageIds = messages.map((m) => m.id);
         await updateMessageThreadIds(accountId, messageIds, group.threadId);
 
-        // Apply client-side filters if thread has not been filtered
+        threadIdsToFilter.push(group.threadId);
+      }
+    });
+
+    // Apply client-side filters & flush sidecar metadata OUTSIDE the SQLite transaction
+    if (filterBatch) {
+      for (const threadId of threadIdsToFilter) {
         try {
-          const dbMsgs = await getMessagesForThread(accountId, group.threadId);
+          const dbMsgs = await getMessagesForThread(accountId, threadId);
           const parsedMsgs: ParsedMessage[] = dbMsgs.map((dbMsg) => {
             const meta = allMeta.get(dbMsg.id);
             return {
@@ -849,15 +869,16 @@ export async function imapInitialSync(
               authResults: dbMsg.auth_results,
             };
           });
-          if (filterBatch) await filterBatch(group.threadId, parsedMsgs);
+          await filterBatch(threadId, parsedMsgs);
         } catch (filterErr) {
           console.error(
-            `[imapSync] Failed to apply filters to thread ${group.threadId}:`,
+            `[imapSync] Failed to apply filters to thread ${threadId}:`,
             filterErr,
           );
         }
       }
-    });
+      await filterBatch.flush?.();
+    }
 
     onProgress?.({
       phase: "storing_threads",
@@ -1034,6 +1055,7 @@ export async function imapDeltaSync(
       );
 
       for (const msg of messages) {
+        if (isSidecarEmailSubject(msg.subject)) continue;
         const { parsed, threadable } = imapMessageToParsedMessage(
           msg,
           accountId,
@@ -1065,12 +1087,15 @@ export async function imapDeltaSync(
   // Batch-check existing folders in a single IMAP connection.
   // Falls back to per-folder checks if the batch command fails.
   if (existingFolders.length > 0) {
+    const sinceDate = computeSinceDate(daysBack);
+    const cutoffDate = Math.floor(Date.now() / 1000) - (daysBack + 1) * 86400;
     const deltaRequests: DeltaCheckRequest[] = existingFolders.map((folder) => {
       const savedState = syncStateMap.get(folder.raw_path)!;
       return {
         folder: folder.raw_path,
         last_uid: savedState.last_uid,
         uidvalidity: savedState.uidvalidity ?? 0,
+        since_date: sinceDate,
       };
     });
 
@@ -1099,7 +1124,7 @@ export async function imapDeltaSync(
               uidvalidity_changed: true,
             });
           } else {
-            const newUids = await imapFetchNewUids(config, folder.raw_path, savedState.last_uid);
+            const newUids = await imapFetchNewUids(config, folder.raw_path, savedState.last_uid, sinceDate);
             deltaResultMap.set(folder.raw_path, {
               folder: folder.raw_path,
               uidvalidity: currentStatus.uidvalidity,
@@ -1128,7 +1153,6 @@ export async function imapDeltaSync(
               `(was ${savedState.uidvalidity}, now ${deltaResult.uidvalidity}). ` +
               `Doing full resync of this folder.`,
           );
-          const sinceDate = computeSinceDate(daysBack);
           const searchResult = await imapSearchFolder(config, folder.raw_path, sinceDate);
           if (searchResult.uids.length === 0) continue;
 
@@ -1139,6 +1163,8 @@ export async function imapDeltaSync(
           );
 
           for (const msg of messages) {
+            if (isSidecarEmailSubject(msg.subject)) continue;
+            if (msg.date > 0 && msg.date < cutoffDate) continue;
             const { parsed, threadable } = imapMessageToParsedMessage(
               msg,
               accountId,
@@ -1170,6 +1196,8 @@ export async function imapDeltaSync(
         );
 
         for (const msg of messages) {
+          if (isSidecarEmailSubject(msg.subject)) continue;
+          if (msg.date > 0 && msg.date < cutoffDate) continue;
           const { parsed, threadable } = imapMessageToParsedMessage(
             msg,
             accountId,
@@ -1204,6 +1232,7 @@ export async function imapDeltaSync(
   await retryUnfilteredEmails(accountId, config);
 
   if (allThreadable.length === 0) {
+    await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
     return { messages: [] };
   }
 

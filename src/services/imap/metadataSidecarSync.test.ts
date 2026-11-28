@@ -472,7 +472,7 @@ describe("metadataSidecarSync", () => {
 
       expect(email).toContain("Subject: SuperMail-Metadata-Ledger: thread-ledger-1");
       expect(email).toContain("X-SuperMail-Metadata-Format: jsonl");
-      expect(email).toContain("Content-Type: application/x-ndjson; charset=utf-8");
+      expect(email).toContain("Content-Type: text/plain; charset=utf-8");
 
       // Verify JSONL lines in the body
       const parsedLines = parseMetadataLines(email.split("\r\n\r\n")[1]!);

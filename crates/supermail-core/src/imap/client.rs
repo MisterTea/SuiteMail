@@ -421,11 +421,12 @@ pub async fn fetch_message_body(
     parse_message(&parser, raw, uid, folder, raw_size, is_read, is_starred, is_draft, None)
 }
 
-/// Get UIDs of messages newer than `last_uid`.
+/// Get UIDs of messages newer than `last_uid`, optionally bounded by an IMAP `SINCE` date (`DD-Mon-YYYY`).
 pub async fn fetch_new_uids(
     session: &mut ImapSession,
     folder: &str,
     last_uid: u32,
+    since_date: Option<&str>,
 ) -> Result<Vec<u32>, String> {
     tokio::time::timeout(IMAP_CMD_TIMEOUT, session.select(folder))
         .await
@@ -433,7 +434,10 @@ pub async fn fetch_new_uids(
         .map_err(|e| format!("SELECT {folder} failed: {e}"))?;
 
     // RFC 3501 §6.4.4: UID SEARCH requires the "UID" keyword to match by UID rather than sequence number.
-    let query = format!("UID {}:*", last_uid + 1);
+    let query = match since_date {
+        Some(date) => format!("UID {}:* SINCE {date}", last_uid + 1),
+        None => format!("UID {}:*", last_uid + 1),
+    };
     let uids = tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query))
         .await
         .map_err(|_| format!("UID SEARCH timed out after {}s — check your server settings or network connection", IMAP_SEARCH_TIMEOUT.as_secs()))?
@@ -776,7 +780,10 @@ pub async fn delta_check_folders(
         }
 
         // RFC 3501 §6.4.4: UID SEARCH requires the "UID" keyword to match by UID rather than sequence number.
-        let query = format!("UID {}:*", req.last_uid + 1);
+        let query = match req.since_date.as_deref() {
+            Some(date) => format!("UID {}:* SINCE {date}", req.last_uid + 1),
+            None => format!("UID {}:*", req.last_uid + 1),
+        };
         let new_uids = match tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query)).await {
             Ok(Ok(uids)) => {
                 let mut result: Vec<u32> = uids.into_iter().filter(|&u| u > req.last_uid).collect();

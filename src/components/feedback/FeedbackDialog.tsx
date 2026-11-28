@@ -4,6 +4,10 @@ import "./feedback.css";
 import { X } from "lucide-react";
 import { submitFeedbackIssue } from "./feedback-service";
 import type { IssueResult } from "./feedback-service";
+import {
+  exportDiagnosticLogs,
+  getRecentLogsForBugReport,
+} from "@/services/diagnostics/diagnosticLogs";
 
 export interface FeedbackDialogProps {
   screenshot: string;
@@ -13,6 +17,9 @@ export interface FeedbackDialogProps {
 export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
   const [type, setType] = useState<"bug" | "feature">("bug");
   const [text, setText] = useState("");
+  const [includeLogs, setIncludeLogs] = useState(true);
+  const [exportingLogs, setExportingLogs] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<IssueResult | null>(null);
@@ -59,10 +66,15 @@ export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
     setError("");
 
     try {
+      const diagnosticLogs =
+        type === "bug" && includeLogs
+          ? await getRecentLogsForBugReport().catch(() => undefined)
+          : undefined;
       const res = await submitFeedbackIssue({
         type,
         text: trimmed,
         screenshotDataUrl: screenshot || undefined,
+        diagnosticLogs,
       });
 
       if (res.success) {
@@ -72,6 +84,20 @@ export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleExportLogs() {
+    if (exportingLogs) return;
+    setExportingLogs(true);
+    setExportStatus("");
+    try {
+      const { filename, method } = await exportDiagnosticLogs();
+      setExportStatus(method === "share" ? `Ready to share ${filename}` : `Saved ${filename}`);
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : "Could not export logs.");
+    } finally {
+      setExportingLogs(false);
     }
   }
 
@@ -196,9 +222,34 @@ export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
                   {error}
                 </p>
               ) : null}
+              {type === "bug" ? (
+                <label className="feedback-type-label" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={includeLogs}
+                    disabled={submitting}
+                    onChange={(e) => setIncludeLogs(e.target.checked)}
+                  />
+                  Include recent diagnostic logs (redacted)
+                </label>
+              ) : null}
+              {exportStatus ? (
+                <p className="text-xs text-text-secondary" style={{ marginTop: 6 }}>
+                  {exportStatus}
+                </p>
+              ) : null}
             </div>
 
             <div className="feedback-actions">
+              <button
+                type="button"
+                className="dialog-text-btn"
+                onClick={handleExportLogs}
+                disabled={submitting || exportingLogs}
+                style={{ marginRight: "auto" }}
+              >
+                {exportingLogs ? "Packaging..." : "Package logs"}
+              </button>
               <button
                 type="button"
                 className="dialog-text-btn"

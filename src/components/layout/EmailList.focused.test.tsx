@@ -114,6 +114,11 @@ describe("EmailList focused and other empty states", () => {
     });
     expect(screen.getByRole("status")).toHaveTextContent("40 messages synced");
 
+    fireEvent.click(screen.getByRole("button", { name: "40 messages synced" }));
+    expect(screen.getByRole("dialog", { name: "Sync Activity Log" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close sync log" }));
+    expect(screen.queryByRole("dialog", { name: "Sync Activity Log" })).not.toBeInTheDocument();
+
     act(() => setAccountSyncing("acc1", false));
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(await screen.findByRole("button", { name: "Check for new mail" })).toBeEnabled();

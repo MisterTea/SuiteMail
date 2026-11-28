@@ -5,10 +5,13 @@ import {
   imapAppendMessage,
   imapSearchAllUids,
   imapFetchMessages,
+  imapFetchAttachment,
+  imapFetchRawMessage,
   imapGetFolderStatus,
   type ImapConfig,
 } from "./electronCommands";
 import { isSidecarFolder, METADATA_SIDECAR_FOLDER } from "./folderMapper";
+import { extractSidecarBodyText } from "./sidecarBody";
 import { getFolderSyncState, upsertFolderSyncState } from "../db/folderSyncState";
 import { setThreadCategory } from "../db/threadCategories";
 import { insertFollowUpReminder } from "../db/followUpReminders";
@@ -107,14 +110,22 @@ export async function ensureSidecarFolder(config: ImapConfig): Promise<string> {
     return existing.raw_path || existing.path;
   }
 
+  const hasProtonFoldersNamespace =
+    folders.some((f) => f.raw_path === "Folders") &&
+    folders.some((f) => f.raw_path === "Labels");
+  const delim = folders[0]?.delimiter || "/";
+  const targetFolder = hasProtonFoldersNamespace
+    ? `Folders${delim}${METADATA_SIDECAR_FOLDER}`
+    : METADATA_SIDECAR_FOLDER;
+
   try {
-    await imapCreateFolder(config, METADATA_SIDECAR_FOLDER);
+    await imapCreateFolder(config, targetFolder);
   } catch (err) {
     // If creation returns an error because it already exists or namespace requires prefix, log warning
-    console.warn(`[metadataSidecarSync] Note on creating ${METADATA_SIDECAR_FOLDER}:`, err);
+    console.warn(`[metadataSidecarSync] Note on creating ${targetFolder}:`, err);
   }
 
-  return METADATA_SIDECAR_FOLDER;
+  return targetFolder;
 }
 
 /**
@@ -151,7 +162,7 @@ export function buildSidecarEmail(
     `X-SuperMail-Metadata-Scope: personal`,
     `X-SuperMail-Conversation-Id: ${conversationId}`,
     `MIME-Version: 1.0`,
-    `Content-Type: application/json; charset=utf-8`,
+    `Content-Type: text/plain; charset=utf-8`,
     `Content-Transfer-Encoding: 8bit`,
     ``,
     jsonBody,
@@ -185,6 +196,56 @@ export async function pushSidecarMetadata(
 }
 
 /**
+ * Append a batch of conversation metadata updates as a single JSONL sidecar message.
+ * Avoids O(N) IMAP LIST + APPEND round-trips during large sync batches.
+ */
+export async function pushSidecarMetadataBatch(
+  config: ImapConfig,
+  fromEmail: string,
+  payloads: SidecarPayload[],
+  existingFolder?: string,
+): Promise<void> {
+  if (payloads.length === 0) return;
+  if (payloads.length === 1) {
+    await pushSidecarMetadata(config, fromEmail, payloads[0]!, existingFolder);
+    return;
+  }
+
+  const normalizedPayloads: SidecarPayload[] = [];
+  for (const payload of payloads) {
+    const conversationId = payload.conversationId || payload.targetId;
+    if (!conversationId) continue;
+    normalizedPayloads.push({
+      ...payload,
+      conversationId,
+      targetId: conversationId,
+      type: "personal",
+    });
+  }
+  if (normalizedPayloads.length === 0) return;
+
+  const folder = existingFolder ?? await ensureSidecarFolder(config);
+  const jsonlBody = normalizedPayloads.map((p) => JSON.stringify(p)).join("\n");
+  const lines = [
+    `From: <${fromEmail}>`,
+    `To: <${fromEmail}>`,
+    `Subject: SuperMail-Personal-Metadata-Batch: ${normalizedPayloads.length}`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <metadata-batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@supermail.local>`,
+    `X-SuperMail-Sidecar: true`,
+    `X-SuperMail-Metadata-Scope: personal`,
+    `X-SuperMail-Metadata-Format: jsonl`,
+    `MIME-Version: 1.0`,
+    `Content-Type: text/plain; charset=utf-8`,
+    `Content-Transfer-Encoding: 8bit`,
+    ``,
+    jsonlBody,
+  ];
+  const base64Url = base64UrlEncode(lines.join("\r\n"));
+  await imapAppendMessage(config, folder, base64Url, "(\\Seen)");
+}
+
+/**
  * Format an append-only sequence of metadata ledger change entries as an RFC 2822 email message.
  * Each entry is represented as a single line in JSONL format in the message body.
  */
@@ -205,7 +266,7 @@ export function buildLedgerEmail(
     `X-SuperMail-Metadata-Format: jsonl`,
     `X-SuperMail-Conversation-Id: ${conversationId}`,
     `MIME-Version: 1.0`,
-    `Content-Type: application/x-ndjson; charset=utf-8`,
+    `Content-Type: text/plain; charset=utf-8`,
     `Content-Transfer-Encoding: 8bit`,
     ``,
     jsonlBody,
@@ -293,8 +354,32 @@ export async function syncSidecarMetadata(
     }
 
     for (const msg of fetchResult.messages) {
-      const rawText = msg.body_text || msg.body_html || "";
-      if (!rawText.trim()) throw new Error(`Empty metadata message UID ${msg.uid}`);
+      let rawText = extractSidecarBodyText(msg.body_text, msg.body_html);
+      if (!rawText && msg.attachments && msg.attachments.length > 0) {
+        // Older clients wrote application/json (or application/x-ndjson), which IMAP/Proton exposes as an attachment.
+        try {
+          const b64 = await imapFetchAttachment(config, folderPath, msg.uid, msg.attachments[0]!.part_id);
+          const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          rawText = extractSidecarBodyText(new TextDecoder().decode(bytes), null);
+        } catch (attErr) {
+          console.warn(`[metadataSidecarSync] Attachment fallback failed for UID ${msg.uid}:`, attErr);
+        }
+      }
+      if (!rawText) {
+        try {
+          const raw = await imapFetchRawMessage(config, folderPath, msg.uid);
+          const headersEnd = /\r?\n\r?\n/.exec(raw);
+          if (headersEnd) {
+            rawText = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
+          }
+        } catch (rawErr) {
+          console.warn(`[metadataSidecarSync] Raw message fallback failed for UID ${msg.uid}:`, rawErr);
+        }
+      }
+      if (!rawText) {
+        console.warn(`[metadataSidecarSync] Skipping empty metadata message UID ${msg.uid}`);
+        continue;
+      }
 
       try {
         const items = parseMetadataLines(rawText, true);

@@ -133,7 +133,7 @@ describe("SettingsPage AI sections", () => {
 
     expect(screen.getByRole("heading", { name: "Mailbox settings" })).toBeInTheDocument();
     const navButtons = screen.getByRole("navigation", { name: "Settings categories" }).querySelectorAll("button");
-    expect([...navButtons].map((b) => b.textContent)).toEqual(["Notifications", "Composing", "Mail Rules", "People", "AI"]);
+    expect([...navButtons].map((b) => b.textContent)).toEqual(["General", "Notifications", "Composing", "Mail Rules", "People", "AI"]);
 
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: "Enable AI features" })).toBeInTheDocument();

@@ -96,6 +96,8 @@ pub struct DeltaCheckRequest {
     pub folder: String,
     pub last_uid: u32,
     pub uidvalidity: u32,
+    #[serde(default)]
+    pub since_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

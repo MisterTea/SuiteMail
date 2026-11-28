@@ -159,6 +159,27 @@ describe("getSyncableFolders", () => {
     expect(result).toHaveLength(3);
   });
 
+  it("skips redundant All Mail folder when a dedicated Archive folder exists (e.g. Proton Bridge)", () => {
+    const folders: ImapFolder[] = [
+      createMockImapFolder({ path: "INBOX", name: "INBOX", special_use: "\\Inbox" }),
+      createMockImapFolder({ path: "Sent", name: "Sent", special_use: "\\Sent" }),
+      createMockImapFolder({ path: "Archive", name: "Archive", special_use: "\\Archive" }),
+      createMockImapFolder({ path: "All Mail", name: "All Mail", special_use: "\\All" }),
+    ];
+    const result = getSyncableFolders(folders);
+    expect(result.map((f) => f.path)).toEqual(["INBOX", "Sent", "Archive"]);
+  });
+
+  it("keeps [Gmail]/All Mail when no dedicated Archive folder exists", () => {
+    const folders: ImapFolder[] = [
+      createMockImapFolder({ path: "INBOX", name: "INBOX", special_use: "\\Inbox" }),
+      createMockImapFolder({ path: "[Gmail]/Sent Mail", name: "Sent Mail", special_use: "\\Sent" }),
+      createMockImapFolder({ path: "[Gmail]/All Mail", name: "All Mail", special_use: "\\All" }),
+    ];
+    const result = getSyncableFolders(folders);
+    expect(result.map((f) => f.path)).toEqual(["INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail"]);
+  });
+
   it("filters out the hidden metadata and settings sidecar folders", () => {
     const folders: ImapFolder[] = [
       createMockImapFolder({ path: "INBOX", name: "INBOX" }),

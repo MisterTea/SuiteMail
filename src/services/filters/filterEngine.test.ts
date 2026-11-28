@@ -24,6 +24,7 @@ const mockEmailActions = {
 const mockCrdtDocs: Record<string, any> = {};
 const mockEnsureMetadataDownloadedForEmail = vi.fn();
 const mockPushSidecarMetadata = vi.fn();
+const mockPushSidecarMetadataBatch = vi.fn();
 const mockGetAccount = vi.fn();
 
 vi.mock("../db/filters", () => ({
@@ -52,6 +53,7 @@ vi.mock("../imap/metadataSidecarSync", () => ({
     mockEnsureMetadataDownloadedForEmail(...args)
   ),
   pushSidecarMetadata: vi.fn((...args) => mockPushSidecarMetadata(...args)),
+  pushSidecarMetadataBatch: vi.fn((...args) => mockPushSidecarMetadataBatch(...args)),
 }));
 
 vi.mock("../imap/settingsSidecarSync", () => ({
@@ -423,14 +425,27 @@ describe("downloadEmail", () => {
     expect(mockEmailActions.addThreadLabel).not.toHaveBeenCalled();
   });
 
-  it("refreshes once per batch and rechecks remote completion markers", async () => {
+  it("refreshes once per batch, rechecks remote completion markers, and batches sidecar pushes on flush", async () => {
     mockEnsureMetadataDownloadedForEmail.mockImplementationOnce(async () => {
       await markEmailFiltered("acc-1", "remote-complete", true);
     });
     const filter = await prepareFilterBatch("acc-1", testImapConfig);
     expect((await filter("remote-complete", createMockParsedMessage({ threadId: "remote-complete" }))).filtered).toBe(false);
-    await filter("new-in-batch", createMockParsedMessage({ threadId: "new-in-batch" }));
+    await filter("new-in-batch-1", createMockParsedMessage({ threadId: "new-in-batch-1" }));
+    await filter("new-in-batch-2", createMockParsedMessage({ threadId: "new-in-batch-2" }));
     expect(mockEnsureMetadataDownloadedForEmail).toHaveBeenCalledTimes(1);
+    expect(mockPushSidecarMetadata).not.toHaveBeenCalled();
+    expect(mockPushSidecarMetadataBatch).not.toHaveBeenCalled();
+    await filter.flush();
+    expect(mockPushSidecarMetadataBatch).toHaveBeenCalledTimes(1);
+    expect(mockPushSidecarMetadataBatch).toHaveBeenCalledWith(
+      testImapConfig,
+      "user@example.com",
+      expect.arrayContaining([
+        expect.objectContaining({ conversationId: "new-in-batch-1", isFiltered: true }),
+        expect.objectContaining({ conversationId: "new-in-batch-2", isFiltered: true }),
+      ]),
+    );
   });
 
   it("does not run filters if refreshing rules fails", async () => {

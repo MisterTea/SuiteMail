@@ -92,6 +92,7 @@ export interface DeltaCheckRequest {
   folder: string;
   last_uid: number;
   uidvalidity: number;
+  since_date?: string;
 }
 
 export interface DeltaCheckResult {
@@ -148,14 +149,18 @@ export async function imapFetchMessages(
 }
 
 /**
- * Get UIDs of messages newer than `sinceUid` in the given folder.
+ * Get UIDs of messages newer than `sinceUid` in the given folder, optionally bounded by `sinceDate` (`DD-Mon-YYYY`).
  */
 export async function imapFetchNewUids(
   config: ImapConfig,
   folder: string,
-  sinceUid: number
+  sinceUid: number,
+  sinceDate?: string
 ): Promise<number[]> {
-  return invoke<number[]>('imap_fetch_new_uids', { config, folder, sinceUid });
+  return invoke<number[]>(
+    'imap_fetch_new_uids',
+    sinceDate ? { config, folder, sinceUid, sinceDate } : { config, folder, sinceUid },
+  );
 }
 
 /**

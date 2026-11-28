@@ -90,4 +90,61 @@ public class BackgroundMailWorkerTest {
             BackgroundMailWorker.singleMessageThread(msg), "me@example.com"
         ));
     }
+
+    @Test public void encryptsAndDecryptsCredentialsWithAesGcm() throws Exception {
+        byte[] key = new byte[32];
+        for (int i = 0; i < key.length; i++) key[i] = (byte) (i + 1);
+        String encrypted = BackgroundMailWorker.encryptWithKey("s3cr3t-password", key);
+        assertTrue(encrypted.contains(":"));
+        assertEquals("s3cr3t-password", BackgroundMailWorker.decryptWithKey(encrypted, key));
+        // Plaintext values pass through unchanged
+        assertEquals("plain-value", BackgroundMailWorker.decryptWithKey("plain-value", key));
+    }
+
+    @Test public void extractsNotifiableImapAndGraphMessages() throws Exception {
+        JSONObject imapMsg = new JSONObject()
+            .put("uid", 42)
+            .put("folder", "INBOX")
+            .put("from_address", "alice@example.com")
+            .put("from_name", "Alice")
+            .put("subject", "Hello IMAP")
+            .put("snippet", "Checking   in")
+            .put("date", 1704067200000L)
+            .put("is_read", false)
+            .put("is_draft", false);
+        BackgroundMailWorker.NotifiableMessage imapNote =
+            BackgroundMailWorker.extractImapNotifiableMessage(imapMsg, "me@example.com");
+        assertNotNull(imapNote);
+        assertEquals("imap:INBOX:42", imapNote.messageId);
+        assertEquals("Alice", imapNote.fromName);
+        assertEquals("alice@example.com", imapNote.fromAddress);
+        assertEquals("Hello IMAP", imapNote.subject);
+        assertEquals("Checking in", imapNote.snippet);
+
+        // Read IMAP message ignored
+        imapMsg.put("is_read", true);
+        assertNull(BackgroundMailWorker.extractImapNotifiableMessage(imapMsg, "me@example.com"));
+
+        JSONObject graphMsg = new JSONObject()
+            .put("id", "g1")
+            .put("conversationId", "conv1")
+            .put("parentFolderId", "inbox-folder")
+            .put("subject", "Hello Graph")
+            .put("bodyPreview", "Meeting   tomorrow")
+            .put("isRead", false)
+            .put("isDraft", false)
+            .put("from", new JSONObject().put("name", "Bob").put("address", "bob@example.com"));
+        BackgroundMailWorker.NotifiableMessage graphNote =
+            BackgroundMailWorker.extractGraphNotifiableMessage(graphMsg, "me@example.com", "inbox-folder");
+        assertNotNull(graphNote);
+        assertEquals("g1", graphNote.messageId);
+        assertEquals("conv1", graphNote.threadId);
+        assertEquals("Bob", graphNote.fromName);
+        assertEquals("bob@example.com", graphNote.fromAddress);
+        assertEquals("Hello Graph", graphNote.subject);
+        assertEquals("Meeting tomorrow", graphNote.snippet);
+
+        // Non-inbox folder ignored
+        assertNull(BackgroundMailWorker.extractGraphNotifiableMessage(graphMsg, "me@example.com", "other-folder"));
+    }
 }

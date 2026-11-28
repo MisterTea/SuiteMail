@@ -1,6 +1,9 @@
 import "./platform/android";
 import "./platform/ios";
+import { installDiagnosticLogCapture } from "./services/diagnostics/diagnosticLogs";
 import { StrictMode } from "react";
+
+installDiagnosticLogCapture();
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";

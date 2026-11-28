@@ -7,6 +7,7 @@ import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@
 import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
+import { exportDiagnosticLogs } from "@/services/diagnostics/diagnosticLogs";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { Capacitor } from "@capacitor/core";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -81,10 +82,11 @@ import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/TextField";
 import appIcon from "@/assets/icon.png";
 
-type SettingsTab = "general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about";
+type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about";
 
 const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings },
+  { id: "mailbox-general", label: "General", icon: Settings },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "composing", label: "Composing", icon: PenLine },
   { id: "mail-rules", label: "Mail Rules", icon: Filter },
@@ -129,7 +131,7 @@ export function SettingsPage() {
   const setActiveTab = (t: SettingsTab) => navigateToSettings(t);
   const [lastSync, setLastSync] = useState<Record<string, number | null>>({});
   useEffect(() => {
-    if (!ios || activeTab !== "accounts") return;
+    if (!ios || activeTab !== "mailbox-general") return;
     let revision = 0;
     const refresh = () => {
       const request = ++revision;
@@ -154,6 +156,8 @@ export function SettingsPage() {
   const [blockRemoteImages, setBlockRemoteImages] = useState(true);
   const [startupTelemetry, setStartupTelemetry] = useState<boolean | null>(null);
   const [startupTelemetryError, setStartupTelemetryError] = useState(false);
+  const [exportingLogs, setExportingLogs] = useState(false);
+  const [logExportMessage, setLogExportMessage] = useState<string | null>(null);
   const [phishingDetectionEnabled, setPhishingDetectionEnabled] = useState(true);
   const [phishingSensitivity, setPhishingSensitivity] = useState<"low" | "default" | "high">("default");
   const [autostartEnabled, setAutostartEnabled] = useState(false);
@@ -631,6 +635,40 @@ export function SettingsPage() {
                       />
                     )}
                     {startupTelemetryError && <p role="alert" className="text-xs text-danger">Could not access the startup diagnostics setting.</p>}
+                    <div className="flex items-center justify-between gap-4 py-1.5">
+                      <div>
+                        <p className="text-sm text-text-primary">Diagnostic logs</p>
+                        <p className="text-xs text-text-tertiary">
+                          Package recent sync and app logs (with passwords and tokens redacted) to share for troubleshooting.
+                        </p>
+                        {logExportMessage && (
+                          <p className="text-xs text-text-secondary mt-1">{logExportMessage}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={exportingLogs}
+                        onClick={async () => {
+                          setExportingLogs(true);
+                          setLogExportMessage(null);
+                          try {
+                            const { filename, method } = await exportDiagnosticLogs();
+                            setLogExportMessage(
+                              method === "share" ? `Ready to share ${filename}` : `Saved ${filename}`,
+                            );
+                          } catch (err) {
+                            setLogExportMessage(
+                              err instanceof Error ? err.message : "Could not package diagnostic logs.",
+                            );
+                          } finally {
+                            setExportingLogs(false);
+                          }
+                        }}
+                        className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-border-primary bg-bg-tertiary text-text-primary hover:bg-bg-hover disabled:opacity-50"
+                      >
+                        {exportingLogs ? "Packaging..." : "Package logs"}
+                      </button>
+                    </div>
                     <ToggleRow
                       label="Block remote images"
                       description="Hides tracking pixels and remote images until you choose to load them"
@@ -641,7 +679,6 @@ export function SettingsPage() {
                         await setSetting("block_remote_images", newVal ? "true" : "false");
                       }}
                     />
-                    <ImageAllowlistSettings accounts={accounts} activeAccountId={activeAccountId} />
                     <ToggleRow
                       label="Phishing link detection"
                       description="Scan message links for phishing indicators and show warnings"
@@ -747,6 +784,22 @@ export function SettingsPage() {
                     <MetadataHistorySettings />
                   </Section>
                 </>
+              )}
+
+              {activeTab === "mailbox-general" && (
+                <MailboxGeneralSettings
+                  accounts={accounts}
+                  activeAccountId={activeAccountId}
+                  ios={ios}
+                  lastSync={lastSync}
+                  reauthStatus={reauthStatus}
+                  resyncStatus={resyncStatus}
+                  exportStatus={exportStatus}
+                  onReauthorize={handleReauthorizeAccount}
+                  onResync={handleResyncAccount}
+                  onExport={handleExportMailbox}
+                  onRemove={handleRemoveAccount}
+                />
               )}
 
               {activeTab === "notifications" && (
@@ -957,78 +1010,6 @@ export function SettingsPage() {
                 <>
                   <SandboxAccountSettings />
                   <AndroidBackgroundSyncSettings />
-                  <Section title="Mail Accounts">
-                    {accounts.filter((a) => a.provider !== "caldav").length === 0 ? (
-                      <p className="text-sm text-text-tertiary">
-                        No mail accounts connected
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {accounts.filter((a) => a.provider !== "caldav").map((account) => {
-                          const providerLabel = account.provider === "sandbox" ? "Sandbox" : account.provider === "ews" ? "EWS" : account.provider === "msgraph" ? "Microsoft 365" : account.provider === "imap" ? "IMAP" : "Gmail";
-                          return (
-                            <div
-                              key={account.id}
-                              className={`flex justify-between py-2.5 px-4 bg-bg-secondary rounded-lg ${ios ? "flex-wrap gap-x-3" : "items-center"}`}
-                            >
-                              <div>
-                                <div className="text-sm font-medium text-text-primary flex items-center gap-2">
-                                  {account.displayName ?? account.email}
-                                  <span className="text-[0.6rem] font-medium px-1.5 py-0.5 rounded-full bg-bg-tertiary text-text-tertiary">
-                                    {providerLabel}
-                                  </span>
-                                </div>
-                                <div className="text-xs text-text-tertiary">
-                                  {account.email}
-                                </div>
-                                {ios && account.provider !== "sandbox" && <p className="text-xs text-text-secondary mt-1">
-                                  {lastSync[account.id] ? `Last synced ${new Date(lastSync[account.id]! * 1000).toLocaleString()}` : "Waiting for first sync"}
-                                </p>}
-                              </div>
-                              <div className="flex items-center gap-3">
-                                {(!ios || account.provider === "gmail_api") && <button
-                                  onClick={() => handleReauthorizeAccount(account.id, account.email)}
-                                  disabled={reauthStatus[account.id] === "authorizing"}
-                                  className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
-                                >
-                                  {reauthStatus[account.id] === "authorizing" && "Waiting..."}
-                                  {reauthStatus[account.id] === "done" && "Done!"}
-                                  {reauthStatus[account.id] === "error" && "Failed"}
-                                  {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && (ios ? "Reconnect" : "Re-authorize")}
-                                </button>}
-                                <button
-                                  onClick={() => handleResyncAccount(account.id)}
-                                  disabled={resyncStatus[account.id] === "syncing"}
-                                  className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
-                                >
-                                  {resyncStatus[account.id] === "syncing" && "Resyncing..."}
-                                  {resyncStatus[account.id] === "done" && "Done!"}
-                                  {resyncStatus[account.id] === "error" && "Failed"}
-                                  {(!resyncStatus[account.id] || resyncStatus[account.id] === "idle") && "Resync"}
-                                </button>
-                                <button
-                                  onClick={() => handleExportMailbox(account.id, account.email)}
-                                  disabled={exportStatus[account.id] === "exporting"}
-                                  className="text-xs text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
-                                >
-                                  {exportStatus[account.id] === "exporting" && "Exporting..."}
-                                  {exportStatus[account.id] === "done" && "Done!"}
-                                  {exportStatus[account.id] === "error" && "Failed"}
-                                  {(!exportStatus[account.id] || exportStatus[account.id] === "idle") && "Export MBOX"}
-                                </button>
-                                <button
-                                  onClick={() => handleRemoveAccount(account.id)}
-                                  className="text-xs text-danger hover:text-danger/80 transition-colors"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </Section>
 
                   {accounts.some((a) => a.provider === "caldav") && (
                     <Section title="Calendar Accounts">
@@ -1061,11 +1042,7 @@ export function SettingsPage() {
                     </Section>
                   )}
 
-                  {!ios && <>
-                  <SendAsAliasesSection />
-
-                  <ImapCalDavSection />
-
+                  {!ios && (
                   <Section title="Google API">
                     <div className="space-y-3">
                       <TextField
@@ -1097,8 +1074,7 @@ export function SettingsPage() {
                       </Button>
                     </div>
                   </Section>
-
-                  </>}
+                  )}
 
                   <Section title="Sync">
                     <div className="flex items-center justify-between">
@@ -1122,7 +1098,7 @@ export function SettingsPage() {
                           Full resync
                         </span>
                         <p className="text-xs text-text-tertiary mt-0.5">
-                          Re-download all emails from scratch
+                          Re-sync all mailboxes from scratch
                         </p>
                       </div>
                       <Button
@@ -1522,26 +1498,153 @@ export function SettingsPage() {
   );
 }
 
-function SendAsAliasesSection() {
-  const accounts = useAccountStore((s) => s.accounts);
+function MailboxGeneralSettings({
+  accounts,
+  activeAccountId,
+  ios,
+  lastSync,
+  reauthStatus,
+  resyncStatus,
+  exportStatus,
+  onReauthorize,
+  onResync,
+  onExport,
+  onRemove,
+}: {
+  accounts: { id: string; email: string; displayName: string | null; provider?: string }[];
+  activeAccountId: string | null;
+  ios: boolean;
+  lastSync: Record<string, number | null>;
+  reauthStatus: Record<string, "idle" | "authorizing" | "done" | "error">;
+  resyncStatus: Record<string, "idle" | "syncing" | "done" | "error">;
+  exportStatus: Record<string, "idle" | "exporting" | "done" | "error">;
+  onReauthorize: (accountId: string, email: string) => void;
+  onResync: (accountId: string) => void;
+  onExport: (accountId: string, email: string) => void;
+  onRemove: (accountId: string) => void;
+}) {
+  const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const account = mailAccounts.find((a) => a.id === (selectedAccountId ?? activeAccountId)) ?? mailAccounts[0] ?? null;
+
+  if (!account) {
+    return (
+      <p className="text-sm text-text-tertiary">
+        No mail accounts connected
+      </p>
+    );
+  }
+
+  const providerLabel = account.provider === "sandbox" ? "Sandbox" : account.provider === "ews" ? "EWS" : account.provider === "msgraph" ? "Microsoft 365" : account.provider === "imap" ? "IMAP" : "Gmail";
+
+  return (
+    <>
+      <Section title="Mailbox">
+        <SettingRow label="Account">
+          <select
+            aria-label="Mailbox account"
+            value={account.id}
+            onChange={(e) => setSelectedAccountId(e.target.value)}
+            className="w-64 max-w-full bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
+          >
+            {mailAccounts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.email}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+      </Section>
+
+      <Section title="Account">
+        <div
+          className={`flex justify-between py-2.5 px-4 bg-bg-secondary rounded-lg ${ios ? "flex-wrap gap-x-3" : "items-center"}`}
+        >
+          <div>
+            <div className="text-sm font-medium text-text-primary flex items-center gap-2">
+              {account.displayName ?? account.email}
+              <span className="text-[0.6rem] font-medium px-1.5 py-0.5 rounded-full bg-bg-tertiary text-text-tertiary">
+                {providerLabel}
+              </span>
+            </div>
+            <div className="text-xs text-text-tertiary">
+              {account.email}
+            </div>
+            {ios && account.provider !== "sandbox" && (
+              <p className="text-xs text-text-secondary mt-1">
+                {lastSync[account.id] ? `Last synced ${new Date(lastSync[account.id]! * 1000).toLocaleString()}` : "Waiting for first sync"}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            {(!ios || account.provider === "gmail_api") && (
+              <button
+                onClick={() => onReauthorize(account.id, account.email)}
+                disabled={reauthStatus[account.id] === "authorizing"}
+                className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+              >
+                {reauthStatus[account.id] === "authorizing" && "Waiting..."}
+                {reauthStatus[account.id] === "done" && "Done!"}
+                {reauthStatus[account.id] === "error" && "Failed"}
+                {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && (ios ? "Reconnect" : "Re-authorize")}
+              </button>
+            )}
+            <button
+              onClick={() => onResync(account.id)}
+              disabled={resyncStatus[account.id] === "syncing"}
+              className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+            >
+              {resyncStatus[account.id] === "syncing" && "Resyncing..."}
+              {resyncStatus[account.id] === "done" && "Done!"}
+              {resyncStatus[account.id] === "error" && "Failed"}
+              {(!resyncStatus[account.id] || resyncStatus[account.id] === "idle") && "Resync"}
+            </button>
+            <button
+              onClick={() => onExport(account.id, account.email)}
+              disabled={exportStatus[account.id] === "exporting"}
+              className="text-xs text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
+            >
+              {exportStatus[account.id] === "exporting" && "Exporting..."}
+              {exportStatus[account.id] === "done" && "Done!"}
+              {exportStatus[account.id] === "error" && "Failed"}
+              {(!exportStatus[account.id] || exportStatus[account.id] === "idle") && "Export MBOX"}
+            </button>
+            <button
+              onClick={() => onRemove(account.id)}
+              className="text-xs text-danger hover:text-danger/80 transition-colors"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Trusted Image Senders">
+        <ImageAllowlistSettings accountId={account.id} hideHeading />
+      </Section>
+
+      {!ios && <SendAsAliasesSection accountId={account.id} />}
+
+      {!ios && <ImapCalDavSection accountId={account.id} />}
+    </>
+  );
+}
+
+function SendAsAliasesSection({ accountId }: { accountId: string }) {
   const [aliases, setAliases] = useState<SendAsAlias[]>([]);
 
   useEffect(() => {
-    const activeAccount = accounts.find((a) => a.isActive);
-    if (!activeAccount) return;
     let cancelled = false;
-    getAliasesForAccount(activeAccount.id).then((dbAliases) => {
+    setAliases([]);
+    getAliasesForAccount(accountId).then((dbAliases) => {
       if (cancelled) return;
       setAliases(dbAliases.map(mapDbAlias));
     });
     return () => { cancelled = true; };
-  }, [accounts]);
-
-  const activeAccount = accounts.find((a) => a.isActive);
+  }, [accountId]);
 
   const handleSetDefault = async (alias: SendAsAlias) => {
-    if (!activeAccount) return;
-    await setDefaultAlias(activeAccount.id, alias.id);
+    await setDefaultAlias(accountId, alias.id);
     setAliases((prev) =>
       prev.map((a) => ({
         ...a,
@@ -2077,26 +2180,29 @@ function ShortcutsTab() {
   );
 }
 
-function ImapCalDavSection() {
+function ImapCalDavSection({ accountId }: { accountId: string }) {
   const accounts = useAccountStore((s) => s.accounts);
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
   const [account, setAccount] = useState<import("@/services/db/accounts").DbAccount | null>(null);
 
   useEffect(() => {
-    if (!activeAccountId) return;
+    let cancelled = false;
+    setAccount(null);
     import("@/services/db/accounts").then(({ getAccount }) => {
-      getAccount(activeAccountId).then(setAccount);
+      getAccount(accountId).then((loaded) => {
+        if (!cancelled) setAccount(loaded);
+      });
     });
-  }, [activeAccountId]);
+    return () => { cancelled = true; };
+  }, [accountId]);
 
-  const activeUiAccount = accounts.find((a) => a.id === activeAccountId);
+  const activeUiAccount = accounts.find((a) => a.id === accountId);
   const isImap = activeUiAccount?.provider === "imap";
 
   if (!isImap || !account) return null;
 
   return (
     <Section title="Calendar (CalDAV)">
-      <CalDavSettingsInline account={account} onSaved={() => {
+      <CalDavSettingsInline key={account.id} account={account} onSaved={() => {
         // Reload account
         import("@/services/db/accounts").then(({ getAccount }) => {
           getAccount(account.id).then(setAccount);

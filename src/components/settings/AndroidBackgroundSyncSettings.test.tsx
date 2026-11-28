@@ -7,11 +7,11 @@ const status={enabled:true,intervalMinutes:30,lastAttempt:0,lastSuccess:0,lastEr
 beforeEach(()=>{vi.clearAllMocks();m.android.mockReturnValue(true);m.status.mockResolvedValue(status);m.configure.mockResolvedValue({...status,enabled:false});m.battery.mockResolvedValue(undefined);});
 describe('Android background mail settings',()=>{
  it('lets the user disable periodic checks and reflects the saved native setting',async()=>{
-  render(<AndroidBackgroundSyncSettings/>);const toggle=screen.getByRole('checkbox');await waitFor(()=>expect(toggle).toBeEnabled());expect(toggle).toBeChecked();fireEvent.click(toggle);
+  render(<AndroidBackgroundSyncSettings/>);expect(screen.getByRole('heading',{name:'Background sync'})).toBeInTheDocument();const toggle=screen.getByRole('checkbox');await waitFor(()=>expect(toggle).toBeEnabled());expect(toggle).toBeChecked();fireEvent.click(toggle);
   await waitFor(()=>expect(m.configure).toHaveBeenCalledWith(false));await waitFor(()=>expect(toggle).not.toBeChecked());
  });
  it('explains when background authorization needs reconnection',async()=>{
-  m.status.mockResolvedValue({...status,lastError:'reconnect'});render(<AndroidBackgroundSyncSettings/>);expect(await screen.findByRole('status')).toHaveTextContent('Reconnect your Google account');
+  m.status.mockResolvedValue({...status,lastError:'reconnect'});render(<AndroidBackgroundSyncSettings/>);expect(await screen.findByRole('status')).toHaveTextContent('Reconnect your account in Mailbox settings');
  });
  it('offers a button to request unrestricted battery when optimization is active',async()=>{
   m.status.mockResolvedValue({...status,batteryOptimizationIgnored:false});render(<AndroidBackgroundSyncSettings/>);

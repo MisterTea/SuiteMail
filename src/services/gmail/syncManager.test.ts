@@ -17,6 +17,7 @@ vi.mock("../db/accounts", () => ({
 }));
 vi.mock("../db/settings", () => ({
   getSetting: vi.fn().mockResolvedValue("365"),
+  setSetting: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../db/threads", () => ({
   getThreadCountForAccount: vi.fn(),
@@ -56,9 +57,12 @@ import {
   stopBackgroundSync,
   setAndroidSyncForeground,
   triggerSync,
+  forceFullSync,
   onSyncStatus,
 } from "./syncManager";
-import { getAccount } from "../db/accounts";
+import { getAccount, clearAccountHistoryId } from "../db/accounts";
+import { clearAllFolderSyncStates } from "../db/folderSyncState";
+import { imapInitialSync } from "../imap/imapSync";
 import { getGmailClient } from "./tokenManager";
 import { backfillBodies } from "./sync";
 import { GMAIL_BACKFILL_BUDGET_MS } from "./syncManager";
@@ -416,6 +420,23 @@ describe("syncManager", () => {
       } finally {
         unsubscribe();
       }
+    });
+  });
+
+  describe("forceFullSync", () => {
+    it("clears sync cursors and folder sync states and resyncs all mailboxes", async () => {
+      const gmail = makeGmailAccount("g1", null);
+      const imap = { ...makeGmailAccount("i1", null), provider: "imap" as const };
+      mockGetAccount.mockImplementation(async (id: string) => (id === "g1" ? gmail : id === "i1" ? imap : null));
+
+      await forceFullSync(["g1", "i1"]);
+
+      expect(clearAccountHistoryId).toHaveBeenCalledWith("g1");
+      expect(clearAccountHistoryId).toHaveBeenCalledWith("i1");
+      expect(clearAllFolderSyncStates).toHaveBeenCalledWith("g1");
+      expect(clearAllFolderSyncStates).toHaveBeenCalledWith("i1");
+      expect(mockInitialSync).toHaveBeenCalledTimes(1);
+      expect(imapInitialSync).toHaveBeenCalledTimes(1);
     });
   });
 });

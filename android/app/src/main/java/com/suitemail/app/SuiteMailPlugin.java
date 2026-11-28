@@ -47,6 +47,19 @@ public class SuiteMailPlugin extends Plugin {
         return nativeCall(command, args);
     }
 
+    /** Calls any Rust core command from native background workers, configuring Proton Bridge if needed. */
+    static String coreCall(android.content.Context context, String command, org.json.JSONObject args) throws Exception {
+        if (command.startsWith("imap_") || command.startsWith("smtp_")) {
+            org.json.JSONObject config = args.optJSONObject("config");
+            if (config != null && ProtonBridge.ACCOUNT_HOST.equals(config.optString("host"))) {
+                JSObject jsConfig = JSObject.fromJSONObject(config);
+                ProtonBridge.configure(context, jsConfig, command.startsWith("smtp_"));
+                args.put("config", jsConfig);
+            }
+        }
+        return nativeCall(command, args.toString());
+    }
+
     @Override public void load() {
         activeInstance = new WeakReference<>(this);
         startupTelemetry = StartupTelemetry.forProcess(getContext());
@@ -189,9 +202,37 @@ public class SuiteMailPlugin extends Plugin {
                     call.resolve(result);
                     return;
                 }
-                if (command.equals("proton_login") || command.equals("proton_remove") || command.equals("proton_status")) {
+                if (command.equals("proton_login") || command.equals("proton_remove") || command.equals("proton_status") || command.equals("proton_repair")) {
                     JSObject result = new JSObject();
                     result.put("value", ProtonBridge.invoke(getContext(), command.substring(7), args));
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("log_diagnostic")) {
+                    String level = args.optString("level", "error");
+                    String msg = args.optString("message", "");
+                    if ("warn".equals(level)) {
+                        android.util.Log.w("SuiteMailJs", msg);
+                    } else {
+                        android.util.Log.e("SuiteMailJs", msg);
+                    }
+                    JSObject result = new JSObject();
+                    result.put("value", true);
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("get_recent_logs")) {
+                    JSObject result = new JSObject();
+                    result.put("value", readRecentNativeLogs());
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("export_diagnostic_logs")) {
+                    String filename = args.optString("filename", "suitemail-logs.txt");
+                    String content = args.optString("content", "");
+                    exportDiagnosticLogsFile(filename, content);
+                    JSObject result = new JSObject();
+                    result.put("value", true);
                     call.resolve(result);
                     return;
                 }
@@ -240,6 +281,59 @@ public class SuiteMailPlugin extends Plugin {
                 call.reject(msg, e);
             }
         });
+    }
+
+    private String readRecentNativeLogs() {
+        Process process = null;
+        try {
+            int pid = android.os.Process.myPid();
+            process = new ProcessBuilder(
+                "logcat", "-d", "-v", "time", "-t", "400", "--pid=" + pid,
+                "-s", "SuiteMailJs", "SuiteMailProton", "SuiteMailImap", "SuiteMailBackfill",
+                "BackgroundMailWorker", "AndroidRuntime", "WM-WorkerWrapper"
+            ).redirectErrorStream(true).start();
+            StringBuilder out = new StringBuilder();
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (out.length() + line.length() + 1 > 100_000) break;
+                    out.append(line).append('\n');
+                }
+            }
+            process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            return out.toString();
+        } catch (Exception e) {
+            return "Failed to read logcat: " + e.getMessage();
+        } finally {
+            if (process != null) process.destroy();
+        }
+    }
+
+    private void exportDiagnosticLogsFile(String rawFilename, String content) throws Exception {
+        String safeName = rawFilename.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (!safeName.endsWith(".txt")) safeName = safeName + ".txt";
+        java.io.File logDir = new java.io.File(getContext().getCacheDir(), "diagnostic-logs");
+        if (!logDir.exists() && !logDir.mkdirs()) {
+            throw new java.io.IOException("Could not create diagnostic log directory");
+        }
+        java.io.File outFile = new java.io.File(logDir, safeName);
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+            fos.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        Uri uri = androidx.core.content.FileProvider.getUriForFile(
+            getContext(),
+            getContext().getPackageName() + ".fileprovider",
+            outFile
+        );
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_SUBJECT, "SuiteMail Diagnostic Logs");
+        share.putExtra(Intent.EXTRA_STREAM, uri);
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent chooser = Intent.createChooser(share, "Share diagnostic logs");
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getActivity().runOnUiThread(() -> getActivity().startActivity(chooser));
     }
 
     static boolean isEmulator() {

@@ -6,7 +6,13 @@
 package main
 
 /*
+#cgo LDFLAGS: -llog
+#include <android/log.h>
 #include <stdlib.h>
+
+static void suitemail_proton_log(int prio, const char *msg) {
+    __android_log_write(prio, "SuiteMailProton", msg);
+}
 */
 import "C"
 
@@ -69,8 +75,27 @@ var state struct {
 	*engine
 }
 
+type androidLogWriter struct{}
+
+func (androidLogWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg != "" {
+		cstr := C.CString(msg)
+		C.suitemail_proton_log(C.ANDROID_LOG_WARN, cstr)
+		C.free(unsafe.Pointer(cstr))
+	}
+	return len(p), nil
+}
+
+func logProtonInfo(format string, args ...any) {
+	cstr := C.CString(fmt.Sprintf(format, args...))
+	C.suitemail_proton_log(C.ANDROID_LOG_INFO, cstr)
+	C.free(unsafe.Pointer(cstr))
+}
+
 func start(directory string, vaultKey []byte) (*engine, error) {
-	logrus.SetLevel(logrus.ErrorLevel)
+	logrus.SetOutput(androidLogWriter{})
+	logrus.SetLevel(logrus.WarnLevel)
 	// Bridge shares the Android process with the WebView and Rust backend.
 	debug.SetMemoryLimit(192 * 1024 * 1024)
 	if !filepath.IsAbs(directory) || len(vaultKey) != 32 {
@@ -153,12 +178,19 @@ func start(directory string, vaultKey []byte) (*engine, error) {
 		result = &engine{Bridge: b, certificate: certificate, loaded: make(chan struct{})}
 		go func() {
 			for event := range eventCh {
-				if _, ok := event.(events.AllUsersLoaded); ok {
+				logProtonInfo("event: %T", event)
+				switch ev := event.(type) {
+				case events.AllUsersLoaded:
 					select {
 					case <-result.loaded:
 					default:
 						close(result.loaded)
 					}
+				case events.UserBadEvent:
+					logProtonInfo("UserBadEvent for %s (%v); triggering automatic resync", ev.UserID, ev.Error)
+					go func(uid string) {
+						_ = b.SendBadEventUserFeedback(context.Background(), uid, true)
+					}(ev.UserID)
 				}
 			}
 		}()
@@ -261,8 +293,23 @@ func dispatch(r request) (any, error) {
 		if err != nil || len(info.BridgePass) == 0 {
 			return nil, errors.New("sign in to your Proton account again from Add account")
 		}
+		if info.State == bridge.SignedOut {
+			logProtonInfo("user state=SignedOut, requires re-login")
+			return nil, errors.New("Proton session expired — sign in to your Proton account again from Add account")
+		}
+		logProtonInfo("connection state=%d imapPort=%d smtpPort=%d", info.State, e.GetIMAPPort(), e.GetSMTPPort())
 		return map[string]any{"password": string(info.BridgePass), "imapPort": e.GetIMAPPort(),
 			"smtpPort": e.GetSMTPPort(), "certificate": e.certificate}, nil
+	case "repair":
+		select {
+		case <-e.loaded:
+		case <-ctx.Done():
+			return nil, errors.New("Proton Bridge is still restoring accounts. Try again when online.")
+		}
+		logProtonInfo("starting Proton Bridge repair/resync")
+		e.Repair()
+		logProtonInfo("finished Proton Bridge repair/resync")
+		return true, nil
 	case "remove":
 		for _, id := range e.GetUserIDs() {
 			info, err := e.GetUserInfo(id)

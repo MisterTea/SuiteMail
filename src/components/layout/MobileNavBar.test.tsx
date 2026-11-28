@@ -127,7 +127,7 @@ describe("MobileNavBar", () => {
     expect(mockOpenComposer).toHaveBeenCalledWith({ mode: "new" });
   });
 
-  it.each([["General", "general"], ["Mailbox", "notifications"]])("opens %s settings", (label, tab) => {
+  it.each([["General", "general"], ["Mailbox", "mailbox-general"]])("opens %s settings", (label, tab) => {
     render(<MobileNavBar />);
     fireEvent.click(screen.getByRole("button", { name: `${label} settings` }));
     expect(mockNavigateToSettings).toHaveBeenCalledWith(tab);

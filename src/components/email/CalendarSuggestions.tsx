@@ -114,7 +114,7 @@ export function CalendarSuggestions({ message, context = EMPTY_CONTEXT }: Props)
       <div className="p-4 space-y-3 text-sm text-text-secondary">
         <p>{targets === null ? "Loading your calendars…" : "No writable calendars are available. Connect or configure a calendar in Settings."}</p>
         {targetErrors.map((error, index) => <p key={index} role="alert">{error}</p>)}
-        {targets !== null && <><button className="text-accent" onClick={() => { setReview(null); navigateToSettings("accounts"); }}>Open calendar settings</button>
+        {targets !== null && <><button className="text-accent" onClick={() => { setReview(null); navigateToSettings("mailbox-general"); }}>Open calendar settings</button>
           <button className="ml-3 text-accent" onClick={() => void loadTargets()}>Retry</button></>}
       </div>
     </Modal>)}

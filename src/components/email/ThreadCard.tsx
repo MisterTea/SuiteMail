@@ -17,6 +17,9 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 const SWIPE_TRANSITION_MS = 200;
+const SWIPE_DEADZONE_PX = 24;
+const VERTICAL_SCROLL_CANCEL_PX = 12;
+const HORIZONTAL_SWIPE_RATIO = 1.5;
 
 interface ThreadCardProps {
   thread: Thread;
@@ -250,6 +253,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const touchOffsetRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
   const touchStartXRef = useRef<number | null>(null);
+  const swipeAxisRef = useRef<"horizontal" | null>(null);
   const pendingSwipe = useRef<{ run: () => Promise<void>; timeout: ReturnType<typeof setTimeout> } | null>(null);
 
   useEffect(() => () => {
@@ -287,20 +291,40 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     }
     touchStartYRef.current = e.touches[0]?.clientY ?? null;
     touchStartXRef.current = e.touches[0]?.clientX ?? null;
+    swipeAxisRef.current = null;
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
     if (touchStartXRef.current === null) return;
-    const currentX = e.touches[0]?.clientX ?? 0;
-    const diff = currentX - touchStartXRef.current;
-    if (longPressTimer.current && Math.abs(diff) > 10) clearTimeout(longPressTimer.current);
-    const vertical = Math.abs((e.touches[0]?.clientY ?? 0) - (touchStartYRef.current ?? 0));
-    if (androidMobile && vertical > 12 && vertical > Math.abs(diff)) {
+    if (e.touches.length > 1) {
       if (longPressTimer.current) clearTimeout(longPressTimer.current);
       touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      swipeAxisRef.current = null;
       resetSwipe();
       return;
     }
+    const currentX = e.touches[0]?.clientX ?? 0;
+    const currentY = e.touches[0]?.clientY ?? 0;
+    const diff = currentX - touchStartXRef.current;
+    const absX = Math.abs(diff);
+    const absY = touchStartYRef.current !== null ? Math.abs(currentY - touchStartYRef.current) : 0;
+    if (longPressTimer.current && (absX > 10 || absY > 10)) clearTimeout(longPressTimer.current);
+
+    if (swipeAxisRef.current === null) {
+      if (absY > VERTICAL_SCROLL_CANCEL_PX && absX <= absY * HORIZONTAL_SWIPE_RATIO) {
+        if (longPressTimer.current) clearTimeout(longPressTimer.current);
+        touchStartXRef.current = null;
+        touchStartYRef.current = null;
+        resetSwipe();
+        return;
+      }
+      if (absX < SWIPE_DEADZONE_PX || absX <= absY * HORIZONTAL_SWIPE_RATIO) {
+        return;
+      }
+      swipeAxisRef.current = "horizontal";
+    }
+
     const offset = Math.max(-120, Math.min(120, diff));
     touchOffsetRef.current = offset;
     setTouchOffset(offset);
@@ -356,6 +380,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
     if (touchStartXRef.current === null) return;
     touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    swipeAxisRef.current = null;
 
     const finalOffset = touchOffsetRef.current;
     if (consumedLongPress.current || Math.abs(finalOffset) <= swipeThreshold) {
@@ -382,6 +408,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
     if (touchStartXRef.current === null) return;
     touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    swipeAxisRef.current = null;
     resetSwipe();
   };
 

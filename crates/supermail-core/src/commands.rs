@@ -56,9 +56,10 @@ pub async fn imap_fetch_new_uids(
     config: ImapConfig,
     folder: String,
     since_uid: u32,
+    since_date: Option<String>,
 ) -> Result<Vec<u32>, String> {
     let mut session = imap_client::connect(&config).await?;
-    let uids = imap_client::fetch_new_uids(&mut session, &folder, since_uid).await?;
+    let uids = imap_client::fetch_new_uids(&mut session, &folder, since_uid, since_date.as_deref()).await?;
     let _ = session.logout().await;
     Ok(uids)
 }

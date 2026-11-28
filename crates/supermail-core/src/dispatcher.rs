@@ -40,9 +40,14 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
             let folder: String = serde_json::from_value(args["folder"].clone())
                 .map_err(|e| format!("Invalid folder: {e}"))?;
-            let since_uid: u32 = serde_json::from_value(args["since_uid"].clone())
+            let since_uid_val = args.get("since_uid").or_else(|| args.get("sinceUid")).cloned().unwrap_or(Value::Null);
+            let since_uid: u32 = serde_json::from_value(since_uid_val)
                 .map_err(|e| format!("Invalid since_uid: {e}"))?;
-            let res = commands::imap_fetch_new_uids(config, folder, since_uid).await?;
+            let since_date: Option<String> = args
+                .get("since_date")
+                .or_else(|| args.get("sinceDate"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let res = commands::imap_fetch_new_uids(config, folder, since_uid, since_date).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
         "imap_search_all_uids" => {
@@ -124,7 +129,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .map_err(|e| format!("Invalid folder: {e}"))?;
             let uid: u32 = serde_json::from_value(args["uid"].clone())
                 .map_err(|e| format!("Invalid uid: {e}"))?;
-            let part_id: String = serde_json::from_value(args["part_id"].clone())
+            let part_id_val = args.get("part_id").or_else(|| args.get("partId")).cloned().unwrap_or(Value::Null);
+            let part_id: String = serde_json::from_value(part_id_val)
                 .map_err(|e| format!("Invalid part_id: {e}"))?;
             let res = commands::imap_fetch_attachment(config, folder, uid, part_id).await?;
             Ok(json!(res))
@@ -143,7 +149,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let folder: String = serde_json::from_value(args["folder"].clone())
                 .map_err(|e| format!("Invalid folder: {e}"))?;
             let flags: Option<String> = serde_json::from_value(args["flags"].clone()).ok();
-            let raw_message: String = serde_json::from_value(args["raw_message"].clone())
+            let raw_message_val = args.get("raw_message").or_else(|| args.get("rawMessage")).cloned().unwrap_or(Value::Null);
+            let raw_message: String = serde_json::from_value(raw_message_val)
                 .map_err(|e| format!("Invalid raw_message: {e}"))?;
             commands::imap_append_message(config, folder, flags, raw_message).await?;
             Ok(Value::Null)
@@ -153,7 +160,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
             let folder: String = serde_json::from_value(args["folder"].clone())
                 .map_err(|e| format!("Invalid folder: {e}"))?;
-            let since_date: Option<String> = serde_json::from_value(args["since_date"].clone()).ok();
+            let since_date_val = args.get("since_date").or_else(|| args.get("sinceDate")).cloned().unwrap_or(Value::Null);
+            let since_date: Option<String> = serde_json::from_value(since_date_val).ok();
             let res = commands::imap_search_folder(config, folder, since_date).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
@@ -162,9 +170,11 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
             let folder: String = serde_json::from_value(args["folder"].clone())
                 .map_err(|e| format!("Invalid folder: {e}"))?;
-            let batch_size: u32 = serde_json::from_value(args["batch_size"].clone())
+            let batch_size_val = args.get("batch_size").or_else(|| args.get("batchSize")).cloned().unwrap_or(Value::Null);
+            let batch_size: u32 = serde_json::from_value(batch_size_val)
                 .unwrap_or(50);
-            let since_date: Option<String> = serde_json::from_value(args["since_date"].clone()).ok();
+            let since_date_val = args.get("since_date").or_else(|| args.get("sinceDate")).cloned().unwrap_or(Value::Null);
+            let since_date: Option<String> = serde_json::from_value(since_date_val).ok();
             let res = commands::imap_sync_folder(config, folder, batch_size, since_date).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
@@ -173,7 +183,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
             let folder: String = serde_json::from_value(args["folder"].clone())
                 .map_err(|e| format!("Invalid folder: {e}"))?;
-            let uid_range: String = serde_json::from_value(args["uid_range"].clone())
+            let uid_range_val = args.get("uid_range").or_else(|| args.get("uidRange")).cloned().unwrap_or(Value::Null);
+            let uid_range: String = serde_json::from_value(uid_range_val)
                 .map_err(|e| format!("Invalid uid_range: {e}"))?;
             let res = commands::imap_raw_fetch_diagnostic(config, folder, uid_range).await?;
             Ok(json!(res))
@@ -189,7 +200,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
         "smtp_send_email" => {
             let config = serde_json::from_value(args["config"].clone())
                 .map_err(|e| format!("Invalid SmtpConfig: {e}"))?;
-            let raw_email: String = serde_json::from_value(args["raw_email"].clone())
+            let raw_email_val = args.get("raw_email").or_else(|| args.get("rawEmail")).cloned().unwrap_or(Value::Null);
+            let raw_email: String = serde_json::from_value(raw_email_val)
                 .map_err(|e| format!("Invalid raw_email: {e}"))?;
             let res = commands::smtp_send_email(config, raw_email).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())

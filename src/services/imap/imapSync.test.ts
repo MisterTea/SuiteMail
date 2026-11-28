@@ -994,4 +994,68 @@ describe("conversation labels and metadata during import", () => {
       expect(msg.labelIds).toEqual([]);
     }
   });
+
+  it("delta sync passes since_date in DeltaCheckRequest, filters out older messages, and runs filterBatch outside withTransaction", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const oldMsg = createMockImapMessage({
+      uid: 100,
+      folder: "INBOX",
+      message_id: "<old-delta@test>",
+      subject: "Very Old",
+      date: nowSec - 400 * 86400, // older than 30 days
+    });
+    const recentMsg = createMockImapMessage({
+      uid: 101,
+      folder: "INBOX",
+      message_id: "<recent-delta@test>",
+      subject: "Recent",
+      date: nowSec - 3600,
+    });
+
+    const folderInbox = createMockImapFolder({ path: "INBOX", raw_path: "INBOX", exists: 2 });
+    mockImapListFolders.mockResolvedValue([folderInbox]);
+    vi.mocked(getAllFolderSyncStates).mockResolvedValue([
+      { account_id: "acc-1", folder_path: "INBOX", uidvalidity: 1, last_uid: 50, modseq: null, last_sync_at: 0 },
+    ]);
+    vi.mocked(imapDeltaCheck).mockResolvedValue([
+      { folder: "INBOX", uidvalidity: 1, new_uids: [100, 101], uidvalidity_changed: false },
+    ]);
+    mockImapFetchMessages.mockResolvedValue(createMockImapFetchResult([oldMsg, recentMsg]));
+
+    let insideTx = false;
+    let filterCalledInsideTx = false;
+    const { withTransaction } = await import("../db/connection");
+    vi.mocked(withTransaction).mockImplementationOnce(async (fn) => {
+      insideTx = true;
+      try {
+        return await fn();
+      } finally {
+        insideTx = false;
+      }
+    });
+    const flushSpy = vi.fn().mockResolvedValue(undefined);
+    const filterSpy = Object.assign(
+      vi.fn(async () => {
+        if (insideTx) filterCalledInsideTx = true;
+        return { filtered: true };
+      }),
+      { flush: flushSpy },
+    );
+    vi.mocked(prepareFilterBatch).mockResolvedValueOnce(filterSpy);
+
+    const result = await imapDeltaSync("acc-1", 30);
+
+    // since_date was passed in DeltaCheckRequest
+    expect(imapDeltaCheck).toHaveBeenCalledWith(
+      expect.anything(),
+      [expect.objectContaining({ folder: "INBOX", last_uid: 50, since_date: expect.stringMatching(/^\d{1,2}-[A-Z][a-z]{2}-\d{4}$/) })],
+    );
+    // Only the recent message was stored (old message skipped)
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages[0]?.subject).toBe("Recent");
+    // Filter ran outside the SQLite transaction and flushed once
+    expect(filterSpy).toHaveBeenCalledTimes(1);
+    expect(filterCalledInsideTx).toBe(false);
+    expect(flushSpy).toHaveBeenCalledTimes(1);
+  });
 });

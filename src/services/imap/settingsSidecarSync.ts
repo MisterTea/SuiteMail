@@ -4,6 +4,7 @@ import {
   imapAppendMessage,
   imapSearchAllUids,
   imapFetchMessages,
+  imapFetchAttachment,
   imapFetchRawMessage,
   imapDeleteMessages,
   imapGetFolderStatus,
@@ -16,6 +17,7 @@ import {
   SETTINGS_FILTERS_FOLDER,
   isSettingsFolder,
 } from "./folderMapper";
+import { extractSidecarBodyText } from "./sidecarBody";
 import { upsertFolderSyncState } from "../db/folderSyncState";
 import {
   setSetting,
@@ -199,8 +201,13 @@ export async function ensureSettingsFolder(
     return name === SETTINGS_SIDECAR_FOLDER || name === "settings";
   });
   const delim = parentFolder?.delimiter || folders[0]?.delimiter || "/";
+  // Proton Bridge forbids creating mailboxes at the root; user folders live under "Folders/".
+  const hasProtonFoldersNamespace =
+    folders.some((f) => f.raw_path === "Folders") &&
+    folders.some((f) => f.raw_path === "Labels");
+  const defaultParent = delim === "." ? "settings" : SETTINGS_SIDECAR_FOLDER;
   const parentPath = parentFolder?.raw_path || parentFolder?.path ||
-    (delim === "." ? "settings" : SETTINGS_SIDECAR_FOLDER);
+    (hasProtonFoldersNamespace ? `Folders${delim}${SETTINGS_SIDECAR_FOLDER}` : defaultParent);
   if (!parentFolder) {
     try {
       await imapCreateFolder(config, parentPath);
@@ -242,7 +249,7 @@ export function buildSettingsEmail(
     `X-SuperMail-Sidecar: true`,
     `X-SuperMail-Settings-Type: ${type}`,
     `MIME-Version: 1.0`,
-    `Content-Type: ${type === "general" ? "application/json" : "text/plain"}; charset=utf-8`,
+    `Content-Type: text/plain; charset=utf-8`,
     `Content-Transfer-Encoding: 8bit`,
     ``,
     jsonBody,
@@ -321,11 +328,11 @@ export async function fetchCurrentSettingsMessage<T>(
     if (!msg) {
       return { uids, payload: null, folder };
     }
-    const rawText = msg.body_text || msg.body_html || "";
-    if (!rawText.trim()) {
+    const rawText = extractSidecarBodyText(msg.body_text, msg.body_html);
+    if (!rawText) {
       return { uids, payload: null, folder };
     }
-    const payload = JSON.parse(rawText.trim()) as T;
+    const payload = JSON.parse(rawText) as T;
     return { uids, payload, folder };
   } catch {
     return { uids, payload: null, folder };
@@ -434,11 +441,31 @@ export async function syncGeneralSettings(
   const msg = fetchResult.messages[0];
   if (!msg) return null;
 
-  const rawText = msg.body_text || msg.body_html || "";
-  if (!rawText.trim()) return null;
+  let rawText = extractSidecarBodyText(msg.body_text, msg.body_html);
+  if (!rawText && msg.attachments && msg.attachments.length > 0) {
+    try {
+      const b64 = await imapFetchAttachment(config, folderPath, msg.uid, msg.attachments[0]!.part_id);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      rawText = extractSidecarBodyText(new TextDecoder().decode(bytes), null);
+    } catch {
+      // fall through to raw fallback
+    }
+  }
+  if (!rawText) {
+    try {
+      const raw = await imapFetchRawMessage(config, folderPath, msg.uid);
+      const headersEnd = /\r?\n\r?\n/.exec(raw);
+      if (headersEnd) {
+        rawText = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!rawText) return null;
 
   try {
-    const payload = JSON.parse(rawText.trim()) as GeneralSettingsPayload;
+    const payload = JSON.parse(rawText) as GeneralSettingsPayload;
     if (payload && payload.settings) {
       const settings = syncableSettings(payload.settings);
       for (const [key, value] of Object.entries(settings)) {
@@ -492,13 +519,13 @@ async function readFilterSnapshot(
   folder: string,
   message: { uid: number; body_text: string | null; body_html: string | null },
 ): Promise<FiltersSettingsPayload> {
-  let body = message.body_text || message.body_html || "";
-  if (!body.trim()) {
+  let body = extractSidecarBodyText(message.body_text, message.body_html);
+  if (!body) {
     // Older clients wrote application/json, which the native mail parser exposes as an attachment.
     const raw = await imapFetchRawMessage(config, folder, message.uid);
     const headersEnd = /\r?\n\r?\n/.exec(raw);
     if (headersEnd && /^X-SuperMail-Settings-Type:[ \t]*filters[ \t]*\r?$/im.test(raw.slice(0, headersEnd.index))) {
-      body = raw.slice(headersEnd.index + headersEnd[0].length);
+      body = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
     }
   }
 
@@ -710,7 +737,7 @@ export async function syncMailRules(accountId: string, config: ImapConfig, email
     type: "rules",
     matchesFolder: isRulesSettingsFolder,
     async decode(message) {
-      const payload = JSON.parse(message.body_text || message.body_html || "") as MailRulesPayload;
+      const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as MailRulesPayload;
       if (payload?.version !== 1 || !Array.isArray(payload.rules)) throw new Error("Invalid IMAP mail rules message");
       validateRevisions(payload.revisions);
       return { rules: payload.rules.map(readMailRuleEntry), revisions: payload.revisions };
@@ -764,7 +791,7 @@ export async function syncImageAllowlist(accountId: string, config: ImapConfig, 
       type: "image-allowlist",
       matchesFolder: isImageAllowlistSettingsFolder,
       async decode(message) {
-        const payload = JSON.parse(message.body_text || message.body_html || "") as ImageAllowlistPayload;
+        const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as ImageAllowlistPayload;
         if (payload?.version !== 1 || !Array.isArray(payload.senders) || payload.senders.some((address) =>
           typeof address !== "string" || !address || normalizeEmail(address) !== address)) {
           throw new Error("Invalid IMAP image allowlist message");

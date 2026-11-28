@@ -36,6 +36,48 @@ describe("Android conversation gestures",()=>{
     fireEvent.touchEnd(card);
     expect(state.archive).not.toHaveBeenCalled();
   });
+  it("ignores horizontal jitter within the deadzone and shows no swipe visuals during imperfect vertical scroll", () => {
+    render(<ThreadCard thread={thread} isSelected={false} onClick={vi.fn()} />);
+    const card = screen.getByRole("button", { name: /Unread email from/ });
+
+    // Start touch and drift slightly horizontally + vertically (still inside deadzone)
+    fireEvent.touchStart(card, { touches: [{ clientX: 200, clientY: 200 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 186, clientY: 208 }] }); // dx=-14, dy=8
+    expect(card.style.transform).toBe("");
+    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+    expect(screen.queryByText("Star")).not.toBeInTheDocument();
+
+    // Continue scrolling vertically with horizontal drift: vertical lock engages, still no swipe graphics
+    fireEvent.touchMove(card, { touches: [{ clientX: 180, clientY: 218 }] }); // dx=-20, dy=18
+    expect(card.style.transform).toBe("");
+    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+
+    // Even larger horizontal drift later in the vertical scroll must stay locked out
+    fireEvent.touchMove(card, { touches: [{ clientX: 140, clientY: 260 }] }); // dx=-60, dy=60
+    expect(card.style.transform).toBe("");
+    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+
+    fireEvent.touchEnd(card);
+    expect(state.archive).not.toHaveBeenCalled();
+    expect(state.star).not.toHaveBeenCalled();
+  });
+  it("keeps small horizontal movements inside the deadzone from showing partial swipe graphics", () => {
+    render(<ThreadCard thread={thread} isSelected={false} onClick={vi.fn()} />);
+    const card = screen.getByRole("button", { name: /Unread email from/ });
+
+    fireEvent.touchStart(card, { touches: [{ clientX: 200, clientY: 200 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 220, clientY: 200 }] }); // +20px < 24px deadzone
+    expect(card.style.transform).toBe("");
+    expect(screen.queryByText("Star")).not.toBeInTheDocument();
+
+    // Crossing the deadzone engages horizontal swipe smoothly
+    fireEvent.touchMove(card, { touches: [{ clientX: 230, clientY: 200 }] }); // +30px >= 24px
+    expect(card).toHaveStyle({ transform: "translateX(30px)" });
+    expect(screen.getByText("Star")).toBeInTheDocument();
+
+    fireEvent.touchEnd(card);
+    expect(state.star).not.toHaveBeenCalled();
+  });
   it("disables destructive swipe in Trash",()=>{
     state.label="trash";
     render(<ThreadCard thread={{...thread,labelIds:["TRASH"]}} isSelected={false} onClick={vi.fn()}/>);
