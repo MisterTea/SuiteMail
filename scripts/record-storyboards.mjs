@@ -16,6 +16,8 @@
  *   --slowmo <ms>              Action delay in ms for human-paced viewing [default: 200]
  *   --width <px>               Recording viewport width [default: 1280]
  *   --height <px>              Recording viewport height [default: 720]
+ *   --desktop                  Record the desktop/web UI (1440x900 landscape, mouse pointer) instead of phone
+ *   --poster-dir <dir>         Also write a JPEG poster per storyboard (taken mid-way, never the blank load frame)
  *   --keep-raw                 Keep original Playwright .webm files
  *   -h, --help                 Show this help message
  */
@@ -65,6 +67,8 @@ Options:
   --slowmo <ms>                Action delay in ms for smooth, realistic video [default: 200]
   --width <px>                 Video width [default: 1280]
   --height <px>                Video height [default: 720]
+  --desktop                    Record the desktop/web UI: 1440x900 landscape, mouse pointer, 600ms pacing
+  --poster-dir <dir>           Also write a JPEG poster per storyboard (mid-way frame, never blank)
   --keep-raw                   Keep raw .webm files instead of deleting after MP4 encoding
   -h, --help                   Display this help message
 
@@ -79,9 +83,12 @@ Examples:
 
 const storyboardInput = getArgValue("--storyboard", "-s") || "all";
 const outputDir = path.resolve(ROOT_DIR, getArgValue("--output", "-o") || "recordings");
-const slowMo = parseInt(getArgValue("--slowmo") || process.env.SLOW_MO || "650", 10);
-const videoWidth = parseInt(getArgValue("--width") || "390", 10);
-const videoHeight = parseInt(getArgValue("--height") || "844", 10);
+const desktop = hasFlag("--desktop");
+const slowMo = parseInt(getArgValue("--slowmo") || process.env.SLOW_MO || (desktop ? "600" : "650"), 10);
+const videoWidth = parseInt(getArgValue("--width") || (desktop ? "1440" : "390"), 10);
+const videoHeight = parseInt(getArgValue("--height") || (desktop ? "900" : "844"), 10);
+const posterDirArg = getArgValue("--poster-dir");
+const posterDir = posterDirArg ? path.resolve(ROOT_DIR, posterDirArg) : null;
 const keepRaw = hasFlag("--keep-raw");
 
 // --- Validate FFmpeg ---
@@ -144,6 +151,33 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+/**
+ * Playwright starts recording when the page is created, so the first second or so is the blank
+ * pre-load page. Find when the app first paints (first big visual change) so we can trim it, plus a short settle so the first frame is the loaded inbox.
+ */
+function findLeadInSeconds(videoPath) {
+  const res = spawnSync(
+    "ffmpeg",
+    ["-i", videoPath, "-vf", "select='gt(scene,0.01)',showinfo", "-an", "-f", "null", "-"],
+    { encoding: "utf8" },
+  );
+  const times = [...(res.stderr || "").matchAll(/pts_time:([0-9.]+)/g)].map((m) => parseFloat(m[1]));
+  const first = times.find((t) => t > 0.05);
+  return first === undefined ? 0 : first + 0.4;
+}
+
+// Where in each clip (fraction of its length) to grab the poster, when the default 40% shows a
+// less informative moment (e.g. search before results, a draft that was already discarded).
+const POSTER_FRACTION_OVERRIDES = { 10: 0.27, 15: 0.25, 19: 0.3 };
+
+function videoDurationSeconds(file) {
+  const out = execSync(
+    `ffprobe -v error -show_entries format=duration -of csv=p=0 "${file}"`,
+    { encoding: "utf8" },
+  );
+  return parseFloat(out.trim()) || 0;
+}
+
 async function main() {
   checkFFmpeg();
 
@@ -173,7 +207,7 @@ async function main() {
   const playwrightArgs = [
     "playwright",
     "test",
-    "--config=playwright.video.config.ts",
+    `--config=${desktop ? "playwright.desktop-video.config.ts" : "playwright.video.config.ts"}`,
   ];
 
   if (selectedIds && selectedIds.length > 0) {
@@ -233,10 +267,27 @@ async function main() {
 
     try {
       // FFmpeg command: High-compatibility H.264 with YUV420P & FastStart
+      const trimStart = desktop ? findLeadInSeconds(item.videoPath) : 0;
+      const ss = trimStart > 0 ? `-ss ${trimStart.toFixed(2)} ` : "";
       execSync(
-        `ffmpeg -y -i "${item.videoPath}" -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -movflags +faststart "${targetMp4Path}"`,
+        `ffmpeg -y ${ss}-i "${item.videoPath}" -c:v libx264 -preset fast -crf ${desktop ? 24 : 22} -pix_fmt yuv420p -movflags +faststart "${targetMp4Path}"`,
         { stdio: "ignore" }
       );
+
+      if (posterDir) {
+        fs.mkdirSync(posterDir, { recursive: true });
+        const posterPath = path.resolve(posterDir, mp4Filename.replace(/\.mp4$/, ".jpg"));
+        // Take the poster ~40% in: past the load/fade-in and before the end-of-clip hold, so it
+        // shows the feature mid-action rather than the blank pre-load page or an idle inbox.
+        const at = Math.max(0.5, videoDurationSeconds(targetMp4Path) * (desktop ? POSTER_FRACTION_OVERRIDES[num] ?? 0.4 : 0.4));
+        execSync(
+          `ffmpeg -y -ss ${at.toFixed(2)} -i "${targetMp4Path}" -frames:v 1 -vf "scale=${desktop ? 960 : 390}:-2" -q:v 3 "${posterPath}"`,
+          { stdio: "ignore" }
+        );
+        if (fs.statSync(posterPath).size < 15_000) {
+          console.warn(`\n[WARN] Poster for #${numPrefix} looks blank (${fs.statSync(posterPath).size} bytes)`);
+        }
+      }
 
       // Extract keyframe snapshots (1 frame per second) for visual UX analysis
       const framesDir = path.resolve(outputDir, "frames", `storyboard-${numPrefix}`);

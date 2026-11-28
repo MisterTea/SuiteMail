@@ -3,6 +3,9 @@ import { FakeServer } from "./fakeServer";
 import { getElectronBridgeScript } from "./electronBridge";
 
 const FAKE_SERVER_PORT = 3334;
+const BASE_URL = process.env.SUITEMAIL_BASE_URL || "http://localhost:1420";
+// Desktop recordings use a mouse pointer, not touch: route .tap() through .click().
+const DESKTOP_POINTER = process.env.SUITEMAIL_DESKTOP === "1";
 let fakeServer: FakeServer;
 
 test.beforeAll(async () => {
@@ -18,16 +21,60 @@ test.beforeEach(async () => {
   fakeServer.reset();
 });
 
+// Desktop recordings: hold the final frame so viewers can see the outcome
+// before the video ends (the page closes, finalizing the video, after this hook).
+test.afterEach(async ({ page }) => {
+  if (DESKTOP_POINTER) await page.waitForTimeout(Number(process.env.END_HOLD_MS || 2500));
+});
+
+// Desktop recordings: linger on the key moment of a workflow so viewers can read it.
+const dwell = (page: any, ms = 1500) => (DESKTOP_POINTER ? page.waitForTimeout(ms) : Promise.resolve());
+
+// A visible pointer for desktop recordings (Playwright videos do not draw the cursor).
+const DESKTOP_CURSOR_SCRIPT = `
+  (() => {
+    if (window.top !== window) return;
+    const init = () => {
+      const cursor = document.createElement('div');
+      cursor.setAttribute('aria-hidden', 'true');
+      cursor.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:22px;margin:-4px 0 0 -4px;z-index:2147483647;pointer-events:none;transition:transform 380ms cubic-bezier(.22,.8,.3,1);transform:translate(-40px,-40px);';
+      cursor.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+      const ripple = document.createElement('div');
+      ripple.style.cssText = 'position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:rgba(21,128,61,.35);z-index:2147483646;pointer-events:none;opacity:0;transform:scale(.4);';
+      document.documentElement.append(ripple, cursor);
+      window.addEventListener('mousemove', (e) => { cursor.style.transform = 'translate(' + e.clientX + 'px,' + e.clientY + 'px)'; }, true);
+      window.addEventListener('mousedown', (e) => {
+        cursor.style.transform = 'translate(' + e.clientX + 'px,' + e.clientY + 'px)';
+        ripple.style.transition = 'none';
+        ripple.style.left = e.clientX + 'px'; ripple.style.top = e.clientY + 'px';
+        ripple.style.opacity = '1'; ripple.style.transform = 'scale(.4)';
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          ripple.style.transition = 'opacity 500ms ease-out, transform 500ms ease-out';
+          ripple.style.opacity = '0'; ripple.style.transform = 'scale(1.5)';
+        }));
+      }, true);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  })();
+`;
+
 test.describe("Top 20 Email Workflows", () => {
   // Helper to setup page with Electron bridge and navigate to Inbox
   async function setupInboxPage(page: any) {
+    if (DESKTOP_POINTER) {
+      const locatorPrototype = Object.getPrototypeOf(page.locator("body"));
+      locatorPrototype.tap = function (options?: any) {
+        return this.click(options);
+      };
+      await page.addInitScript(DESKTOP_CURSOR_SCRIPT);
+    }
     await page.addInitScript(getElectronBridgeScript(FAKE_SERVER_PORT));
     page.on("console", (msg: any) => {
       if (msg.type() === "error") {
         console.error(`[Browser Error] ${msg.text()}`);
       }
     });
-    await page.goto("http://localhost:1420/#/mail/inbox");
+    await page.goto(`${BASE_URL}/#/mail/inbox`);
     // Wait for email list to load
     await expect(page.locator("text=Team Welcome & Onboarding Guide").first()).toBeVisible({ timeout: 15_000 });
   }
@@ -96,7 +143,7 @@ test.describe("Top 20 Email Workflows", () => {
     await setupInboxPage(page);
 
     // Tap Compose button (in mobile nav bar or sidebar)
-    const composeBtn = page.locator('button[aria-label="Compose email"]:visible, button:has-text("Compose"):visible').first(); // phone nav shows only "+".
+    const composeBtn = page.locator('button[aria-label="Compose email"]:visible, button[aria-label="Compose"]:visible, button:has-text("Compose"):visible').first(); // phone nav shows only "+".
     await expect(composeBtn).toBeVisible();
     await composeBtn.tap();
 
@@ -431,11 +478,12 @@ test.describe("Top 20 Email Workflows", () => {
     await tomorrowBtn.tap();
 
     // Thread is removed from active inbox
-    await expect(page.locator(`text=${threadTitle}`)).toHaveCount(0);
+    // (Scoped to the thread list: on desktop the reading pane keeps the subject.)
+    await expect(page.locator(`button[aria-label*="${threadTitle}"]`)).toHaveCount(0);
 
     // Navigate to Snoozed view in sidebar
     await tapSidebarFolder(page, "Snoozed");
-    await expect(page.locator(`text=${threadTitle}`).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(`button[aria-label*="${threadTitle}"]`).first()).toBeVisible({ timeout: 10_000 });
   });
 
   // Storyboard 14: Schedule Send
@@ -445,7 +493,7 @@ test.describe("Top 20 Email Workflows", () => {
     await setupInboxPage(page);
 
     // Open composer
-    const composeBtn = page.locator('button[aria-label="Compose email"]:visible, button:has-text("Compose"):visible').first(); // phone nav shows only "+".
+    const composeBtn = page.locator('button[aria-label="Compose email"]:visible, button[aria-label="Compose"]:visible, button:has-text("Compose"):visible').first(); // phone nav shows only "+".
     await composeBtn.tap();
 
     // Enter recipient and subject
@@ -487,6 +535,7 @@ test.describe("Top 20 Email Workflows", () => {
 
     // Composer automatically opens with pre-populated draft content
     await expect(page.locator('input[value="Draft Proposal for Q3 Campaign"]')).toBeVisible();
+    await dwell(page, 1800);
     await expect(page.locator("span:has-text('marketing@workplace.org')").first()).toBeVisible();
 
     // Discard draft cleanly
@@ -529,6 +578,7 @@ test.describe("Top 20 Email Workflows", () => {
     // CalendarInviteBanner is visible
     await expect(page.locator("text=Design System Architecture Review >> visible=true").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator("text=Conference Room B >> visible=true").first()).toBeVisible();
+    await dwell(page);
 
     // Tap Accept button
     const acceptBtn = page.locator('button:has-text("Accept")').first();
@@ -576,6 +626,7 @@ test.describe("Top 20 Email Workflows", () => {
 
     // AuthWarningBanner displayed due to SPF/DKIM/DMARC failure
     await expect(page.getByRole("heading",{name:process.env.SUITEMAIL_ANDROID === "1" ? "Sender couldn’t be verified" : "Authentication failed",exact:true})).toBeVisible();
+    await dwell(page, 2200);
 
     await openMobileActions(page);
     // Tap Report Spam button
@@ -613,6 +664,7 @@ test.describe("Top 20 Email Workflows", () => {
     // Multi-select bar appears showing '2 selected'
     const bulkBar = page.locator("text=2 selected").first();
     await expect(bulkBar).toBeVisible();
+    await dwell(page);
 
     // Tap Archive selected button in the floating multi-select bar
     const bulkArchiveBtn = page.locator('button[title="Archive selected"]').first();
