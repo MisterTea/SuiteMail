@@ -34,7 +34,8 @@
     "dev:android": "node scripts/dev-android.mjs",
     "build:ios": "tsc && vite build --mode ios && cap sync ios && bash scripts/build-ios-core.sh",
     "ios:test-bg": "bash scripts/ios-test-bg.sh",
-    "dev:ios": "npm run build:ios && cap open ios"
+    "dev:ios": "npm run build:ios && cap open ios",
+    "run:ios-mac": "bash scripts/run-ios-mac.sh"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

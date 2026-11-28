@@ -23,6 +23,16 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
   -derivedDataPath ios/DerivedData -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 ```
 
+## Run on an Apple silicon Mac (testing only)
+
+Run the iOS app on your Mac as "Designed for iPad" to exercise iOS code without a phone. Mac users should use the Electron desktop app. Sign in under Xcode > Settings > Accounts, set `DEVELOPMENT_TEAM` in `ios/Signing.local.xcconfig`, run `npm run build:ios`, then:
+
+```sh
+npm run run:ios-mac
+```
+
+The script builds for `My Mac (Designed for iPad)`, wraps the signed app in the layout macOS needs, and opens it. Opening the raw `Debug-iphoneos/App.app` fails with "incorrect executable format". It builds as `com.suitemail.app.mac` because LaunchServices will not start a second app while the desktop build (`com.suitemail.app`) is running. Set `IOS_MAC_BUNDLE_ID=com.suitemail.app` to use the real ID after quitting the desktop app. In Xcode, choose the App scheme and the "My Mac (Designed for iPad)" destination.
+
 ## Configure Google and signing
 
 Create an **iOS** OAuth client for `com.suitemail.app` in the SuiteLeaf Google Cloud project. Enable the Gmail API, add the Gmail modify scope under Google Auth Platform, and allowlist named test users while the project is in Testing. Google expires these test grants after seven days.
