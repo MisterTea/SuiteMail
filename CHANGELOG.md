@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.14 (2026-11-28)
+
+* Add Android background sync for IMAP and Microsoft mailboxes after their initial foreground sync.
+* Fix IMAP incremental sync and improve how mailbox settings and metadata sync across devices.
+* Add an exportable sync log and an option to include diagnostics in feedback.
+* Reorganize mailbox settings and improve Android inbox summary previews.
+* Reduce the startup JavaScript bundle and fix a composer crash when a mail link launches SuiteMail.
+
 ## 0.1.13 (2026-11-27)
 
 * Use adaptive pacing and in-batch 429 retries for background Gmail backfill on Android and iOS so large mailboxes finish cleanly without aborting on burst rate limits.
