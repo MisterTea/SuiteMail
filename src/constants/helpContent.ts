@@ -919,9 +919,10 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "Notifications & VIP senders",
         summary: "Desktop notifications with smart filtering.",
         description:
-          "Get desktop notifications when new email arrives. Smart notifications let you choose which inbox categories trigger notifications (e.g., only Primary), reducing noise from updates and promotions. Add VIP senders who always trigger a notification regardless of category — useful for your boss, key clients, or family. Muted threads never trigger notifications. Notifications use your OS's native notification system.",
+          "Get desktop notifications when new email arrives. When many new emails sync for one account at once, SuiteMail consolidates them into a single alert (\"You have X new emails in account Y\"). Smart notifications let you choose which inbox categories trigger notifications (e.g., only Primary), reducing noise from updates and promotions. Add VIP senders who always trigger a notification regardless of category — useful for your boss, key clients, or family. Muted threads never trigger notifications. Notifications use your OS's native notification system.",
         tips: [
           { text: "Enable notifications in Settings > Notifications." },
+          { text: "Many new emails from one account consolidate into a single notification." },
           { text: "Smart notifications: choose which categories trigger alerts." },
           { text: "Add VIP senders who always notify regardless of category." },
           { text: "Muted threads never trigger notifications." },

@@ -196,10 +196,37 @@ describe("Android new mail notifications", () => {
     expect(mocks.showNotification).toHaveBeenCalledTimes(2);
     expect(mocks.showNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       title: "personal@example.com",
-      body: "2 new emails",
+      body: "You have 2 new emails in account personal@example.com",
       timestamp: 1704067800000,
       group: "mailbox:account-1",
       groupTitle: "personal@example.com",
+      extra: { accountId: "account-1" },
+    }));
+  });
+
+  it("keeps batching while emails keep arriving during a long sync", async () => {
+    const { queueNewEmailNotification } = await import("./notificationManager");
+    const { useAccountStore } = await import("../../stores/accountStore");
+    useAccountStore.setState({
+      accounts: [{ id: "account-1", email: "personal@example.com", displayName: null, avatarUrl: null, isActive: true }],
+    });
+
+    queueNewEmailNotification("Alice", "One", "thread-1", "account-1", "alice@example.com", "", 1704067200000);
+    await vi.advanceTimersByTimeAsync(1500);
+    queueNewEmailNotification("Bob", "Two", "thread-2", "account-1", "bob@example.com", "", 1704067800000);
+    await vi.advanceTimersByTimeAsync(1500);
+    queueNewEmailNotification("Carol", "Three", "thread-3", "account-1", "carol@example.com", "", 1704068400000);
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      title: "personal@example.com",
+      body: "You have 3 new emails in account personal@example.com",
+      timestamp: 1704068400000,
+      group: "mailbox:account-1",
       extra: { accountId: "account-1" },
     }));
   });

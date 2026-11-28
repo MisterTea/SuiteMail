@@ -383,14 +383,60 @@ export async function sendEmailNotification(
 
 /**
  * Show a notification for new emails.
- * Batches notifications to avoid spam during sync.
+ * Batches per account with a trailing idle window so a large sync
+ * consolidates into one notification instead of flushing mid-sync.
  */
 interface PendingMailBatch {
   count: number;
   timestamp?: number;
+  from: string;
+  subject: string;
+  snippet: string;
+  ctx: NotificationContext;
+  timer?: ReturnType<typeof setTimeout>;
+  startedAt: number;
 }
 
+const MAIL_BATCH_IDLE_MS = 2_000;
+const MAIL_BATCH_MAX_MS = 30_000;
+
 const pendingMailBatches = new Map<string | undefined, PendingMailBatch>();
+const notifyChains = new Map<string | undefined, Promise<void>>();
+
+function accountEmailLabel(accountId?: string): string {
+  if (!accountId) return "SuiteMail";
+  return useAccountStore.getState().accounts.find((account) => account.id === accountId)?.email ?? "SuiteMail";
+}
+
+function flushMailBatch(accountId: string | undefined): void {
+  const batch = pendingMailBatches.get(accountId);
+  if (!batch) return;
+  pendingMailBatches.delete(accountId);
+  if (batch.timer) clearTimeout(batch.timer);
+
+  const { count, timestamp: when, from, subject, snippet, ctx } = batch;
+  if (count === 1) {
+    void notifyPlatform(from, subject || "(No subject)", ctx, snippet, when);
+    return;
+  }
+
+  const accountEmail = accountEmailLabel(accountId);
+  void notifyPlatform(
+    accountEmail,
+    `You have ${count} new emails in account ${accountEmail}`,
+    { accountId },
+    undefined,
+    when,
+  );
+}
+
+function scheduleMailBatchFlush(accountId: string | undefined, batch: PendingMailBatch): void {
+  if (batch.timer) clearTimeout(batch.timer);
+  const idleDeadline = Date.now() + MAIL_BATCH_IDLE_MS;
+  const maxDeadline = batch.startedAt + MAIL_BATCH_MAX_MS;
+  const delay = Math.max(0, Math.min(idleDeadline, maxDeadline) - Date.now());
+  batch.timer = setTimeout(() => flushMailBatch(accountId), delay);
+}
 
 export function queueNewEmailNotification(
   from: string,
@@ -402,50 +448,58 @@ export function queueNewEmailNotification(
   timestamp?: number | string | Date,
 ): void {
   if (!notificationsEnabled) return;
-  void (async () => {
-    if (accountId) {
-      const preferences = await getAccountNotificationPreferences(accountId);
-      if (!preferences.enabled) return;
-      if (isDuringQuietHours(preferences)) {
-        const vip = preferences.vipBypass && fromAddress
-          && (await getVipSenders(accountId)).has(normalizeEmail(fromAddress));
-        if (!vip) {
-          if (preferences.digest) {
-            const db = await getDb();
-            await db.execute(`INSERT INTO quiet_mail_digest (account_id, count) VALUES ($1, 1)
-              ON CONFLICT(account_id) DO UPDATE SET count = count + 1`, [accountId]);
+
+  // Serialize preference checks + batch updates per account so concurrent
+  // sync arrivals cannot each open their own batch.
+  const previous = notifyChains.get(accountId) ?? Promise.resolve();
+  const next = previous
+    .then(async () => {
+      if (accountId) {
+        const preferences = await getAccountNotificationPreferences(accountId);
+        if (!preferences.enabled) return;
+        if (isDuringQuietHours(preferences)) {
+          const vip = preferences.vipBypass && fromAddress
+            && (await getVipSenders(accountId)).has(normalizeEmail(fromAddress));
+          if (!vip) {
+            if (preferences.digest) {
+              const db = await getDb();
+              await db.execute(`INSERT INTO quiet_mail_digest (account_id, count) VALUES ($1, 1)
+                ON CONFLICT(account_id) DO UPDATE SET count = count + 1`, [accountId]);
+            }
+            return;
           }
-          return;
         }
       }
-    }
-    if (!notificationsEnabled) return;
+      if (!notificationsEnabled) return;
 
-    const ctx = { threadId, accountId, fromAddress, subject };
-    lastNotificationContext = ctx;
-    const emailTimestamp = normalizeNotificationTimestamp(timestamp);
-    const batch = pendingMailBatches.get(accountId);
-    if (batch) {
-      batch.count++;
-      if (emailTimestamp !== undefined && (batch.timestamp === undefined || emailTimestamp > batch.timestamp)) {
-        batch.timestamp = emailTimestamp;
+      const ctx = { threadId, accountId, fromAddress, subject };
+      lastNotificationContext = ctx;
+      const emailTimestamp = normalizeNotificationTimestamp(timestamp);
+      const existing = pendingMailBatches.get(accountId);
+      if (existing) {
+        existing.count++;
+        if (emailTimestamp !== undefined && (existing.timestamp === undefined || emailTimestamp > existing.timestamp)) {
+          existing.timestamp = emailTimestamp;
+        }
+        scheduleMailBatchFlush(accountId, existing);
+        return;
       }
-      return;
-    }
 
-    const newBatch = { count: 1, timestamp: emailTimestamp };
-    pendingMailBatches.set(accountId, newBatch);
-    setTimeout(() => {
-      pendingMailBatches.delete(accountId);
-      const { count, timestamp: when } = newBatch;
-      if (count === 1) {
-        void notifyPlatform(from, subject || "(No subject)", ctx, snippet, when);
-      } else {
-        const account = useAccountStore.getState().accounts.find((account) => account.id === accountId);
-        void notifyPlatform(account?.email ?? "SuiteMail", `${count} new emails`, { accountId }, undefined, when);
-      }
-    }, 2000);
-  })().catch((error) => console.warn("Could not queue a mail notification", error));
+      const batch: PendingMailBatch = {
+        count: 1,
+        timestamp: emailTimestamp,
+        from,
+        subject,
+        snippet,
+        ctx,
+        startedAt: Date.now(),
+      };
+      pendingMailBatches.set(accountId, batch);
+      scheduleMailBatchFlush(accountId, batch);
+    })
+    .catch((error) => console.warn("Could not queue a mail notification", error));
+
+  notifyChains.set(accountId, next.then(() => undefined, () => undefined));
 }
 
 /**
