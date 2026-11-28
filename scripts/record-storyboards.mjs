@@ -17,6 +17,7 @@
  *   --width <px>               Recording viewport width [default: 1280]
  *   --height <px>              Recording viewport height [default: 720]
  *   --desktop                  Record the desktop/web UI (1440x900 landscape, mouse pointer) instead of phone
+ *   --narration-dir <dir>      Mux storyboard-NN.wav voice-overs from <dir> into the MP4s (extends the final hold so video outlasts audio)
  *   --poster-dir <dir>         Also write a JPEG poster per storyboard (taken mid-way, never the blank load frame)
  *   --keep-raw                 Keep original Playwright .webm files
  *   -h, --help                 Show this help message
@@ -68,6 +69,7 @@ Options:
   --width <px>                 Video width [default: 1280]
   --height <px>                Video height [default: 720]
   --desktop                    Record the desktop/web UI: 1440x900 landscape, mouse pointer, 600ms pacing
+  --narration-dir <dir>        Mux storyboard-NN.wav voice-overs from <dir> into the MP4s; the last frame is held until the audio finishes
   --poster-dir <dir>           Also write a JPEG poster per storyboard (mid-way frame, never blank)
   --keep-raw                   Keep raw .webm files instead of deleting after MP4 encoding
   -h, --help                   Display this help message
@@ -87,6 +89,8 @@ const desktop = hasFlag("--desktop");
 const slowMo = parseInt(getArgValue("--slowmo") || process.env.SLOW_MO || (desktop ? "600" : "650"), 10);
 const videoWidth = parseInt(getArgValue("--width") || (desktop ? "1440" : "390"), 10);
 const videoHeight = parseInt(getArgValue("--height") || (desktop ? "900" : "844"), 10);
+const narrationDirArg = getArgValue("--narration-dir");
+const narrationDir = narrationDirArg ? path.resolve(ROOT_DIR, narrationDirArg) : null;
 const posterDirArg = getArgValue("--poster-dir");
 const posterDir = posterDirArg ? path.resolve(ROOT_DIR, posterDirArg) : null;
 const keepRaw = hasFlag("--keep-raw");
@@ -286,6 +290,28 @@ async function main() {
         );
         if (fs.statSync(posterPath).size < 15_000) {
           console.warn(`\n[WARN] Poster for #${numPrefix} looks blank (${fs.statSync(posterPath).size} bytes)`);
+        }
+      }
+
+      if (narrationDir) {
+        const wav = path.resolve(narrationDir, `storyboard-${numPrefix}.wav`);
+        if (fs.existsSync(wav)) {
+          // Voice-over starts shortly after the clip opens; hold the last frame until it has
+          // finished plus a short tail, so the video never ends before the audio does.
+          const lead = 0.5;
+          const tail = 0.9;
+          const v = videoDurationSeconds(targetMp4Path);
+          const a = videoDurationSeconds(wav);
+          const total = Math.max(v, lead + a + tail);
+          const pad = Math.max(0, total - v);
+          const narrated = `${targetMp4Path}.narrated.mp4`;
+          execSync(
+            `ffmpeg -y -i "${targetMp4Path}" -i "${wav}" -filter_complex "[0:v]tpad=stop_mode=clone:stop_duration=${pad.toFixed(2)}[v];[1:a]adelay=${Math.round(lead * 1000)}:all=1,apad[a]" -map "[v]" -map "[a]" -t ${total.toFixed(2)} -c:v libx264 -preset fast -crf ${desktop ? 24 : 22} -pix_fmt yuv420p -c:a aac -b:a 128k -ar 48000 -ac 1 -movflags +faststart "${narrated}"`,
+            { stdio: "ignore" }
+          );
+          fs.renameSync(narrated, targetMp4Path);
+        } else {
+          console.warn(`\n[WARN] No narration audio for #${numPrefix} (${wav})`);
         }
       }
 
