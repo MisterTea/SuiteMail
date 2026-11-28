@@ -422,6 +422,7 @@ describe("iOS notification actions (shared handler)", () => {
     await vi.waitFor(() => expect(mocks.archiveThread).toHaveBeenCalledOnce());
 
     const { navigateToLabel } = await import("../../router/navigate");
+    (await import("../appReady")).markAppReady();
     listener({ actionId: "tap", notification: { id: 8, extra: context } });
     await vi.waitFor(() => expect(navigateToLabel).toHaveBeenCalledWith("all", { threadId: "thread-1" }));
   });

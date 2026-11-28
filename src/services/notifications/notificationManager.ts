@@ -1,7 +1,8 @@
 import { addSettingChangeListener, getSetting } from "../db/settings";
 import { useComposerStore } from "../../stores/composerStore";
 import { navigateToLabel } from "../../router/navigate";
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
+import { registerPluginOnce } from "@/platform/pluginRegistry";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { getDb } from "../db/connection";
 import { getMessagesForThread } from "../db/messages";
@@ -22,6 +23,8 @@ import { escapeHtml } from "../../utils/sanitize";
 import { getDefaultSignature } from "../db/signatures";
 import { buildRawEmail } from "../../utils/emailBuilder";
 import { upsertContact } from "../db/contacts";
+import { isAppReady, whenAppReady } from "../appReady";
+import { rememberThreadHint } from "./openHints";
 
 let nextNotificationId = Date.now() % 1_000_000_000;
 const SUMMARY_TIMEOUT_MS = 5_000;
@@ -80,9 +83,10 @@ let androidMailNotifications: MailNotificationsPlugin | null = null;
 let iosMailNotifications: MailNotificationsPlugin | null = null;
 
 function getAndroidMailNotifications(): MailNotificationsPlugin | null {
-  if (Capacitor.getPlatform() !== "android" || typeof registerPlugin !== "function") return null;
+  if (Capacitor.getPlatform() !== "android") return null;
   if (!androidMailNotifications) {
-    androidMailNotifications = registerPlugin<MailNotificationsPlugin>("SuiteMail");
+    // Shared with platform/android.ts, which registers the same "SuiteMail" plugin.
+    androidMailNotifications = registerPluginOnce<MailNotificationsPlugin>("SuiteMail");
   }
   return androidMailNotifications;
 }
@@ -542,15 +546,35 @@ export function notifySnoozeReturn(subject: string): void {
   notifyPlatform("Snoozed email returned", subject || "(No subject)");
 }
 
-function openNotification(context?: NotificationContext) {
+/**
+ * Every notification tap ends here: Electron clicks, Android intent extras (warm and cold start, retained until
+ * JS listens), and iOS taps through Capacitor's localNotificationActionPerformed (including the replay of a tap that
+ * cold-launched the app). A cold start can deliver the tap before the database and router are up, so wait for
+ * startup first. The thread may not be stored yet (native background code posted the notification before JS synced
+ * it, or sync stores headers first); the thread view shows a loading state and fetches it.
+ */
+export async function openNotification(context?: NotificationContext): Promise<void> {
   void showAndFocusMainWindow();
-  if (context?.accountId) {
-    const accounts = useAccountStore.getState();
-    if (!accounts.accounts.some((account) => account.id === context.accountId)) return;
+  const tappedAt = Date.now();
+  const ready = isAppReady();
+  await whenAppReady();
+  if (!context?.accountId && !context?.threadId) return;
+  console.info(`[notifications] Opening notification thread=${context.threadId ?? "-"} account=${context.accountId ?? "-"} (app ${ready ? "already running" : `started up, waited ${Date.now() - tappedAt}ms`})`);
+  const accounts = useAccountStore.getState();
+  if (context.accountId) {
+    if (!accounts.accounts.some((account) => account.id === context.accountId)) {
+      // The account was removed since the notification was posted.
+      navigateToLabel("inbox");
+      return;
+    }
     accounts.setActiveAccount(context.accountId);
   }
-  if (context?.threadId) navigateToLabel("all", { threadId: context.threadId });
-  else if (context?.accountId) navigateToLabel("inbox");
+  if (context.threadId) {
+    if (context.accountId) rememberThreadHint(context.accountId, context.threadId, context);
+    navigateToLabel("all", { threadId: context.threadId });
+  } else {
+    navigateToLabel("inbox");
+  }
 }
 
 let flushingDigest = false;

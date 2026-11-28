@@ -1,0 +1,112 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getPlatform: vi.fn(),
+  registerPlugin: vi.fn(),
+  addMailNotificationListener: vi.fn(),
+  addListener: vi.fn(),
+  getSetting: vi.fn(),
+  navigateToLabel: vi.fn(),
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { getPlatform: mocks.getPlatform },
+  registerPlugin: mocks.registerPlugin,
+}));
+vi.mock("@capacitor/local-notifications", () => ({ LocalNotifications: {
+  checkPermissions: vi.fn(async () => ({ display: "granted" })),
+  requestPermissions: vi.fn(async () => ({ display: "granted" })),
+  addListener: mocks.addListener,
+  schedule: vi.fn(),
+} }));
+vi.mock("../db/settings", () => ({ getSetting: mocks.getSetting, setSetting: vi.fn(async () => {}), addSettingChangeListener: vi.fn() }));
+vi.mock("../db/threads", () => ({ getThreadById: vi.fn() }));
+vi.mock("../ai/providerManager", () => ({ isAiAvailable: vi.fn() }));
+vi.mock("../ai/aiService", () => ({ summarizeInboxThread: vi.fn() }));
+vi.mock("../backgroundCheckers", () => ({ createBackgroundChecker: () => ({ start: vi.fn() }) }));
+vi.mock("../../router/navigate", () => ({ navigateToLabel: mocks.navigateToLabel }));
+
+const ACCOUNT = { id: "a1", email: "me@example.com", displayName: null, avatarUrl: null, isActive: true, provider: "gmail_api" };
+const context = { accountId: "a1", threadId: "t1", subject: "Lunch?", fromAddress: "friend@example.com" };
+
+async function setup(platform: "android" | "ios") {
+  vi.resetModules();
+  mocks.getPlatform.mockReturnValue(platform);
+  const { useAccountStore } = await import("@/stores/accountStore");
+  useAccountStore.setState({ accounts: [ACCOUNT], activeAccountId: null });
+  const appReady = await import("../appReady");
+  const manager = await import("./notificationManager");
+  const hints = await import("./openHints");
+  await manager.initNotifications();
+  return { useAccountStore, appReady, hints };
+}
+
+function localNotificationListener() {
+  return mocks.addListener.mock.calls.find(([name]) => name === "localNotificationActionPerformed")![1] as (event: unknown) => void;
+}
+function androidIntentListener() {
+  return mocks.addMailNotificationListener.mock.calls.find(([name]) => name === "mailNotificationOpened")![1] as (ctx: unknown) => void;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.registerPlugin.mockReturnValue({ showNotification: vi.fn(), log: vi.fn(async () => {}), addListener: mocks.addMailNotificationListener });
+  mocks.addMailNotificationListener.mockResolvedValue({ remove: vi.fn() });
+  mocks.addListener.mockResolvedValue({ remove: vi.fn() });
+  mocks.getSetting.mockResolvedValue(null);
+});
+
+describe("opening a notification", () => {
+  it("Android: a tap delivered during cold start waits for app startup before navigating", async () => {
+    const { appReady, useAccountStore } = await setup("android");
+    androidIntentListener()(context);
+    await Promise.resolve();
+    expect(mocks.navigateToLabel).not.toHaveBeenCalled();
+
+    appReady.markAppReady();
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" }));
+    expect(useAccountStore.getState().activeAccountId).toBe("a1");
+  });
+
+  it("iOS: a tap through Capacitor's localNotificationActionPerformed opens the thread", async () => {
+    const { appReady } = await setup("ios");
+    appReady.markAppReady();
+    localNotificationListener()({ actionId: "tap", notification: { id: 1, extra: context } });
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" }));
+  });
+
+  it("remembers the notification's subject and sender for the loading screen", async () => {
+    const { appReady, hints } = await setup("android");
+    appReady.markAppReady();
+    androidIntentListener()(context);
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalled());
+    expect(hints.getThreadHint("a1", "t1")).toEqual({ subject: "Lunch?", fromAddress: "friend@example.com" });
+  });
+
+  it("a tap for an account that was removed lands in the inbox instead of nowhere", async () => {
+    const { appReady } = await setup("android");
+    appReady.markAppReady();
+    androidIntentListener()({ ...context, accountId: "gone-account" });
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
+    expect(mocks.navigateToLabel).not.toHaveBeenCalledWith("all", expect.anything());
+  });
+
+  it("a summary notification with only an account opens that account's inbox", async () => {
+    const { appReady } = await setup("android");
+    appReady.markAppReady();
+    androidIntentListener()({ accountId: "a1" });
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
+  });
+
+  it("gives up waiting for startup after the timeout so a failed startup can't swallow the tap", async () => {
+    vi.useFakeTimers();
+    try {
+      await setup("android");
+      androidIntentListener()(context);
+      await vi.advanceTimersByTimeAsync(20_001);
+      expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -279,9 +279,10 @@ describe("Android new mail notifications", () => {
     });
     expect(notificationCtor).not.toHaveBeenCalled();
     expect(on).toHaveBeenCalledExactlyOnceWith("supermail:mail-notification-opened", expect.any(Function));
+    (await import("../appReady")).markAppReady();
     on.mock.calls[0][1]({ accountId: "account-2" });
     expect(invoke).toHaveBeenLastCalledWith("show_main_window");
+    await vi.waitFor(() => expect(navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox"));
     expect(useAccountStore.getState().activeAccountId).toBe("account-2");
-    expect(navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox");
   });
 });

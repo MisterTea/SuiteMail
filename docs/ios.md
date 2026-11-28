@@ -14,6 +14,8 @@ npm run dev:ios
 
 Choose an iPhone simulator and run the **App** scheme. `npm run build:ios` prepares the packaged web files and the XCFramework without opening Xcode. Re-run it after changing the web app or Rust. The iOS bundle excludes the desktop Gmail client ID and client secret.
 
+`cap sync ios` rewrites `ios/App/CapApp-SPM/Package.swift` to `platforms: [.iOS(.v26)]` (it copies the major version from `IPHONEOS_DEPLOYMENT_TARGET`), which a Swift 5.9 manifest can't build (`'v26' is unavailable`). The `capacitor:sync:after` and `capacitor:update:after` hooks in `package.json` run `scripts/fix-ios-spm-platform.mjs`, which writes the equivalent `.iOS("26.0")`, so `npx cap sync ios` leaves the committed file unchanged. `npm run build:ios` also fails if the manifest still needs the fix (`--check`).
+
 To run the iPhone UI smoke test, select a disposable iPhone simulator on iOS 26 or later. Use `xcrun simctl list devices available` to find its ID. The test enables the local sandbox account, searches its generated inbox, recovers a draft after relaunch, and sends it within the sandbox. Run the **App** scheme’s test action in Xcode, or use:
 
 ```sh
@@ -76,6 +78,18 @@ npm run logs:ios-sim -- --file
 ```
 
 The raw command is `log stream --style compact --predicate 'subsystem == "com.suitemail.app"'`. For the Simulator, prefix it with `xcrun simctl spawn booted`.
+
+## Notification taps
+
+Every tap on a mail notification reaches the web layer as `localNotificationActionPerformed` and ends in `openNotification` (`src/services/notifications/notificationManager.ts`). It waits for app startup (database and router), then opens the thread. A thread the app hasn't stored yet (the notification came from native background code, or the metadata-first sync hasn't filtered it) shows a loading state in the reading pane while `ensureThreadAvailable` fetches just that thread through the normal sync pipeline. After about 25 seconds it shows "Couldn’t load this message" with Retry and Go to inbox; a thread deleted on the server shows "This message is no longer available". The log category is `notifications`.
+
+To exercise this without tapping a banner, a debug build accepts a launch argument that delivers the same event as a real tap, including on a cold launch:
+
+```sh
+open -n ios/DerivedData/Build/Products/MacWrapper/SuiteMail-iOS.app --args \
+  -SuiteMailDebugOpenNotification "ACCOUNT_ID|THREAD_ID|Subject|sender@example.com"
+npm run logs:ios-mac -- --last 1m --category notifications
+```
 
 ## Device and TestFlight verification
 

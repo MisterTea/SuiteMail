@@ -49,6 +49,7 @@ import {
   stopBundleChecker,
 } from "./services/bundles/bundleManager";
 import { initNotifications } from "./services/notifications/notificationManager";
+import { markAppReady } from "./services/appReady";
 import {
   initGlobalShortcut,
   unregisterComposeShortcut,
@@ -132,6 +133,10 @@ export default function App() {
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [initialized, setInitialized] = useState(false);
+  // Notification taps that cold-launched the app wait for this before navigating.
+  useEffect(() => {
+    if (initialized) markAppReady();
+  }, [initialized]);
   const [showStartupTelemetryPrompt, setShowStartupTelemetryPrompt] = useState<boolean | null>(null);
   const accountCount = useAccountStore((s) => s.accounts.length);
   const [syncFailure, setSyncFailure] = useState<{ accountId: string; message: string } | null>(null);

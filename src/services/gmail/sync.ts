@@ -379,6 +379,31 @@ export async function backfillBodies(
 }
 
 /**
+ * Filter one stored thread that was never filtered so it shows up in mail lists (for example a thread opened from
+ * a notification before the sync cycle repaired it). Returns true when the thread is marked filtered afterwards.
+ */
+export async function filterStoredThread(accountId: string, threadId: string): Promise<boolean> {
+  if (await isEmailFiltered(accountId, threadId)) {
+    // Filtered per its metadata doc, but the thread row was never updated: just sync the row.
+    await markEmailFiltered(accountId, threadId, true);
+    return true;
+  }
+  const thread = await getThreadById(accountId, threadId);
+  const rows = await getMessagesForThread(accountId, threadId);
+  if (!rows.length) return false;
+  const messages: ParsedMessage[] = rows.map((m) => ({
+    id: m.id, threadId, fromAddress: m.from_address, fromName: m.from_name, toAddresses: m.to_addresses,
+    ccAddresses: m.cc_addresses, bccAddresses: m.bcc_addresses, replyTo: m.reply_to, subject: m.subject,
+    snippet: m.snippet ?? "", date: m.date, isRead: Boolean(m.is_read), isStarred: Boolean(m.is_starred),
+    bodyHtml: m.body_html, bodyText: m.body_text, rawSize: m.raw_size ?? 0, internalDate: m.internal_date ?? m.date,
+    labelIds: [], hasAttachments: Boolean(thread?.has_attachments), attachments: [],
+    listUnsubscribe: m.list_unsubscribe, listUnsubscribePost: m.list_unsubscribe_post, authResults: m.auth_results,
+  }));
+  await applyFiltersOnce(accountId, threadId, messages, rows.every((m) => m.body_cached) ? "full" : "metadata");
+  return isEmailFiltered(accountId, threadId);
+}
+
+/**
  * Filter threads that were stored but never filtered, so they show up in mail lists: threads from builds
  * that skipped filtering for metadata-only mail, native background downloads, and failed filter runs.
  * Returns the number of threads marked filtered.
@@ -392,25 +417,7 @@ export async function filterUnfilteredThreads(accountId: string, options: Backfi
     for (const threadId of ids) {
       if (shouldStop(options)) break;
       attempted.add(threadId);
-      if (await isEmailFiltered(accountId, threadId)) {
-        // Filtered per its metadata doc, but the thread row was never updated: just sync the row.
-        await markEmailFiltered(accountId, threadId, true);
-        marked++;
-        continue;
-      }
-      const thread = await getThreadById(accountId, threadId);
-      const rows = await getMessagesForThread(accountId, threadId);
-      if (!rows.length) continue;
-      const messages: ParsedMessage[] = rows.map((m) => ({
-        id: m.id, threadId, fromAddress: m.from_address, fromName: m.from_name, toAddresses: m.to_addresses,
-        ccAddresses: m.cc_addresses, bccAddresses: m.bcc_addresses, replyTo: m.reply_to, subject: m.subject,
-        snippet: m.snippet ?? "", date: m.date, isRead: Boolean(m.is_read), isStarred: Boolean(m.is_starred),
-        bodyHtml: m.body_html, bodyText: m.body_text, rawSize: m.raw_size ?? 0, internalDate: m.internal_date ?? m.date,
-        labelIds: [], hasAttachments: Boolean(thread?.has_attachments), attachments: [],
-        listUnsubscribe: m.list_unsubscribe, listUnsubscribePost: m.list_unsubscribe_post, authResults: m.auth_results,
-      }));
-      await applyFiltersOnce(accountId, threadId, messages, rows.every((m) => m.body_cached) ? "full" : "metadata");
-      if (await isEmailFiltered(accountId, threadId)) marked++;
+      if (await filterStoredThread(accountId, threadId)) marked++;
     }
     if (marked) window.dispatchEvent(new Event("suitemail-sync-progress"));
   }

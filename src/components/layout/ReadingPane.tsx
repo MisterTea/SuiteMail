@@ -3,6 +3,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { getThreadById } from "@/services/db/threads";
 import { mapDbThread } from "@/services/db/mapThread";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
+import { ThreadLoadingState } from "../email/ThreadLoadingState";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { EmptyState } from "../ui/EmptyState";
@@ -13,6 +14,10 @@ export function ReadingPane() {
   const accountId = useAccountStore((state) => state.activeAccountId);
   const listed = useThreadStore((state) => selectedThreadId ? state.threadMap.get(selectedThreadId) : undefined);
   const [direct, setDirect] = useState<Thread | null>(null);
+  const lookupKey = JSON.stringify([accountId, selectedThreadId]);
+  const [lookupState, setLookup] = useState<{ key: string; status: "found" | "missing" } | null>(null);
+  const lookup = lookupState?.key === lookupKey ? lookupState.status : "pending";
+  const [reload, setReload] = useState(0);
   const selectedThread = listed?.accountId === accountId
     ? listed
     : direct?.accountId === accountId && direct?.id === selectedThreadId ? direct : null;
@@ -20,11 +25,34 @@ export function ReadingPane() {
   useEffect(() => {
     if (!accountId || !selectedThreadId || listed?.accountId === accountId) return;
     let current = true;
-    void getThreadById(accountId, selectedThreadId).then((row) => row && mapDbThread(row)).then((thread) => {
-      if (current && thread) setDirect(thread);
-    }).catch(() => {});
+    const key = JSON.stringify([accountId, selectedThreadId]);
+    void getThreadById(accountId, selectedThreadId).then(async (row) => {
+      if (!row) return null;
+      // Stored by a background download but never filtered: lists wouldn't show it yet.
+      if (!row.is_filtered) {
+        void import("@/services/gmail/sync").then(({ filterStoredThread }) => filterStoredThread(accountId, selectedThreadId)).catch(() => {});
+      }
+      return mapDbThread(row);
+    }).then((thread) => {
+      if (!current) return;
+      if (thread) setDirect(thread);
+      setLookup({ key, status: thread ? "found" : "missing" });
+    }).catch(() => { if (current) setLookup({ key, status: "missing" }); });
     return () => { current = false; };
-  }, [accountId, selectedThreadId, listed?.accountId]);
+  }, [accountId, selectedThreadId, listed?.accountId, reload]);
+
+  // A thread we were pointed at (a tapped notification) that isn't stored yet: fetch it, showing a loading state.
+  if (!selectedThread && accountId && selectedThreadId && lookup === "missing") {
+    return (
+      <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel">
+        <ThreadLoadingState key={JSON.stringify([accountId, selectedThreadId, reload])} accountId={accountId} threadId={selectedThreadId} onReady={() => setReload((value) => value + 1)} />
+      </div>
+    );
+  }
+
+  if (!selectedThread && selectedThreadId && lookup === "pending") {
+    return <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel" />;
+  }
 
   if (!selectedThread) {
     return (

@@ -86,6 +86,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationActions()
     private static let jsClaimSeconds: TimeInterval = 120
     private weak var plugin: SuiteMailPlugin?
+    private weak var capBridge: CAPBridgeProtocol?
     private var router: NotificationRouter?
     private var deferred: [UNNotificationResponse] = []
     private let store = PendingActionStore.shared
@@ -115,6 +116,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     /// is forwarded to its router.
     func attach(bridge: CAPBridgeProtocol?, plugin: SuiteMailPlugin) {
         self.plugin = plugin
+        capBridge = bridge
         router = bridge?.notificationRouter
         UNUserNotificationCenter.current().delegate = self
         let replay = deferred
@@ -122,6 +124,9 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         for response in replay {
             router?.userNotificationCenter(UNUserNotificationCenter.current(), didReceive: response, withCompletionHandler: {})
         }
+        #if DEBUG
+        debugOpenNotificationIfRequested()
+        #endif
     }
 
     // MARK: UNUserNotificationCenterDelegate
@@ -392,6 +397,30 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     // MARK: Debug
 
     #if DEBUG
+    /// Debug builds only. `-SuiteMailDebugOpenNotification "<accountId>|<threadId>|<subject>|<from>"` delivers a tap on a
+    /// mail notification to the web layer exactly like Capacitor's LocalNotifications plugin does for a real tap
+    /// (`localNotificationActionPerformed`, retained until JS listens, so it covers a cold launch). Neither simctl nor a
+    /// Mac can tap a banner from a script. Use a thread id the app hasn't synced to see the loading state.
+    func debugOpenNotificationIfRequested() {
+        guard let spec = UserDefaults.standard.string(forKey: "SuiteMailDebugOpenNotification") else { return }
+        let parts = spec.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+            AppLog.write(level: "warn", category: "notifications", message: "SuiteMail debug: -SuiteMailDebugOpenNotification needs accountId|threadId[|subject[|from]]")
+            return
+        }
+        var extra: JSObject = ["accountId": parts[0], "threadId": parts[1]]
+        if parts.count > 2, !parts[2].isEmpty { extra["subject"] = parts[2] }
+        if parts.count > 3, !parts[3].isEmpty { extra["fromAddress"] = parts[3] }
+        let notification: JSObject = ["id": 1, "title": parts.count > 3 ? parts[3] : "", "body": parts.count > 2 ? parts[2] : "", "extra": extra]
+        let data: JSObject = ["actionId": "tap", "notification": notification]
+        guard let target = capBridge?.plugin(withName: "LocalNotifications") as? CAPPlugin else {
+            AppLog.write(level: "warn", category: "notifications", message: "SuiteMail debug: LocalNotifications plugin not available")
+            return
+        }
+        AppLog.write(level: "info", category: "notifications", message: String(format: "SuiteMail debug: simulating a tap on a notification for thread=%@ account=%@", parts[1], parts[0]))
+        target.notifyListeners("localNotificationActionPerformed", data: data, retainUntilConsumed: true)
+    }
+
     /// Debug builds only. simctl cannot tap notification buttons, so
     /// `-SuiteMailDebugNotificationAction archive,mark_read,reply` waits for a delivered NEW_MAIL notification and
     /// feeds it through the same `process` path a real tap uses (`-SuiteMailDebugNotificationReply "text"` is the

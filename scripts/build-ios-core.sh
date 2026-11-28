@@ -2,8 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Capacitor generates .v26 with a Swift 5.9 manifest, where .v26 is unavailable.
-sed -i '' 's/\.iOS(\.v26)/.iOS("26.0")/' ios/App/CapApp-SPM/Package.swift
+# `cap sync` writes .iOS(.v26), unavailable in a Swift 5.9 manifest. The capacitor:sync:after hook already fixes it;
+# this keeps the script safe when run on its own after a sync that skipped the hook.
+node scripts/fix-ios-spm-platform.mjs
 
 export IPHONEOS_DEPLOYMENT_TARGET=26.0
 export RUSTC="$(rustup which rustc)"

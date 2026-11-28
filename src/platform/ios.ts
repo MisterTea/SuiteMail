@@ -1,5 +1,6 @@
 import { App } from "@capacitor/app";
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
+import { registerPluginOnce } from "./pluginRegistry";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { base64Encode } from "@/utils/crypto";
 import type { PlatformBridge } from "./index";
@@ -18,7 +19,7 @@ interface IOSBridge {
   log(options: { entries: LogEntry[] }): Promise<void>;
 }
 
-export const iosNative = registerPlugin<IOSBridge>("SuiteMailIOS");
+export const iosNative = registerPluginOnce<IOSBridge>("SuiteMailIOS");
 export const isIOS = () => Capacitor.getPlatform() === "ios";
 
 export function iosBytes(data: string): Uint8Array<ArrayBuffer> {

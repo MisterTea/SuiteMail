@@ -1,32 +1,21 @@
-import {Capacitor,registerPlugin} from '@capacitor/core';
+import {Capacitor} from '@capacitor/core';
+import {androidBackgroundMail} from '@/platform/androidBackgroundMail';
+import type {BackgroundMailStatus} from '@/platform/androidBackgroundMail';
 import {getAccount} from '../db/accounts';
 import {deleteThread} from '../db/threads';
 import {getPendingOpsForResource} from '../db/pendingOperations';
 import {storeBackgroundGmailThread} from './sync';
-import type {GmailThread} from './client';
-export interface BackgroundMailStatus {
-  enabled:boolean; intervalMinutes:number; lastAttempt:number; lastSuccess:number; lastError:string; queuedThreads:number;
-  batteryOptimizationIgnored?:boolean; backfillLastSuccess?:number; backfillLastError?:string;
-}
-interface CachedThread {accountId:string;threadId:string;version:string;thread:GmailThread|null}
-interface BackgroundMailPlugin {
-  status():Promise<BackgroundMailStatus>;
-  configure(options:{enabled:boolean}):Promise<BackgroundMailStatus>;
-  requestUnrestrictedBattery():Promise<void>;
-  pending():Promise<{entries:CachedThread[]}>;
-  acknowledge(entry:{accountId:string;threadId:string;version:string}):Promise<{removed:boolean}>;
-}
-const native=registerPlugin<BackgroundMailPlugin>('BackgroundMail');
+export type {BackgroundMailStatus};
 export const hasAndroidBackgroundSync=()=>Capacitor.getPlatform()==='android';
-export const getBackgroundMailStatus=()=>native.status();
-export const setBackgroundMailEnabled=(enabled:boolean)=>native.configure({enabled});
-export const requestUnrestrictedBattery=()=>native.requestUnrestrictedBattery();
+export const getBackgroundMailStatus=()=>androidBackgroundMail().status();
+export const setBackgroundMailEnabled=(enabled:boolean)=>androidBackgroundMail().configure({enabled});
+export const requestUnrestrictedBattery=()=>androidBackgroundMail().requestUnrestrictedBattery();
 let importing:Promise<number>|null=null;
 export async function importBackgroundMail():Promise<number>{
   if(!hasAndroidBackgroundSync())return 0;
   if(importing)return importing;
   importing=(async()=>{
-    const {entries}=await native.pending();let imported=0;
+    const {entries}=await androidBackgroundMail().pending();let imported=0;
     for(const entry of entries){
       try{
         const account=await getAccount(entry.accountId);
@@ -40,7 +29,7 @@ export async function importBackgroundMail():Promise<number>{
           }
           imported++;
         }
-        await native.acknowledge({accountId:entry.accountId,threadId:entry.threadId,version:entry.version});
+        await androidBackgroundMail().acknowledge({accountId:entry.accountId,threadId:entry.threadId,version:entry.version});
       }catch(error){console.warn('Could not import a background mail download:',error);}
     }
     if(imported)window.dispatchEvent(new Event('suitemail-sync-progress'));

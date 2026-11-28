@@ -1,4 +1,5 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
+import { registerPluginOnce } from "./pluginRegistry";
 import { App } from "@capacitor/app";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import type { PlatformBridge } from "./index";
@@ -14,8 +15,8 @@ interface NativeCore {
 if (Capacitor.getPlatform() === "android") {
   document.documentElement.classList.add("android-app", "native-phone");
   installMobileViewport();
-  const native = registerPlugin<NativeCore>("SuiteMail");
-  const updater = registerPlugin<{
+  const native = registerPluginOnce<NativeCore>("SuiteMail");
+  const updater = registerPluginOnce<{
     check(options: { manual: boolean; startup: boolean }): Promise<{ value: { version: string; body: string | null } | null }>;
     install(): Promise<void>;
   }>("AndroidUpdater");

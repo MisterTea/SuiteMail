@@ -1,4 +1,5 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
+import { registerPluginOnce } from "@/platform/pluginRegistry";
 import type { TokenResponse, UserInfo } from "./auth";
 import { normalizeEmail } from "@/utils/emailUtils";
 
@@ -10,7 +11,7 @@ interface GoogleAuthorization {
 interface GoogleAccountsPlugin {
   authorize(options: {interactive: boolean; email?: string; invalidToken?: string}): Promise<GoogleAuthorization>;
 }
-const google = registerPlugin<GoogleAccountsPlugin>("GoogleAccounts");
+const google = registerPluginOnce<GoogleAccountsPlugin>("GoogleAccounts");
 export const isAndroidGoogle = () => Capacitor.getPlatform() === "android";
 
 export async function getAndroidGoogleToken(email: string, invalidToken?: string): Promise<{accessToken: string; expiresAt: number}> {
