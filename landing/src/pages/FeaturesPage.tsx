@@ -79,7 +79,7 @@ export function FeaturesPage() {
             <span className="italic text-pine">narrated and demonstrated.</span>
           </h1>
           <p className="mt-4 text-base sm:text-lg text-ink-muted max-w-2xl leading-relaxed">
-            Watch real recordings of SuiteMail in action across all 20 core storyboards—from
+            Watch real desktop recordings of SuiteMail in action across all 20 core storyboards—from
             instant local reading and composing to snoozing, calendar RSVPs, one-click
             unsubscribe, phishing protection, and bulk triage.
           </p>
@@ -89,30 +89,36 @@ export function FeaturesPage() {
       {/* Featured Interactive Theater */}
       <section ref={theaterRef} className="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-8 scroll-mt-20">
         <div className="rounded-2xl bg-studio text-white p-5 sm:p-8 shadow-xl ring-1 ring-ink/10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Mobile-frame Video Player */}
-            <div className="lg:col-span-5 flex justify-center">
-              <div className="w-full max-w-[300px] sm:max-w-[320px] rounded-[28px] bg-black p-2.5 ring-1 ring-white/15 shadow-2xl">
-                <div className="rounded-[20px] overflow-hidden bg-black aspect-[390/844]">
-                  <video
-                    ref={videoRef}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    poster={withBase(
-                      `videos/storyboards/posters/${activeStoryboard.videoFile.replace(/\.mp4$/, '.jpg')}`,
-                    )}
-                    className="w-full h-full object-contain bg-black"
-                    src={withBase(`videos/storyboards/${activeStoryboard.videoFile}`)}
-                  >
-                    Your browser does not support HTML5 video playback.
-                  </video>
-                </div>
+          <div className="flex flex-col gap-6">
+            {/* Desktop-window Video Player (16:10, matches the 1440x900 recordings) */}
+            <div className="w-full rounded-xl bg-black ring-1 ring-white/15 shadow-2xl overflow-hidden">
+              <div className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white/10 border-b border-white/10" aria-hidden="true">
+                <span className="w-2.5 h-2.5 rounded-full bg-white/25" />
+                <span className="w-2.5 h-2.5 rounded-full bg-white/25" />
+                <span className="w-2.5 h-2.5 rounded-full bg-white/25" />
+                <span className="ml-3 text-[11px] font-mono text-white/55 truncate">
+                  SuiteMail — {activeStoryboard.title}
+                </span>
+              </div>
+              <div className="bg-black aspect-[16/10]">
+                <video
+                  ref={videoRef}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  poster={withBase(
+                    `videos/storyboards/posters/${activeStoryboard.videoFile.replace(/\.mp4$/, '.jpg')}`,
+                  )}
+                  className="w-full h-full object-contain bg-black"
+                  src={withBase(`videos/storyboards/${activeStoryboard.videoFile}`)}
+                >
+                  Your browser does not support HTML5 video playback.
+                </video>
               </div>
             </div>
 
-            {/* Active Storyboard Details & Controls */}
-            <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
+            {/* Active Storyboard Details & Narration */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono text-emerald-300 mb-3">
                   <span className="px-2.5 py-1 rounded-full bg-white/10">
@@ -143,7 +149,7 @@ export function FeaturesPage() {
               </div>
 
               {/* Narration Transcript */}
-              <div className="rounded-xl bg-studio-card border border-white/10 p-4">
+              <div className="rounded-xl bg-studio-card border border-white/10 p-4 self-start">
                 <button
                   type="button"
                   onClick={() => setShowTranscript((v) => !v)}
@@ -161,26 +167,26 @@ export function FeaturesPage() {
                   </p>
                 )}
               </div>
+            </div>
 
-              {/* Prev / Next Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={goPrev}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-medium text-white transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  Previous Storyboard
-                </button>
-                <button
-                  type="button"
-                  onClick={goNext}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-pine hover:bg-pine-dark text-sm font-semibold text-white transition-colors"
-                >
-                  Next Storyboard
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
+            {/* Prev / Next Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/10">
+              <button
+                type="button"
+                onClick={goPrev}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-medium text-white transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Previous Storyboard
+              </button>
+              <button
+                type="button"
+                onClick={goNext}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-pine hover:bg-pine-dark text-sm font-semibold text-white transition-colors"
+              >
+                Next Storyboard
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
@@ -216,7 +222,7 @@ export function FeaturesPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {filteredStoryboards.map((sb) => {
             const isActive = sb.id === activeStoryboard.id
             return (
@@ -228,12 +234,12 @@ export function FeaturesPage() {
                     : 'border-line hover:border-line-strong hover:shadow-sm'
                 }`}
               >
-                <div className="relative bg-studio p-3 flex justify-center">
-                  <div className="w-full max-w-[165px] rounded-xl overflow-hidden bg-black aspect-[390/844] ring-1 ring-white/10">
+                <div className="relative bg-studio p-3">
+                  <div className="w-full rounded-lg overflow-hidden bg-black aspect-[16/10] ring-1 ring-white/10">
                     <video
                       controls
                       playsInline
-                      preload="metadata"
+                      preload="none"
                       poster={withBase(
                         `videos/storyboards/posters/${sb.videoFile.replace(/\.mp4$/, '.jpg')}`,
                       )}
@@ -241,7 +247,7 @@ export function FeaturesPage() {
                       src={withBase(`videos/storyboards/${sb.videoFile}`)}
                     />
                   </div>
-                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 text-[11px] font-mono text-emerald-300">
+                  <span className="absolute top-5 left-5 px-2 py-0.5 rounded-md bg-black/70 text-[11px] font-mono text-emerald-300">
                     #{String(sb.id).padStart(2, '0')}
                   </span>
                 </div>
