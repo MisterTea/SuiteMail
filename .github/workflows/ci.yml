@@ -205,6 +205,9 @@ jobs:
       - name: Build web bundle, sync Capacitor, and compile Rust core
         run: npm run build:ios
 
+      - name: Test iOS notification action rules
+        run: npm run test:ios-rules
+
       - name: Build iOS app for the simulator
         run: |
           xcodebuild \

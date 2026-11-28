@@ -7,7 +7,8 @@
       "body": "Here are the notes from today's planning session. Can we review the timeline tomorrow?"
     },
     "sound": "default",
-    "thread-id": "mailbox:demo-account"
+    "thread-id": "mailbox:demo-account",
+    "category": "NEW_MAIL"
   },
   "accountId": "demo-account",
   "threadId": "thread-demo-1",

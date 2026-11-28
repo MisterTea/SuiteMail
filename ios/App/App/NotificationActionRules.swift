@@ -1,0 +1,222 @@
+import Foundation
+
+/// Pure rules for the Archive / Mark as read / Reply notification actions (no UIKit, no I/O).
+/// Mirrors `handleMailNotificationAction` in src/services/notifications/notificationManager.ts and the Android
+/// strings in android/app/src/main/res/values/strings.xml. Tested by scripts/ios-notification-rules-tests.swift.
+enum MailNotificationAction: String, Codable {
+    case archive
+    case markRead = "mark_read"
+    case reply
+}
+
+enum MailActionOutcome: String {
+    case success, queued, failed
+}
+
+struct PendingNotificationAction: Codable, Equatable {
+    var id: String
+    var action: MailNotificationAction
+    var accountId: String
+    var threadId: String
+    var fromAddress: String?
+    var subject: String?
+    var replyText: String?
+    /// Identifier of the notification the action was tapped on.
+    var notificationId: String
+    var title: String?
+    var subtitle: String?
+    var body: String?
+    var created: Date
+    /// While set and in the future, another runner (native or JS) owns this action.
+    var inFlightUntil: Date?
+}
+
+enum NotificationActionRules {
+    static let categoryIdentifier = "NEW_MAIL"
+    /// Pending actions older than this are dropped without running.
+    static let maxPendingAge: TimeInterval = 7 * 24 * 60 * 60
+    static let nativeDeadline: TimeInterval = 25
+    static let feedbackLifetime: TimeInterval = 5
+
+    /// Same three-state wording as Android.
+    static func feedbackTitle(_ action: MailNotificationAction, _ outcome: MailActionOutcome) -> String {
+        switch (action, outcome) {
+        case (.archive, .success): return "Archived"
+        case (.archive, .queued): return "Will archive when online"
+        case (.archive, .failed): return "Couldn't archive"
+        case (.markRead, .success): return "Marked as read"
+        case (.markRead, .queued): return "Will mark as read when online"
+        case (.markRead, .failed): return "Couldn't mark as read"
+        case (.reply, .success): return "Reply sent"
+        case (.reply, .queued): return "Will send reply when online"
+        case (.reply, .failed): return "Couldn't send reply"
+        }
+    }
+
+    /// Outcome for an HTTP status from Gmail. A send that may have reached Gmail is never "queued": retrying
+    /// it later could deliver the reply twice.
+    static func outcome(forStatus status: Int, isSend: Bool) -> MailActionOutcome {
+        if (200..<300).contains(status) { return .success }
+        if status == 429 || status == 408 || (500..<600).contains(status) { return isSend ? .failed : .queued }
+        return .failed
+    }
+
+    /// Errors that prove the request never left the device, so retrying later cannot duplicate it.
+    static func isDefinitelyOffline(_ error: Error) -> Bool {
+        guard let url = error as? URLError else { return false }
+        switch url.code {
+        case .notConnectedToInternet, .dataNotAllowed, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+             .internationalRoamingOff:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func outcome(forError error: Error, isSend: Bool) -> MailActionOutcome {
+        if isDefinitelyOffline(error) { return .queued }
+        if isSend { return .failed }
+        if let url = error as? URLError {
+            switch url.code {
+            case .timedOut, .networkConnectionLost, .cancelled: return .queued
+            default: return .failed
+            }
+        }
+        // GoogleMail.token reports transient failures with this message.
+        if (error as? LocalizedError)?.errorDescription?.hasPrefix("Network error") == true { return .queued }
+        return .failed
+    }
+
+    static func labelsToRemove(_ action: MailNotificationAction) -> [String]? {
+        switch action {
+        case .archive: return ["INBOX"]
+        case .markRead: return ["UNREAD"]
+        case .reply: return nil
+        }
+    }
+
+    // MARK: Reply building
+
+    /// Bare address from `Name <addr@example.com>` or `addr@example.com`.
+    static func address(from header: String) -> String {
+        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let lt = trimmed.lastIndex(of: "<"), let gt = trimmed.lastIndex(of: ">"), lt < gt {
+            return trimmed[trimmed.index(after: lt)..<gt].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    /// Header values must never contain line breaks (header injection).
+    static func headerValue(_ value: String) -> String {
+        value.components(separatedBy: .newlines).filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    static func replySubject(_ subject: String) -> String {
+        let clean = headerValue(subject)
+        if clean.lowercased().hasPrefix("re:") { return clean }
+        return "Re: " + clean
+    }
+
+    static func encodedSubject(_ subject: String) -> String {
+        subject.allSatisfy({ $0.isASCII }) ? subject : "=?UTF-8?B?" + Data(subject.utf8).base64EncodedString() + "?="
+    }
+
+    static func escapeHTML(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func replyHTML(text: String, signatureHTML: String?) -> String {
+        let lines = escapeHTML(text).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "<br>")
+        var html = "<p>\(lines)</p>"
+        if let signatureHTML, !signatureHTML.isEmpty {
+            html += "<div style=\"margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px\">\(signatureHTML)</div>"
+        }
+        return html
+    }
+
+    private static func wrapped(_ data: Data) -> String {
+        data.base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+    }
+
+    struct ReplyTarget: Equatable {
+        var recipient: String
+        var subject: String
+        var inReplyTo: String?
+        var references: String?
+    }
+
+    /// Picks the message to answer from a Gmail `threads.get?format=metadata` payload: the newest message that
+    /// was not sent by the account itself, else the newest message.
+    static func replyTarget(thread: [String: Any], accountEmail: String, fallbackFrom: String?, fallbackSubject: String?) -> ReplyTarget? {
+        let messages = thread["messages"] as? [[String: Any]] ?? []
+        func header(_ message: [String: Any], _ name: String) -> String? {
+            let headers = (message["payload"] as? [String: Any])?["headers"] as? [[String: Any]] ?? []
+            return headers.first { ($0["name"] as? String)?.caseInsensitiveCompare(name) == .orderedSame }?["value"] as? String
+        }
+        func isMine(_ message: [String: Any]) -> Bool {
+            if (message["labelIds"] as? [String] ?? []).contains("SENT") { return true }
+            return address(from: header(message, "From") ?? "").caseInsensitiveCompare(accountEmail) == .orderedSame
+        }
+        let target = messages.last(where: { !isMine($0) }) ?? messages.last
+        var recipient = target.flatMap { header($0, "Reply-To") ?? header($0, "From") }.map(address(from:)) ?? ""
+        if recipient.isEmpty { recipient = fallbackFrom.map(address(from:)) ?? "" }
+        recipient = headerValue(recipient)
+        guard !recipient.isEmpty, !recipient.contains(","), recipient.contains("@") else { return nil }
+        let rawSubject = target.flatMap { header($0, "Subject") } ?? fallbackSubject ?? ""
+        let messageId = target.flatMap { header($0, "Message-ID") ?? header($0, "Message-Id") }.map(headerValue)
+        let previous = target.flatMap { header($0, "References") }.map(headerValue)
+        let references = [previous, messageId].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        return ReplyTarget(recipient: recipient, subject: replySubject(rawSubject),
+                           inReplyTo: messageId, references: references.isEmpty ? nil : references)
+    }
+
+    static func replyMIME(from: String, target: ReplyTarget, text: String, signatureHTML: String?,
+                          messageIdDomain: String, now: Date = Date(), uuid: UUID = UUID()) -> String {
+        let boundary = "----=_Alt_" + uuid.uuidString.replacingOccurrences(of: "-", with: "")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        var lines = [
+            "From: \(headerValue(from))",
+            "To: \(target.recipient)",
+            "Date: \(formatter.string(from: now))",
+            "Message-ID: <\(uuid.uuidString.lowercased())@\(headerValue(messageIdDomain))>",
+            "Subject: \(encodedSubject(target.subject))",
+            "MIME-Version: 1.0",
+        ]
+        if let inReplyTo = target.inReplyTo { lines.append("In-Reply-To: \(inReplyTo)") }
+        if let references = target.references { lines.append("References: \(references)") }
+        lines.append("Content-Type: multipart/alternative; boundary=\"\(boundary)\"")
+        lines.append("")
+        var plain = text
+        if let signatureHTML, !signatureHTML.isEmpty {
+            let stripped = signatureHTML.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            plain += "\n\n" + stripped.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        lines += ["--\(boundary)", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "",
+                  wrapped(Data(plain.utf8)), "",
+                  "--\(boundary)", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "",
+                  wrapped(Data(replyHTML(text: text, signatureHTML: signatureHTML).utf8)), "",
+                  "--\(boundary)--", ""]
+        return lines.joined(separator: "\r\n")
+    }
+
+    /// Gmail's `raw` field: base64url without padding.
+    static func base64URL(_ string: String) -> String {
+        Data(string.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    // MARK: Notification payload
+
+    /// The mail context stored by BackgroundMail and by Capacitor's LocalNotifications (`cap_extra`).
+    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, fromAddress: String?, subject: String?)? {
+        let extra = userInfo["cap_extra"] as? [String: Any] ?? userInfo as? [String: Any] ?? [:]
+        guard let accountId = extra["accountId"] as? String, !accountId.isEmpty,
+              let threadId = extra["threadId"] as? String, !threadId.isEmpty else { return nil }
+        return (accountId, threadId, extra["fromAddress"] as? String, extra["subject"] as? String)
+    }
+}

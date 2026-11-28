@@ -20,6 +20,8 @@
 		A00000000000000000000012 /* GoogleMail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000002; };
 		A00000000000000000000013 /* BackgroundMail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003; };
 		A00000000000000000000017 /* ScheduledSendRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000009; };
+		A00000000000000000000019 /* NotificationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000A; };
+		A0000000000000000000001A /* NotificationActionRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000B; };
 		A00000000000000000000014 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000004; };
 		A00000000000000000000015 = {isa = PBXBuildFile; fileRef = A00000000000000000000005; };
 		A00000000000000000000016 = {isa = PBXBuildFile; productRef = A00000000000000000000006; };
@@ -42,6 +44,8 @@
 		A00000000000000000000002 /* GoogleMail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleMail.swift; sourceTree = "<group>"; };
 		A00000000000000000000003 /* BackgroundMail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundMail.swift; sourceTree = "<group>"; };
 		A00000000000000000000009 /* ScheduledSendRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledSendRules.swift; sourceTree = "<group>"; };
+		A0000000000000000000000A /* NotificationActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationActions.swift; sourceTree = "<group>"; };
+		A0000000000000000000000B /* NotificationActionRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationActionRules.swift; sourceTree = "<group>"; };
 		A00000000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Native/SuiteMailCore.xcframework; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ../release.xcconfig; sourceTree = SOURCE_ROOT; };
@@ -91,6 +95,8 @@
 				A00000000000000000000004,
 				A00000000000000000000003,
 				A00000000000000000000009,
+				A0000000000000000000000A,
+				A0000000000000000000000B,
 				A00000000000000000000002,
 				A00000000000000000000001,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -210,6 +216,8 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A00000000000000000000013,
 				A00000000000000000000017,
+				A00000000000000000000019,
+				A0000000000000000000001A,
 				A00000000000000000000012,
 				A00000000000000000000011,
 			);

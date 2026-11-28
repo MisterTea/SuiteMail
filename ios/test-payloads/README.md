@@ -7,9 +7,12 @@ background Gmail refresh (`UNMutableNotificationContent` title, subtitle, body,
 `threadIdentifier`, and `userInfo` keys including the Capacitor `cap_extra`
 wrapper). They use demo addresses only.
 
-The iOS app does not register `UNNotificationCategory` actions. Archive, mark
-as read, and reply buttons exist on Android only, so these payloads do not
-include an `aps.category` or action identifiers.
+`new-mail.apns` sets `aps.category` to `NEW_MAIL`, the `UNNotificationCategory`
+the app registers at launch (`NotificationActions.swift`) with Reply (inline text),
+Archive and Mark as Read. The batched notification has no category because it
+has no single thread to act on. `simctl` cannot tap the buttons: run
+`npm run ios:test-actions` to drive the same handler through a DEBUG launch
+argument and check the logs.
 
 | File | What it represents |
 | --- | --- |

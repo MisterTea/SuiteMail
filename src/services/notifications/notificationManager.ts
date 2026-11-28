@@ -8,6 +8,7 @@ import { getMessagesForThread } from "../db/messages";
 import { getThreadById } from "../db/threads";
 import { getVipSenders } from "../db/notificationVips";
 import { useAccountStore } from "@/stores/accountStore";
+import { useToastStore } from "@/stores/toastStore";
 import { getAccountNotificationPreferences, isDuringQuietHours } from "./notificationPreferences";
 import { createBackgroundChecker } from "../backgroundCheckers";
 import { normalizeEmail } from "@/utils/emailUtils";
@@ -25,17 +26,29 @@ import { upsertContact } from "../db/contacts";
 let nextNotificationId = Date.now() % 1_000_000_000;
 const SUMMARY_TIMEOUT_MS = 5_000;
 
-export type AndroidNotificationActionType = "archive" | "mark_read" | "reply";
+export type MailNotificationActionType = "archive" | "mark_read" | "reply";
 export type NotificationActionToastOutcome = "success" | "queued" | "failed";
 
-export interface AndroidNotificationActionEvent {
+export interface MailNotificationActionEvent {
   id?: string;
-  action: AndroidNotificationActionType;
+  action: MailNotificationActionType;
   replyText?: string;
   context?: NotificationContext;
 }
 
-interface AndroidMailNotificationsPlugin {
+/** @deprecated Use MailNotificationActionType. */
+export type AndroidNotificationActionType = MailNotificationActionType;
+/** @deprecated Use MailNotificationActionEvent. */
+export type AndroidNotificationActionEvent = MailNotificationActionEvent;
+
+/** iOS: category registered natively (NotificationActions.swift) that carries Archive / Mark as read / Reply. */
+export const IOS_MAIL_NOTIFICATION_CATEGORY = "NEW_MAIL";
+
+/**
+ * The native side of mail notification actions. Android implements it in SuiteMailPlugin.java ("SuiteMail"),
+ * iOS in SuiteMailPlugin.swift ("SuiteMailIOS"); the JS action handler below is shared.
+ */
+interface MailNotificationsPlugin {
   showNotification(options: {
     id: number;
     title: string;
@@ -47,10 +60,10 @@ interface AndroidMailNotificationsPlugin {
     extra?: NotificationContext;
     smartReplies?: string[];
   }): Promise<void>;
-  getPendingNotificationActions?(): Promise<{ actions: AndroidNotificationActionEvent[] }>;
-  acknowledgeNotificationAction?(options: { id: string }): Promise<void>;
+  getPendingNotificationActions?(): Promise<{ actions: MailNotificationActionEvent[] }>;
+  acknowledgeNotificationAction?(options: { id: string; outcome?: NotificationActionToastOutcome }): Promise<void>;
   showNotificationActionToast?(options: {
-    action: AndroidNotificationActionType;
+    action: MailNotificationActionType;
     outcome: NotificationActionToastOutcome;
   }): Promise<void>;
   addListener(
@@ -59,18 +72,35 @@ interface AndroidMailNotificationsPlugin {
   ): Promise<{ remove: () => Promise<void> }>;
   addListener(
     eventName: "mailNotificationAction",
-    listenerFunc: (event: AndroidNotificationActionEvent) => void,
+    listenerFunc: (event: MailNotificationActionEvent) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
-let androidMailNotifications: AndroidMailNotificationsPlugin | null = null;
+let androidMailNotifications: MailNotificationsPlugin | null = null;
+let iosMailNotifications: MailNotificationsPlugin | null = null;
 
-function getAndroidMailNotifications(): AndroidMailNotificationsPlugin | null {
+function getAndroidMailNotifications(): MailNotificationsPlugin | null {
   if (Capacitor.getPlatform() !== "android" || typeof registerPlugin !== "function") return null;
   if (!androidMailNotifications) {
-    androidMailNotifications = registerPlugin<AndroidMailNotificationsPlugin>("SuiteMail");
+    androidMailNotifications = registerPlugin<MailNotificationsPlugin>("SuiteMail");
   }
   return androidMailNotifications;
+}
+
+/**
+ * Never return or `await` the plugin proxy itself: Capacitor proxies answer every property, `then` included,
+ * so resolving a promise with one forwards `then` to native code and never settles. Load it, then read it
+ * synchronously.
+ */
+async function loadIosMailNotifications(): Promise<void> {
+  if (Capacitor.getPlatform() !== "ios" || iosMailNotifications) return;
+  // Reuse the plugin proxy platform/ios.ts registered; registering "SuiteMailIOS" twice only warns.
+  iosMailNotifications = (await import("@/platform/ios")).iosNative as unknown as MailNotificationsPlugin;
+}
+
+async function getNativeMailNotifications(): Promise<{ plugin: MailNotificationsPlugin | null }> {
+  await loadIosMailNotifications();
+  return { plugin: getAndroidMailNotifications() ?? iosMailNotifications };
 }
 
 export function normalizeNotificationTimestamp(
@@ -216,6 +246,7 @@ async function notifyPlatform(
           body: formattedBody,
           ...(largeBody ? { largeBody } : {}),
           ...(platform === "android" ? { smallIcon: "ic_launcher_foreground", isExactNotification: false } : {}),
+          ...(platform === "ios" && context?.threadId && context.accountId ? { actionTypeId: IOS_MAIL_NOTIFICATION_CATEGORY } : {}),
           group,
           extra: context ?? {},
         },
@@ -274,28 +305,47 @@ export async function initNotifications(): Promise<void> {
   });
   const platform = Capacitor.getPlatform();
   if (platform === "android" || platform === "ios") {
-    if (platform === "android") {
-      const nativeNotifications = getAndroidMailNotifications();
-      if (nativeNotifications?.addListener) {
-        await nativeNotifications.addListener("mailNotificationOpened", (context) => {
-          openNotification(context);
-        }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
-        await nativeNotifications.addListener("mailNotificationAction", (event) => {
-          void handleAndroidNotificationAction(event);
-        }).catch((error) => console.warn("Could not listen for mail notification actions", error));
-      }
-      if (nativeNotifications?.getPendingNotificationActions) {
-        void nativeNotifications.getPendingNotificationActions()
-          .then(({ actions }) => {
-            for (const event of actions ?? []) {
-              void handleAndroidNotificationAction(event);
-            }
-          })
-          .catch((error) => console.warn("Could not load pending mail notification actions", error));
-      }
+    const { plugin: nativeNotifications } = await getNativeMailNotifications();
+    if (platform === "android" && nativeNotifications?.addListener) {
+      await nativeNotifications.addListener("mailNotificationOpened", (context) => {
+        openNotification(context);
+      }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
     }
-    await LocalNotifications.addListener("localNotificationActionPerformed", ({ notification }) => {
-      openNotification(notification.extra as NotificationContext | undefined);
+    if (nativeNotifications?.addListener) {
+      await nativeNotifications.addListener("mailNotificationAction", (event) => {
+        void handleMailNotificationAction(event);
+      }).catch((error) => console.warn("Could not listen for mail notification actions", error));
+    }
+    const drainPendingActions = () => {
+      if (!nativeNotifications?.getPendingNotificationActions) return;
+      void nativeNotifications.getPendingNotificationActions()
+        .then(({ actions }) => {
+          for (const event of actions ?? []) {
+            void handleMailNotificationAction(event);
+          }
+        })
+        .catch((error) => console.warn("Could not load pending mail notification actions", error));
+    };
+    drainPendingActions();
+    if (platform === "ios" && typeof document !== "undefined") {
+      // Actions tapped while the app was suspended or queued natively run once the app is back.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") drainPendingActions();
+      });
+    }
+    await LocalNotifications.addListener("localNotificationActionPerformed", ({ actionId, inputValue, notification }) => {
+      const context = notification.extra as NotificationContext | undefined;
+      if (platform === "ios" && (actionId === "archive" || actionId === "mark_read" || actionId === "reply")) {
+        // Normally handled natively; this covers a tap routed through Capacitor before the native handler attached.
+        void handleMailNotificationAction({
+          id: `capacitor-${notification.id}-${actionId}-${Date.now()}`,
+          action: actionId,
+          replyText: inputValue,
+          context,
+        });
+        return;
+      }
+      openNotification(context);
     }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
   } else if (typeof window !== "undefined" && window.supermail?.isElectron) {
     window.supermail.on?.("supermail:mail-notification-opened", (context) => {
@@ -504,26 +554,55 @@ export function notificationActionToastOutcome(
   return "success";
 }
 
-async function showAndroidNotificationActionToast(
-  action: AndroidNotificationActionType,
+const NOTIFICATION_ACTION_TOAST_MESSAGES: Record<MailNotificationActionType, Record<NotificationActionToastOutcome, string>> = {
+  archive: { success: "Archived", queued: "Will archive when online", failed: "Couldn't archive" },
+  mark_read: { success: "Marked as read", queued: "Will mark as read when online", failed: "Couldn't mark as read" },
+  reply: { success: "Reply sent", queued: "Will send reply when online", failed: "Couldn't send reply" },
+};
+
+/** Same wording as Android's notification_toast_* strings and the iOS native feedback. */
+export function notificationActionToastMessage(
+  action: MailNotificationActionType,
+  outcome: NotificationActionToastOutcome,
+): string | null {
+  return NOTIFICATION_ACTION_TOAST_MESSAGES[action]?.[outcome] ?? null;
+}
+
+/** Android shows a native toast; iOS has none, so the open app shows its in-app toast instead. */
+async function showNotificationActionResult(
+  nativeNotifications: MailNotificationsPlugin | null,
+  action: MailNotificationActionType,
   outcome: NotificationActionToastOutcome,
 ): Promise<void> {
-  const nativeNotifications = getAndroidMailNotifications();
+  if (Capacitor.getPlatform() === "ios") {
+    const message = notificationActionToastMessage(action, outcome);
+    if (message) useToastStore.getState().showToast({ message });
+    return;
+  }
   if (!nativeNotifications?.showNotificationActionToast) return;
   await nativeNotifications.showNotificationActionToast({ action, outcome }).catch(() => {});
 }
 
-export async function handleAndroidNotificationAction(event: AndroidNotificationActionEvent): Promise<void> {
+/**
+ * Executes Archive / Mark as read / Reply from a notification, on Android and iOS. The native side queues the
+ * action and calls this with the same event shape; the outcome is reported back so native code can clear the
+ * action and, on iOS, remove or replace the notification.
+ */
+export async function handleMailNotificationAction(event: MailNotificationActionEvent): Promise<void> {
   if (event.id && !rememberHandledAction(event.id)) return;
 
-  const nativeNotifications = getAndroidMailNotifications();
+  const { plugin: nativeNotifications } = await getNativeMailNotifications();
+  let outcome: NotificationActionToastOutcome = "failed";
+  const finish = async (result: NotificationActionToastOutcome) => {
+    outcome = result;
+    await showNotificationActionResult(nativeNotifications, event.action, result);
+  };
   const acknowledge = () => {
     if (event.id && nativeNotifications?.acknowledgeNotificationAction) {
-      void nativeNotifications.acknowledgeNotificationAction({ id: event.id }).catch(() => {});
+      void nativeNotifications.acknowledgeNotificationAction({ id: event.id, outcome }).catch(() => {});
     }
   };
-  const toast = (outcome: NotificationActionToastOutcome) =>
-    showAndroidNotificationActionToast(event.action, outcome);
+  const toast = finish;
 
   const accountId = event.context?.accountId;
   const threadId = event.context?.threadId;
@@ -620,6 +699,9 @@ export async function handleAndroidNotificationAction(event: AndroidNotification
     acknowledge();
   }
 }
+
+/** @deprecated Platform-neutral since iOS support; use handleMailNotificationAction. */
+export const handleAndroidNotificationAction = handleMailNotificationAction;
 
 export function handleNotificationAction(actionId: string, threadId?: string): void {
   const ctx = (threadId ? recentContexts.get(threadId) : null) ?? lastNotificationContext;

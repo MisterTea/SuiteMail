@@ -85,6 +85,9 @@ final class BackgroundMail {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    /// True while a scene is active. Notification actions use it to pick the JS or the native handler.
+    var isForeground: Bool { foreground }
+
     func setForeground(_ active: Bool) {
         foreground = active
         if active {
@@ -147,6 +150,9 @@ final class BackgroundMail {
     private func refreshWork() async throws {
         // Scheduled mail first: it is the time-sensitive part of the refresh window.
         _ = await sendDueScheduled()
+        try Task.checkCancellation()
+        // Archive / mark-read / reply taps that could not reach Gmail earlier.
+        await NotificationActions.shared.retryPending()
         try Task.checkCancellation()
         try await fetch()
         try Task.checkCancellation()
@@ -415,6 +421,7 @@ final class BackgroundMail {
             content.body = item.snippet.isEmpty ? item.subject : item.snippet
             content.sound = .default
             content.threadIdentifier = "mailbox:\(accountId)"
+            content.categoryIdentifier = NotificationActionRules.categoryIdentifier
             let extra: [String: String] = [
                 "accountId": accountId,
                 "threadId": item.threadId,

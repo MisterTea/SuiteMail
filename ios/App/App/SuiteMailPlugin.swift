@@ -7,7 +7,9 @@ import UIKit
 
 final class SuiteMailViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(SuiteMailPlugin())
+        let plugin = SuiteMailPlugin()
+        bridge?.registerPluginInstance(plugin)
+        NotificationActions.shared.attach(bridge: bridge, plugin: plugin)
     }
 }
 
@@ -103,6 +105,8 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "googleToken", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "googleRequest", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "backgroundMail", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "getPendingNotificationActions", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "acknowledgeNotificationAction", returnType: CAPPluginReturnPromise)!,
     ]
 
     @objc func invoke(_ call: CAPPluginCall) {
@@ -249,6 +253,26 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
                     call.resolve(["sent": result.sent, "failed": result.failed])
                 } else { call.reject("Invalid background mail request.") }
             } catch { call.reject(error.localizedDescription) }
+        }
+    }
+
+    // MARK: Notification actions (Archive / Mark as read / Reply), see NotificationActions.swift
+
+    /// Foreground taps: the same `mailNotificationAction` event Android emits, handled by the shared JS handler.
+    func deliver(_ action: [String: Any]) {
+        notifyListeners("mailNotificationAction", data: action, retainUntilConsumed: true)
+    }
+
+    @objc func getPendingNotificationActions(_ call: CAPPluginCall) {
+        Task { @MainActor in call.resolve(["actions": NotificationActions.shared.claimForJS()]) }
+    }
+
+    @objc func acknowledgeNotificationAction(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let id = call.getString("id") else { call.reject("Missing action ID."); return }
+            let outcome = MailActionOutcome(rawValue: call.getString("outcome") ?? "") ?? .failed
+            await NotificationActions.shared.acknowledge(id: id, outcome: outcome)
+            call.resolve()
         }
     }
 }
