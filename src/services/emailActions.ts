@@ -91,6 +91,26 @@ function getNextThreadId(currentId: string): string | null {
   return null;
 }
 
+/**
+ * Remove a thread from the list (archive, trash, snooze, move, ...) and keep the reading pane in
+ * sync. The viewed thread lives in the route, not just the store, so removing it from the store
+ * alone leaves the pane showing it. When the removed thread is the one being viewed: on phones go
+ * back to the list; on desktop advance to the next (else previous) thread, or close the pane if
+ * the list is now empty.
+ */
+export function removeThreadAndAdvance(threadId: string): void {
+  const nextId = getNextThreadId(threadId);
+  const wasViewed = getSelectedThreadId() === threadId;
+  useThreadStore.getState().removeThread(threadId);
+  if (typeof window !== "undefined" && window.innerWidth < 768) {
+    navigateBack();
+  } else if (nextId) {
+    navigateToThread(nextId);
+  } else if (wasViewed) {
+    navigateBack();
+  }
+}
+
 function applyOptimisticUpdate(action: EmailAction): void {
   const store = useThreadStore.getState();
   switch (action.type) {
@@ -99,13 +119,7 @@ function applyOptimisticUpdate(action: EmailAction): void {
     case "permanentDelete":
     case "spam":
     case "moveToFolder": {
-      const nextId = getNextThreadId(action.threadId);
-      store.removeThread(action.threadId);
-      if (typeof window !== "undefined" && window.innerWidth < 768) {
-        navigateBack();
-      } else if (nextId) {
-        navigateToThread(nextId);
-      }
+      removeThreadAndAdvance(action.threadId);
       break;
     }
     case "markRead":

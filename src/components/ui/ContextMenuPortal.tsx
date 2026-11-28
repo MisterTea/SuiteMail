@@ -6,7 +6,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { getActiveLabel } from "@/router/navigate";
 import { useComposerStore } from "@/stores/composerStore";
 import { useLabelStore } from "@/stores/labelStore";
-import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, addThreadLabel, removeThreadLabel } from "@/services/emailActions";
+import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, addThreadLabel, removeThreadLabel, removeThreadAndAdvance } from "@/services/emailActions";
 import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
 import { getGmailClient } from "@/services/gmail/tokenManager";
@@ -69,7 +69,7 @@ export function ContextMenuPortal() {
     setSnoozeTarget(null);
     for (const id of target.threadIds) {
       await snoozeThread(target.accountId, id, until);
-      useThreadStore.getState().removeThread(id);
+      removeThreadAndAdvance(id);
     }
     const targetDate = new Date(until * 1000);
     const today = new Date();

@@ -480,6 +480,8 @@ test.describe("Top 20 Email Workflows", () => {
     // Thread is removed from active inbox
     // (Scoped to the thread list: on desktop the reading pane keeps the subject.)
     await expect(page.locator(`button[aria-label*="${threadTitle}"]`)).toHaveCount(0);
+    // The reading pane must not keep showing the snoozed message (it advances or closes).
+    await expect(page.locator(`h1:has-text("${threadTitle}")`)).toHaveCount(0);
 
     // Navigate to Snoozed view in sidebar
     await tapSidebarFolder(page, "Snoozed");

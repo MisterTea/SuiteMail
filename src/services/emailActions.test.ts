@@ -35,6 +35,7 @@ vi.mock("@/services/db/connection", () => ({
 
 vi.mock("@/router/navigate", () => ({
   navigateToThread: vi.fn(),
+  navigateBack: vi.fn(),
   getSelectedThreadId: vi.fn(() => null),
 }));
 
@@ -44,6 +45,7 @@ import { getEmailProvider } from "@/services/email/providerFactory";
 import { enqueuePendingOperation } from "@/services/db/pendingOperations";
 import {
   archiveThread,
+  removeThreadAndAdvance,
   trashThread,
   permanentDeleteThread,
   starThread,
@@ -52,7 +54,7 @@ import {
   moveThread,
   executeEmailAction,
 } from "./emailActions";
-import { navigateToThread, getSelectedThreadId } from "@/router/navigate";
+import { navigateToThread, navigateBack, getSelectedThreadId } from "@/router/navigate";
 import { createMockEmailProvider, createMockUIStoreState, createMockThreadStoreState } from "@/test/mocks";
 
 const mockProvider = createMockEmailProvider();
@@ -220,6 +222,61 @@ describe("emailActions", () => {
 
       await archiveThread("acct-1", "t1", ["m1"]);
       expect(navigateToThread).not.toHaveBeenCalled();
+    });
+
+    it("closes the reading pane when archiving the only viewed thread on desktop", async () => {
+      vi.mocked(getSelectedThreadId).mockReturnValue("t1");
+      vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+        threads: [{ id: "t1" }],
+        updateThread: mockUpdateThread,
+        removeThread: mockRemoveThread,
+      }) as never);
+
+      await archiveThread("acct-1", "t1", ["m1"]);
+      expect(navigateBack).toHaveBeenCalledTimes(1);
+    });
+
+    describe("removeThreadAndAdvance (snooze and other removals)", () => {
+      it("advances to the next thread when the snoozed thread is the one being viewed", () => {
+        vi.mocked(getSelectedThreadId).mockReturnValue("t2");
+        vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+          threads,
+          updateThread: mockUpdateThread,
+          removeThread: mockRemoveThread,
+        }) as never);
+
+        removeThreadAndAdvance("t2");
+        expect(mockRemoveThread).toHaveBeenCalledWith("t2");
+        expect(navigateToThread).toHaveBeenCalledWith("t3");
+        expect(navigateBack).not.toHaveBeenCalled();
+      });
+
+      it("closes the reading pane when nothing is left to advance to", () => {
+        vi.mocked(getSelectedThreadId).mockReturnValue("t1");
+        vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+          threads: [{ id: "t1" }],
+          updateThread: mockUpdateThread,
+          removeThread: mockRemoveThread,
+        }) as never);
+
+        removeThreadAndAdvance("t1");
+        expect(navigateToThread).not.toHaveBeenCalled();
+        expect(navigateBack).toHaveBeenCalledTimes(1);
+      });
+
+      it("leaves the pane alone when a different thread is removed", () => {
+        vi.mocked(getSelectedThreadId).mockReturnValue("t1");
+        vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+          threads,
+          updateThread: mockUpdateThread,
+          removeThread: mockRemoveThread,
+        }) as never);
+
+        removeThreadAndAdvance("t3");
+        expect(mockRemoveThread).toHaveBeenCalledWith("t3");
+        expect(navigateToThread).not.toHaveBeenCalled();
+        expect(navigateBack).not.toHaveBeenCalled();
+      });
     });
 
     it("navigates on trash action", async () => {

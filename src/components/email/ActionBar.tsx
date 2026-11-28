@@ -4,7 +4,7 @@ import { useThreadStore } from "@/stores/threadStore";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { navigateToLabel } from "@/router/navigate";
 import { useUIStore } from "@/stores/uiStore";
-import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread } from "@/services/emailActions";
+import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, removeThreadAndAdvance } from "@/services/emailActions";
 import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
 import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
@@ -176,10 +176,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     const targetLabel = `${dayStr}, ${timeStr}`;
 
     // Immediate optimistic removal from view
-    removeThread(thread.id);
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
-      navigateToLabel(activeLabel);
-    }
+    removeThreadAndAdvance(thread.id);
 
     // Immediate action feedback toast with one-tap Undo
     useToastStore.getState().showToast({
