@@ -99,6 +99,11 @@ export function FeaturesPage() {
                 <span className="ml-3 text-[11px] font-mono text-white/55 truncate">
                   SuiteMail — {activeStoryboard.title}
                 </span>
+                <span className="ml-auto inline-flex items-center gap-1.5 shrink-0 text-[11px] font-mono text-emerald-300">
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sound on — use the speaker control to adjust</span>
+                  <span className="sm:hidden">Sound on</span>
+                </span>
               </div>
               <div className="bg-black aspect-[16/10]">
                 <video
