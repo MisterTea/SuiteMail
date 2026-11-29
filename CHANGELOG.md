@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.15 (2026-11-29)
+
+* Sign the macOS app bundle for Apple Silicon and Intel and verify the signature in the DMG and ZIP. Ad hoc builds may require first-launch approval in System Settings.
+* Use the on-device Apple Intelligence model by default on Apple Silicon Macs running macOS 26 or later. Existing AI provider selections are preserved.
+* Let the Pi filter assistant design and validate inbox rules using Apple Intelligence.
+* Show Gmail threads in the inbox as soon as their metadata is downloaded.
+* Add inline replies and mailbox actions to iOS notifications, and integrate Apple Foundation Models for on-device AI.
+* Fix Wayland startup when the compositor prompts for a global compose shortcut.
+
 ## 0.1.14 (2026-11-28)
 
 * Add Android background sync for IMAP and Microsoft mailboxes after their initial foreground sync.

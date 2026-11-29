@@ -23,7 +23,8 @@ import {
   setMailboxAutoArchiveCategories,
   type MailboxAiSettings as MailboxAiSettingsState,
 } from "@/services/ai/mailboxAiSettings";
-import { PROVIDER_MODELS } from "@/services/ai/types";
+import { PROVIDER_MODELS, type AiProvider } from "@/services/ai/types";
+import { supportsDesktopAppleIntelligence } from "@/services/ai/providers/appleProvider";
 import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services/ai/llamaServer";
 import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
@@ -167,7 +168,8 @@ export function SettingsPage() {
   const [phishingSensitivity, setPhishingSensitivity] = useState<"low" | "default" | "high">("default");
   const [autostartEnabled, setAutostartEnabled] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
-  const [aiProvider, setAiProvider] = useState<"claude" | "openai" | "gemini" | "ollama" | "copilot" | "pi" | "aicore">("claude");
+  const desktopApple = supportsDesktopAppleIntelligence();
+  const [aiProvider, setAiProvider] = useState<AiProvider>(desktopApple ? "apple" : "claude");
   const [claudeApiKey, setClaudeApiKey] = useState("");
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
@@ -243,7 +245,7 @@ export function SettingsPage() {
       const emulator = await isAndroidEmulator();
       setAndroidEmulator(emulator);
       const provider = await getActiveProviderName();
-      if (provider !== "apple") setAiProvider(provider);
+      setAiProvider(provider);
       const ollamaUrl = await getSetting("ollama_server_url");
       setOllamaServerUrl(await resolveOllamaServerUrl(ollamaUrl));
       const ollamaModelVal = await getSetting("ollama_model");
@@ -1165,7 +1167,7 @@ export function SettingsPage() {
                       <select
                         value={aiProvider}
                         onChange={async (e) => {
-                          const val = e.target.value as "claude" | "openai" | "gemini" | "ollama" | "copilot" | "pi" | "aicore";
+                          const val = e.target.value as AiProvider;
                           setAiProvider(val);
                           setAiTestResult(null);
                           await setSetting("ai_provider", val);
@@ -1173,6 +1175,7 @@ export function SettingsPage() {
                         }}
                         className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
                       >
+                        {desktopApple && <option value="apple">Apple Intelligence</option>}
                         <option value="claude">Claude (Anthropic)</option>
                         <option value="openai">OpenAI</option>
                         <option value="gemini">Gemini (Google)</option>
@@ -1201,7 +1204,11 @@ export function SettingsPage() {
                     </p>
                   </Section>
 
-                  {aiProvider === "pi" ? (
+                  {aiProvider === "apple" ? (
+                    <Section title="Apple Intelligence">
+                      <AppleIntelligenceSettings />
+                    </Section>
+                  ) : aiProvider === "pi" ? (
                     <Section title="Desktop Llama Server & Pi Harness">
                       <div className="space-y-3">
                         <TextField

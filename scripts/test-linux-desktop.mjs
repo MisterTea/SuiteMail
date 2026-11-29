@@ -39,6 +39,33 @@ const startProtonProbe = greeting => listen(net.createServer(socket => {
   socket.end(greeting);
 }));
 const hash = async file => createHash('sha512').update(await fs.readFile(file)).digest('base64');
+const rosettaAct = process.env.ACT === 'true' && process.arch === 'x64' &&
+  (await fs.readFile('/proc/cpuinfo', 'utf8')).includes('VirtualApple');
+const extractAppImage = async (file, cwd) => {
+  const extract = executable => execFileSync(executable, ['--appimage-extract'], {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  if (!rosettaAct) return extract(file);
+
+  // Rosetta rejects the Type 2 AppImage marker in the ELF padding. Extract
+  // from a temporary copy so the update still uses the original AppImage.
+  const copy = path.join(cwd, 'appimage-extractor');
+  await fs.copyFile(file, copy);
+  try {
+    const executable = await fs.open(copy, 'r+');
+    try {
+      const marker = Buffer.alloc(3);
+      await executable.read(marker, 0, marker.length, 8);
+      assert.deepEqual(marker, Buffer.from([0x41, 0x49, 0x02]), 'Expected a Type 2 AppImage');
+      await executable.write(Buffer.alloc(3), 0, 3, 8);
+    } finally {
+      await executable.close();
+    }
+    extract(copy);
+  } finally {
+    await fs.rm(copy, { force: true });
+  }
+};
 const poll = async (check, label, timeout = 15000) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -96,7 +123,7 @@ try {
       appImage = path.join(root, 'SuiteMail.AppImage');
       await fs.copyFile(original, appImage);
       await fs.chmod(appImage, 0o755);
-      execFileSync(appImage, ['--appimage-extract'], { cwd: root, stdio: 'ignore' });
+      await extractAppImage(appImage, root);
       executable = path.join(root, 'squashfs-root/suitemail');
     }
     const home = path.join(root, 'home');
@@ -226,12 +253,14 @@ try {
       assert.equal(await hash(downloaded.file), await hash(path.join(updateOutput, nextFile)));
       if (format === 'AppImage') {
         // Exercise the real replacement, then launch the updated contents with the same data.
-        await app.evaluate(async ({ app }) => {
+        await app.evaluate(async ({ app }, underRosetta) => {
           const { createRequire } = process.getBuiltinModule('module');
           const require = createRequire(`${app.getAppPath()}/package.json`);
           const { autoUpdater } = require('electron-updater');
-          if (!autoUpdater.doInstall({ isForceRunAfter: false })) throw new Error('AppImage replacement failed');
-        });
+          // This runner launches the extracted update below because Rosetta cannot launch the AppImage runtime.
+          if (underRosetta) autoUpdater.spawnLog = async () => true;
+          if (!autoUpdater.doInstall({ isForceRunAfter: underRosetta })) throw new Error('AppImage replacement failed');
+        }, rosettaAct);
         assert.equal(await hash(appImage), await hash(path.join(updateOutput, nextFile)));
       }
       await stop();
@@ -241,7 +270,7 @@ try {
         execFileSync('dpkg-deb', ['-x', path.join(updateOutput, nextFile), nextRoot]);
         executable = path.join(nextRoot, 'opt/SuiteMail/suitemail');
       } else {
-        execFileSync(appImage, ['--appimage-extract'], { cwd: nextRoot, stdio: 'ignore' });
+        await extractAppImage(appImage, nextRoot);
         executable = path.join(nextRoot, 'squashfs-root/suitemail');
       }
       page = await launch();

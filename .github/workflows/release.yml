@@ -57,6 +57,9 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Install Electron
         run: node node_modules/electron/install.js
+      - name: Select Xcode for the Apple Intelligence helper
+        if: matrix.platform == 'macos-arm64'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - name: Build native backend
         if: matrix.rust_target == ''
         run: npx napi build --platform --release --manifest-path crates/supermail-core/Cargo.toml --output-dir crates/supermail-core
@@ -64,7 +67,8 @@ jobs:
         if: matrix.rust_target != ''
         shell: bash
         run: |
-          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export SDKROOT
           npx napi build --platform --release --target ${{ matrix.rust_target }} --manifest-path crates/supermail-core/Cargo.toml --output-dir crates/supermail-core
           test "$(lipo -archs crates/supermail-core/index.darwin-arm64.node)" = arm64
       - name: Verify native backend
@@ -76,9 +80,33 @@ jobs:
           GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
           GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
       - name: Package installers
+        if: runner.os != 'macOS'
         run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Package signed macOS installers
+        id: package_mac
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_APP_SPECIFIC_PASSWORD$APPLE_TEAM_ID" ]]; then
+            : "${CSC_LINK:?Set the MACOS_CERTIFICATE_BASE64 secret}"
+            : "${CSC_KEY_PASSWORD:?Set the MACOS_CERTIFICATE_PASSWORD secret}"
+            : "${APPLE_ID:?Set the APPLE_ID secret}"
+            : "${APPLE_APP_SPECIFIC_PASSWORD:?Set the APPLE_APP_SPECIFIC_PASSWORD secret}"
+            : "${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID secret}"
+            npx electron-builder ${{ matrix.args }} --publish never -c.mac.type=distribution -c.mac.forceCodeSigning=true -c.dmg.sign=true
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          else
+            npx electron-builder ${{ matrix.args }} --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Verify cross-compiled macOS arm64 package
         if: matrix.platform == 'macos-arm64'
         shell: bash
@@ -86,8 +114,37 @@ jobs:
           app="$(find dist-electron -type d -name SuiteMail.app -print -quit)"
           launcher="$app/Contents/MacOS/SuiteMail"
           addon="$app/Contents/Resources/app.asar.unpacked/crates/supermail-core/index.darwin-arm64.node"
+          apple_model="$app/Contents/Helpers/suitemail-apple-model"
           test "$(lipo -archs "$launcher")" = arm64
           test "$(lipo -archs "$addon")" = arm64
+          test "$(lipo -archs "$apple_model")" = arm64
+      - name: Verify distributed macOS packages
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          NOTARIZED: ${{ steps.package_mac.outputs.notarized }}
+        run: |
+          verify_app() {
+            codesign --verify --deep --strict --verbose=2 "$1"
+            if [[ "$NOTARIZED" == true ]]; then
+              xcrun stapler validate "$1"
+              syspolicy_check distribution "$1"
+            fi
+          }
+
+          work_dir="$(mktemp -d "$RUNNER_TEMP/suitemail-verify.XXXXXX")"
+          trap 'rm -rf "$work_dir"' EXIT
+          ditto -x -k dist-electron/*.zip "$work_dir/zip"
+          verify_app "$work_dir/zip/SuiteMail.app"
+
+          if [[ "$NOTARIZED" == true ]]; then
+            codesign --verify --verbose=2 dist-electron/*.dmg
+          fi
+          mkdir "$work_dir/dmg"
+          hdiutil attach dist-electron/*.dmg -readonly -nobrowse -mountpoint "$work_dir/dmg"
+          trap 'hdiutil detach "$work_dir/dmg" && rm -rf "$work_dir"' EXIT
+          ditto "$work_dir/dmg/SuiteMail.app" "$work_dir/SuiteMail.app"
+          verify_app "$work_dir/SuiteMail.app"
       - name: Install Linux smoke-test dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 openbox desktop-file-utils xdotool libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libxtst6 libatk-bridge2.0-0
@@ -196,5 +253,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          MACOS_NOTARIZED: ${{ secrets.MACOS_CERTIFICATE_BASE64 != '' }}
         run: |
-          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --title "SuiteMail ${RELEASE_TAG#v}" --notes "SuiteMail ${RELEASE_TAG#v} for macOS (Apple Silicon and Intel), Windows x64, Linux x64, and Android (ARM64 and x86_64). Android APKs are signed with the SuiteMail release key; allow installation from your browser for the first install, then from SuiteMail for in-app updates. Existing debug Android builds require a one-time uninstall (erasing local data) before installing the release APK. Desktop builds are not signed with platform developer certificates or notarized."
+          if [ "$MACOS_NOTARIZED" = true ]; then
+            macos_notes="The macOS app is signed with Developer ID and notarized by Apple."
+          else
+            macos_notes="The macOS app is ad hoc signed. macOS may ask you to approve your first launch in System Settings → Privacy & Security → Open Anyway."
+          fi
+          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --title "SuiteMail ${RELEASE_TAG#v}" --notes "SuiteMail ${RELEASE_TAG#v} for macOS (Apple Silicon and Intel), Windows x64, Linux x64, and Android (ARM64 and x86_64). $macos_notes On Apple Silicon Macs running macOS 26 or later, SuiteMail uses Apple Intelligence by default for summaries, quick replies, and Pi filter suggestions. Android APKs are signed with the SuiteMail release key. Allow installation from your browser for the first install, then from SuiteMail for in-app updates. Existing debug Android builds require a one-time uninstall (erasing local data) before installing the release APK."

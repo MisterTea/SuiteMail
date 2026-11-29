@@ -43,6 +43,7 @@ export interface PlatformBridge {
   dialog?: PlatformDialog;
   window?: PlatformWindow;
   isElectron?: boolean;
+  supportsAppleIntelligence?: boolean;
   on?: (channel: string, callback: (...args: unknown[]) => void) => () => void;
 }
 

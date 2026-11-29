@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
@@ -92,6 +92,8 @@ import { useAccountStore } from "@/stores/accountStore";
 import { getSettingsGroup } from "@/constants/settingsGroups";
 
 describe("SettingsPage AI sections", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     mocks.settings = {};
     mocks.platform = "web";
@@ -130,8 +132,13 @@ describe("SettingsPage AI sections", () => {
     expect(screen.queryByText("Vector Database & Semantic Search")).not.toBeInTheDocument();
   });
 
-  it("tests Apple's on-device model with a sample email on iOS", async () => {
-    mocks.platform = "ios";
+  it.each(["iOS", "macOS"])("tests Apple's on-device model with a sample email on %s", async (platform) => {
+    if (platform === "iOS") {
+      mocks.platform = "ios";
+    } else {
+      vi.stubGlobal("supermail", { supportsAppleIntelligence: true });
+      mocks.settings["ai_provider"] = "apple";
+    }
     mocks.tab = "ai";
     vi.mocked(platformInvoke).mockImplementation(async (command) => {
       if (command === "apple_model_status") return { available: true, model: "AFM 3 Core" } as never;
@@ -141,6 +148,9 @@ describe("SettingsPage AI sections", () => {
     render(<SettingsPage />);
 
     expect(await screen.findByText(/Model: AFM 3 Core/)).toBeInTheDocument();
+    if (platform === "macOS") {
+      expect(screen.getByRole("combobox")).toHaveValue("apple");
+    }
     fireEvent.click(screen.getByRole("button", { name: "Test Apple Intelligence" }));
     expect(await screen.findByText("Sample summary: Morgan moved the review to Friday.")).toBeInTheDocument();
     expect(platformInvoke).toHaveBeenCalledWith("apple_model_generate", expect.objectContaining({

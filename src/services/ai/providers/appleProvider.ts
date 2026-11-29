@@ -8,8 +8,20 @@ interface AppleModelStatus {
   message?: string;
 }
 
+export function supportsDesktopAppleIntelligence(): boolean {
+  return typeof window !== "undefined" && window.supermail?.supportsAppleIntelligence === true;
+}
+
 export function getAppleModelStatus(): Promise<AppleModelStatus> {
   return platformInvoke("apple_model_status");
+}
+
+export function generateAppleFilterTool(
+  systemPrompt: string,
+  prompt: string,
+  responseFormat: "filter-tool" | "filter-proposal" | "filter-review",
+): Promise<string> {
+  return platformInvoke("apple_model_generate", { systemPrompt, prompt, maxTokens: 512, responseFormat });
 }
 
 export const appleFoundationModels: AiProviderClient = {

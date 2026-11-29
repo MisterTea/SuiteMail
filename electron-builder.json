@@ -1,6 +1,7 @@
 {
   "appId": "com.suitemail.app",
   "productName": "SuiteMail",
+  "afterPack": "scripts/build-macos-apple-model.mjs",
   "protocols": [{ "name": "Email", "schemes": ["mailto"] }],
   "publish": [
     {
@@ -16,6 +17,7 @@
     "dist/**/*",
     "splashscreen.html",
     "electron/**/*",
+    "!electron/macos/**/*",
     "assets/**/*",
     "crates/supermail-core/index.*.node",
     "package.json"

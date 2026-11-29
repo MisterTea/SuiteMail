@@ -72,6 +72,12 @@ Produces native installers:
 - **macOS** -- `.dmg` / `.app`
 - **Linux** -- `.deb` / `.AppImage`
 
+Apple Silicon packages use Xcode 26 or later to compile the Apple Intelligence helper.
+The model runs on macOS 26 or later with Apple Intelligence enabled in System Settings.
+Run `npm run test:macos-afm` on an eligible Mac to test summaries, quick replies,
+and Pi filter design with the actual model and a temporary mailbox. This suite runs
+only on demand, outside CI.
+
 ## Email Account Setup
 
 ### Gmail (OAuth)

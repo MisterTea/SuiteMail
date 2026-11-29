@@ -13,7 +13,7 @@ import { createPiProvider, clearPiProvider } from "./providers/piProvider";
 import { loadPiServerUrl } from "./llamaServer";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "./androidHostAi";
 import { createAiCoreProvider, clearAiCoreProvider } from "./providers/aicoreProvider";
-import { appleFoundationModels } from "./providers/appleProvider";
+import { appleFoundationModels, supportsDesktopAppleIntelligence } from "./providers/appleProvider";
 
 const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore" | "apple">, string> = {
   claude: "claude_api_key",
@@ -27,6 +27,8 @@ let cachedProvider: { name: AiProvider; key: string; client: AiProviderClient } 
 export async function getActiveProviderName(): Promise<AiProvider> {
   if (Capacitor.getPlatform() === "ios") return "apple";
   const setting = await getSetting("ai_provider");
+  const desktopApple = supportsDesktopAppleIntelligence();
+  if (setting === "apple" && desktopApple) return "apple";
   const android = isAndroidAiRuntime();
   if (android && (setting === "pi" || (setting === "ollama" && !(await isAndroidEmulator())))) return "aicore";
   if (
@@ -41,7 +43,8 @@ export async function getActiveProviderName(): Promise<AiProvider> {
     return setting;
   }
 
-  return android ? "aicore" : "claude";
+  if (android) return "aicore";
+  return desktopApple ? "apple" : "claude";
 }
 
 export async function getActiveProvider(): Promise<AiProviderClient> {

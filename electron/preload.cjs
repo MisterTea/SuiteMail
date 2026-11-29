@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('supermail', {
   isElectron: true,
+  supportsAppleIntelligence: process.platform === 'darwin' && process.arch === 'arm64' &&
+    Number.parseInt(process.getSystemVersion(), 10) >= 26,
   captureScreenshot: () => ipcRenderer.invoke('feedback:captureScreenshot'),
 
   invoke: (cmd, args = {}) => ipcRenderer.invoke('supermail:invoke', cmd, args),

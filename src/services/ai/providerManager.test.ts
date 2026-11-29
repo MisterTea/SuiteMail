@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
 vi.mock("@/services/db/settings", () => {
   const fn = vi.fn();
@@ -70,8 +70,23 @@ describe("providerManager", () => {
     vi.clearAllMocks();
     clearProviderClients();
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   describe("getActiveProviderName", () => {
+    it.each([[null, "apple"], ["apple", "apple"], ["openai", "openai"]])(
+      "resolves macOS provider %s to %s",
+      async (saved, expected) => {
+        vi.stubGlobal("supermail", { supportsAppleIntelligence: true });
+        mockGetSetting.mockResolvedValue(saved);
+        expect(await getActiveProviderName()).toBe(expected);
+      },
+    );
+
+    it("ignores a saved Apple provider when the desktop does not support it", async () => {
+      mockGetSetting.mockResolvedValue("apple");
+      expect(await getActiveProviderName()).toBe("claude");
+    });
+
     it.each([[null, "aicore"], ["claude", "claude"], ["openai", "openai"]])("resolves Android provider %s to %s", async (saved, expected) => {
       vi.stubGlobal("navigator", { userAgent: "Android" });
       try {

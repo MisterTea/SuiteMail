@@ -8,6 +8,7 @@ import { showStartupError } from './startupError.js';
 import { setupUpdater, checkForUpdates, installUpdate } from './updater.js';
 import { createStartupTelemetry } from './telemetry.js';
 import { createRendererSecurity, isExternalUrl } from './rendererSecurity.js';
+import { invokeAppleModel } from './appleModel.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
 if (process.platform === 'linux') app.setDesktopName(DESKTOP_NAME);
@@ -17,6 +18,12 @@ app.commandLine.appendSwitch('no-proxy-server');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const appleModelExecutable = process.platform === 'darwin' && process.arch === 'arm64' &&
+    Number.parseInt(process.getSystemVersion(), 10) >= 26
+  ? (app.isPackaged
+    ? path.join(process.resourcesPath, '..', 'Helpers', 'suitemail-apple-model')
+    : path.join(__dirname, '..', 'build', 'macos', 'suitemail-apple-model'))
+  : null;
 
 // Configure application name
 app.name = 'SuiteMail';
@@ -399,8 +406,11 @@ rendererSecurity.handle('db:execute', async (_event, query, bindValues = []) => 
   return JSON.parse(res);
 });
 
-// Rust command dispatcher
+// Native command dispatcher
 rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
+  if (cmd === 'apple_model_status' || cmd === 'apple_model_generate') {
+    return invokeAppleModel(appleModelExecutable, cmd, args);
+  }
   if (cmd === 'close_splashscreen') {
     if (_event.sender !== mainWindow?.webContents) return undefined;
     const showTelemetryPrompt = !startupReady && args.hasConfiguredAccounts === true && telemetry.shouldPrompt;
