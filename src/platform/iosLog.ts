@@ -57,7 +57,7 @@ export function installConsoleForwarding(send: (entries: LogEntry[]) => Promise<
     timer = undefined;
     const entries = queue;
     queue = [];
-    if (entries.length) send(entries).catch(() => {});
+    if (entries.length) void Promise.resolve().then(() => send(entries)).catch(() => {});
   };
   const forward = (level: LogLevel, args: unknown[]) => {
     try {

@@ -43,4 +43,20 @@ describe("iOS log forwarding", () => {
     quiet.mockRestore();
     vi.useRealTimers();
   });
+
+  it("ignores synchronous failures from the native log sink", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(() => { throw new Error("Native logger unavailable"); });
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const restore = installConsoleForwarding(send);
+    try {
+      console.warn("queued log");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      restore();
+      quiet.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
