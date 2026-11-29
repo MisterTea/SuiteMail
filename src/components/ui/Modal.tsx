@@ -71,7 +71,7 @@ export function Modal({
       >
         <div className="absolute inset-0 bg-black/40 glass-backdrop transition-opacity" onClick={onClose} />
         <div
-          className={`modal-panel relative bg-bg-primary border border-border-primary rounded-t-2xl sm:rounded-xl glass-modal shadow-2xl w-full sm:w-auto max-w-full sm:max-w-md max-h-[90dvh] overflow-y-auto ${width}${panelClassName ? ` ${panelClassName}` : ""}`}
+          className={`modal-panel relative bg-bg-primary border border-border-primary rounded-t-2xl sm:rounded-xl glass-modal shadow-2xl w-full sm:w-auto max-w-full sm:max-w-md max-h-[90dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0 ${width}${panelClassName ? ` ${panelClassName}` : ""}`}
         >
           {renderHeader !== undefined ? (
             renderHeader

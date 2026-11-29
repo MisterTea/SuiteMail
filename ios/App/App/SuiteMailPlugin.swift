@@ -5,12 +5,19 @@ import QuickLook
 import Security
 import SuiteMailCore
 import UIKit
+#if DEBUG
+import Network
+import WebKit
+#endif
 
 final class SuiteMailViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         let plugin = SuiteMailPlugin()
         bridge?.registerPluginInstance(plugin)
         NotificationActions.shared.attach(bridge: bridge, plugin: plugin)
+        #if DEBUG
+        DebugStoryboardDriver.shared.startIfRequested(webView: webView)
+        #endif
     }
 }
 
@@ -352,3 +359,171 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         }
     }
 }
+
+#if DEBUG
+/// Localhost-only HTTP driver enabled strictly when launched with `-SuiteMailDebugDriverPort <port>`.
+/// Used by automated simulator storyboard recording to inject test fixtures and drive the WKWebView.
+final class DebugStoryboardDriver: @unchecked Sendable {
+    static let shared = DebugStoryboardDriver()
+    private var listener: NWListener?
+    private weak var webView: WKWebView?
+    private let queue = DispatchQueue(label: "com.suitemail.app.debug-driver")
+
+    func startIfRequested(webView: WKWebView?) {
+        self.webView = webView
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: "-SuiteMailDebugDriverPort"),
+              idx + 1 < args.count,
+              let portNum = UInt16(args[idx + 1]),
+              let port = NWEndpoint.Port(rawValue: portNum) else { return }
+        listener?.cancel()
+        // Prevent the native iOS notification permission sheet from covering automated storyboard recordings.
+        if let webView {
+            let suppressPrompt = """
+            (() => {
+              const bridge = window.webkit?.messageHandlers?.bridge;
+              if (!bridge || bridge.__storyboardPatched) return;
+              bridge.__storyboardPatched = true;
+              const orig = bridge.postMessage.bind(bridge);
+              bridge.postMessage = (msg) => {
+                if (msg && msg.pluginId === 'LocalNotifications' && msg.methodName === 'requestPermissions') {
+                  setTimeout(() => window.Capacitor?.fromNative?.({
+                    callbackId: msg.callbackId, pluginId: msg.pluginId, methodName: msg.methodName,
+                    success: true, data: { display: 'granted' }
+                  }), 0);
+                  return;
+                }
+                return orig(msg);
+              };
+            })();
+            """
+            webView.configuration.userContentController.addUserScript(
+                WKUserScript(source: suppressPrompt, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: port)
+            l.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+            l.start(queue: queue)
+            listener = l
+            AppLog.write(level: "info", category: "app", message: "DebugStoryboardDriver listening on 127.0.0.1:\(portNum)")
+        } catch {
+            AppLog.write(level: "error", category: "app", message: "DebugStoryboardDriver failed to bind: \(error.localizedDescription)")
+        }
+    }
+
+    private func handle(_ conn: NWConnection) {
+        conn.start(queue: queue)
+        receiveHTTP(conn: conn, buffer: Data())
+    }
+
+    private func receiveHTTP(conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self else { conn.cancel(); return }
+            var buf = buffer
+            if let data { buf.append(data) }
+            if let sep = buf.range(of: Data("\r\n\r\n".utf8)) {
+                let headerStr = String(data: buf[..<sep.lowerBound], encoding: .utf8) ?? ""
+                let bodyStart = sep.upperBound
+                var contentLength = 0
+                for line in headerStr.split(separator: "\r\n") {
+                    if line.lowercased().hasPrefix("content-length:") {
+                        contentLength = Int(line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+                    }
+                }
+                if buf.count - bodyStart >= contentLength {
+                    let bodyData = buf[bodyStart..<(bodyStart + contentLength)]
+                    let requestLine = headerStr.split(separator: "\r\n").first.map(String.init) ?? ""
+                    let parts = requestLine.split(separator: " ")
+                    let path = parts.count >= 2 ? String(parts[1]) : "/"
+                    self.dispatch(path: path, body: Data(bodyData), conn: conn)
+                    return
+                }
+            }
+            if isComplete || error != nil {
+                conn.cancel()
+                return
+            }
+            self.receiveHTTP(conn: conn, buffer: buf)
+        }
+    }
+
+    private func sendJSON(_ conn: NWConnection, status: Int = 200, json: Data) {
+        let header = "HTTP/1.1 \(status) OK\r\nContent-Type: application/json\r\nContent-Length: \(json.count)\r\nConnection: close\r\n\r\n"
+        var payload = Data(header.utf8)
+        payload.append(json)
+        conn.send(content: payload, completion: .contentProcessed { _ in conn.cancel() })
+    }
+
+    private func sendObj(_ conn: NWConnection, status: Int = 200, obj: [String: Any]) {
+        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+        sendJSON(conn, status: status, json: data)
+    }
+
+    private func dispatch(path: String, body: Data, conn: NWConnection) {
+        if path == "/health" {
+            sendObj(conn, obj: ["ok": true])
+            return
+        }
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        Task { @MainActor [weak self] in
+            guard let self, let webView = self.webView else {
+                self?.sendObj(conn, status: 500, obj: ["ok": false, "error": "WebView unavailable"])
+                return
+            }
+            switch path {
+            case "/addInitScript":
+                guard let script = json["script"] as? String else {
+                    self.sendObj(conn, status: 400, obj: ["ok": false, "error": "Missing script"])
+                    return
+                }
+                let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                webView.configuration.userContentController.addUserScript(userScript)
+                self.sendObj(conn, obj: ["ok": true])
+            case "/goto":
+                guard let urlStr = json["url"] as? String, let url = URL(string: urlStr) else {
+                    self.sendObj(conn, status: 400, obj: ["ok": false, "error": "Missing url"])
+                    return
+                }
+                if let hash = url.fragment {
+                    _ = try? await webView.evaluateJavaScript("window.location.hash = \(String(reflecting: "#" + hash));")
+                    webView.reload()
+                } else {
+                    webView.load(URLRequest(url: url))
+                }
+                self.sendObj(conn, obj: ["ok": true])
+            case "/eval":
+                guard let code = json["code"] as? String else {
+                    self.sendObj(conn, status: 400, obj: ["ok": false, "error": "Missing code"])
+                    return
+                }
+                let args = json["args"] as? [String: Any] ?? [:]
+                let wrapped = """
+                try {
+                  const __result = await (async () => {
+                    \(code)
+                  })();
+                  return JSON.stringify({ ok: true, value: __result === undefined ? null : __result });
+                } catch (__err) {
+                  return JSON.stringify({ ok: false, error: (__err && (__err.stack || __err.message)) ? String(__err.stack || __err.message) : String(__err) });
+                }
+                """
+                do {
+                    let raw: Any? = try await webView.callAsyncJavaScript(wrapped, arguments: args, in: nil, contentWorld: .page)
+                    if let str = raw as? String, let data = str.data(using: .utf8) {
+                        self.sendJSON(conn, json: data)
+                    } else {
+                        self.sendObj(conn, obj: ["ok": true, "value": NSNull()])
+                    }
+                } catch {
+                    self.sendObj(conn, obj: ["ok": false, "error": error.localizedDescription])
+                }
+            default:
+                self.sendObj(conn, status: 404, obj: ["ok": false, "error": "Not found: \(path)"])
+            }
+        }
+    }
+}
+#endif

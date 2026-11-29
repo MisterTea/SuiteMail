@@ -690,6 +690,17 @@ body {
     min-height: 0;
     min-width: 0;
   }
+  .native-phone button[data-recipient-remove] {
+    min-height: 28px;
+    min-width: 28px;
+  }
+  .native-phone input[data-recipient-input] {
+    min-height: 32px;
+  }
+  .native-phone button[data-compact-toggle] {
+    min-height: 38px;
+    min-width: 38px;
+  }
   .native-phone input:not([type="checkbox"]):not([type="radio"]),
   .native-phone textarea,
   .native-phone select { font-size: 16px; }
@@ -727,7 +738,7 @@ body {
 }
 @media (max-width: 767px) {
   .native-phone [role="dialog"] .modal-panel { width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; }
-  .native-phone [data-action-feedback] { width: calc(100vw - 24px); border-radius: 16px; padding: 8px 12px; }
+  .native-phone [data-action-feedback] { width: max-content; max-width: calc(100vw - 24px); border-radius: 9999px; padding: 4px 14px; }
   .native-phone [data-action-feedback] .truncate { white-space: normal; overflow: visible; }
 }
 @media (max-width: 767px) {
@@ -748,12 +759,22 @@ body {
   --safe-area-inset-top: env(safe-area-inset-top, 0px);
   --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
 }
+.ios-app button:focus:not(:focus-visible),
+.ios-app [role="button"]:focus:not(:focus-visible),
+.ios-app [data-mobile-nav] button:focus,
+.ios-app [data-testid="android-message-actions"] button:focus {
+  outline: none;
+  box-shadow: none;
+}
 .ios-app #root {
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
-.ios-app[data-mobile-keyboard="open"] [data-composer-accessories] {
+.ios-app[data-mobile-keyboard="open"] [data-composer-attachments] {
   display: none;
+}
+.ios-app[data-mobile-keyboard="open"] [data-composer-accessories] button {
+  min-height: 40px;
 }
 .ios-app[data-mobile-keyboard="open"] [data-composer-footer] {
   padding-block: 4px;

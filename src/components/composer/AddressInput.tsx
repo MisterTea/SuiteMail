@@ -215,11 +215,12 @@ export function AddressInput({
               </span>
               <button
                 type="button"
+                data-recipient-remove
                 onClick={(e) => {
                   e.stopPropagation();
                   onChange(addresses.filter((a) => a !== addr));
                 }}
-                className={`${androidMobile ? "min-w-[48px] min-h-[48px]" : "min-w-[28px] min-h-[28px]"} ${androidMobile ? "" : "sm:min-w-[20px] sm:min-h-[20px]"} rounded-full flex items-center justify-center text-text-tertiary hover:text-danger hover:bg-danger/15 active:bg-danger/25 active:scale-90 transition-all shrink-0 cursor-pointer touch-manipulation`}
+                className={`${androidMobile ? "min-w-[32px] min-h-[32px]" : "min-w-[28px] min-h-[28px]"} ${androidMobile ? "" : "sm:min-w-[20px] sm:min-h-[20px]"} rounded-full flex items-center justify-center text-text-tertiary hover:text-danger hover:bg-danger/15 active:bg-danger/25 active:scale-90 transition-all shrink-0 cursor-pointer touch-manipulation`}
                 title={`Remove ${addr}`}
                 aria-label={`Remove ${addr}`}
               >
@@ -249,7 +250,7 @@ export function AddressInput({
           data-recipient-input="true"
           aria-invalid={!!error}
           aria-label={label}
-          className="flex-1 min-w-[80px] bg-transparent text-base sm:text-sm min-h-[44px] sm:min-h-[28px] text-text-primary outline-none placeholder:text-text-tertiary/70 py-1"
+          className={`flex-1 min-w-[80px] bg-transparent text-base sm:text-sm ${addresses.length > 0 ? "min-h-[32px]" : "min-h-[40px]"} sm:min-h-[28px] text-text-primary outline-none placeholder:text-text-tertiary/70 py-0.5`}
         />
 
         {error && <span role="alert" className="w-full text-xs text-danger">{error}</span>}

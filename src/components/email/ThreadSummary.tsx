@@ -2,7 +2,6 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { Sparkles, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { isAiAvailable } from "@/services/ai/providerManager";
 import { summarizeThread } from "@/services/ai/aiService";
-import { deleteAiCache } from "@/services/db/aiCache";
 import type { DbMessage } from "@/services/db/messages";
 
 interface ThreadSummaryProps {
@@ -27,16 +26,15 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
   }, [accountId, messages.length]);
 
   const loadingRef = useRef(false);
-  const loadSummary = useCallback(async () => {
+  const loadSummary = useCallback(async (refresh = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     setLoading(true);
     try {
-      const result = await summarizeThread(threadId, accountId, messages);
+      const result = await summarizeThread(threadId, accountId, messages, refresh);
       setSummary(result);
     } catch (err) {
       console.error("Failed to summarize thread:", err);
-      setSummary(null);
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -49,24 +47,10 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
     loadSummary();
   }, [available, messages.length, summary, loadSummary]);
 
-  const handleRefresh = useCallback(async () => {
-    await deleteAiCache(accountId, threadId, "summary");
-    setSummary(null);
-    setLoading(true);
-    try {
-      const result = await summarizeThread(threadId, accountId, messages);
-      setSummary(result);
-    } catch (err) {
-      console.error("Failed to refresh summary:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [threadId, accountId, messages]);
-
   if (!available || messages.length < 2) return null;
 
   return (
-    <div className="mx-6 @md:mx-8 my-3 p-3.5 rounded-xl bg-accent/5 border border-accent/20 shadow-xs">
+    <div className="p-3.5 rounded-xl bg-accent/5 border border-accent/20 shadow-xs">
       <button
         onClick={() => setCollapsed(!collapsed)}
         className="flex items-center gap-2 w-full text-left"
@@ -77,8 +61,8 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
           <span
             role="button"
             tabIndex={0}
-            onClick={(e) => { e.stopPropagation(); handleRefresh(); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); handleRefresh(); } }}
+            onClick={(e) => { e.stopPropagation(); void loadSummary(true); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); void loadSummary(true); } }}
             className="p-0.5 text-text-tertiary hover:text-accent transition-colors cursor-pointer"
             title="Refresh summary"
           >

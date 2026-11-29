@@ -729,7 +729,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                           }
                         }}
                         title={inboxViewMode === "split" ? "Switch to unified inbox" : "Switch to split inbox"}
-                        className={`p-1 rounded transition-colors ${
+                        className={`hidden md:inline-flex p-1 rounded transition-colors ${
                           inboxViewMode === "split"
                             ? "text-accent hover:bg-accent/10"
                             : "text-sidebar-text/40 hover:text-sidebar-text hover:bg-sidebar-hover"

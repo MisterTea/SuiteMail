@@ -480,17 +480,11 @@ export function ThreadView({ thread }: ThreadViewProps) {
           </div>
         </div>
 
-        {/* AI Summary */}
-        {activeAccountId && (
-          <ThreadSummary
-            threadId={thread.id}
-            accountId={activeAccountId}
-            messages={messages}
-          />
-        )}
-
         {/* Messages */}
         <div data-thread-messages className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-6 pt-2.5 sm:pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] md:pb-6 @md:px-8 space-y-3.5">
+          {activeAccountId && (
+            <ThreadSummary threadId={thread.id} accountId={activeAccountId} messages={messages} />
+          )}
           <ErrorBoundary name="MessageList">
             {messages.map((msg, i) => (
               <MessageItem

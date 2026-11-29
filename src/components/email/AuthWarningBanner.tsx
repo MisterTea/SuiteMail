@@ -38,11 +38,11 @@ export function AuthWarningBanner({
   return (
     <div
       role="alert"
-      className="relative overflow-hidden rounded-xl border border-red-500/30 bg-gradient-to-r from-red-500/10 via-rose-500/5 to-amber-500/5 dark:from-red-950/40 dark:via-rose-950/25 dark:to-amber-950/15 p-3 sm:p-3.5 mb-3 shadow-xs border-l-4 border-l-danger transition-all"
+      className="relative overflow-hidden rounded-xl border border-red-500/30 bg-gradient-to-r from-red-500/10 via-rose-500/5 to-amber-500/5 dark:from-red-950/40 dark:via-rose-950/25 dark:to-amber-950/15 p-2.5 sm:p-3.5 mb-2.5 sm:mb-3 shadow-xs border-l-4 border-l-danger transition-all"
     >
       <div className="flex items-start gap-2.5 sm:gap-3.5">
         <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-danger/15 text-danger border border-danger/25 shrink-0 shadow-xs mt-0.5">
-          <ShieldAlert size={20} className="text-danger" />
+          <ShieldAlert size={18} className="text-danger sm:w-5 sm:h-5" />
         </div>
 
         <div className="flex-1 min-w-0">
@@ -55,17 +55,17 @@ export function AuthWarningBanner({
             </span>
           </div>
 
-          <p className={android ? "text-base text-text-secondary leading-relaxed break-words" : "text-xs text-text-secondary leading-relaxed"}>
-            {android ? <>This message may be pretending to be someone else. Avoid links and attachments unless you verify the sender another way.<br /><span className="break-all">{sender}</span></> : <>This message from <span className="font-mono font-medium text-text-primary px-1 py-0.5 rounded bg-bg-surface/80 border border-border/40 text-[11px] break-all sm:break-normal">{sender}</span> failed email authentication checks (SPF/DKIM/DMARC). It may be spoofed to steal credentials, account passwords, or sensitive personal data. Be cautious with any links or attachments.</>}
+          <p className={android ? "text-xs text-text-secondary leading-snug break-words" : "text-xs text-text-secondary leading-relaxed"}>
+            {android ? <>This message may be pretending to be someone else. Avoid links and attachments unless you verify the sender.<br /><span className="break-all font-mono text-[11px]">{sender}</span></> : <>This message from <span className="font-mono font-medium text-text-primary px-1 py-0.5 rounded bg-bg-surface/80 border border-border/40 text-[11px] break-all sm:break-normal">{sender}</span> failed email authentication checks (SPF/DKIM/DMARC). It may be spoofed to steal credentials, account passwords, or sensitive personal data. Be cautious with any links or attachments.</>}
           </p>
 
           {/* Action buttons */}
-          <div className="mt-3 flex items-center gap-2 flex-wrap pt-1">
+          <div className="mt-2 sm:mt-3 flex items-center gap-2 flex-wrap pt-0.5">
             <button
-              style={android ? { minHeight: 48, minWidth: 48, flexBasis: "100%" } : undefined}
+              data-compact-toggle
               onClick={onReportSpam}
               title="Report Spam (!)"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 flex-1 sm:flex-initial text-xs font-semibold rounded-xl sm:rounded-md text-white bg-danger hover:bg-red-700 active:scale-95 shadow-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-danger/40 whitespace-nowrap touch-manipulation"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 flex-1 sm:flex-initial text-xs font-semibold rounded-lg sm:rounded-md text-white bg-danger hover:bg-red-700 active:scale-95 shadow-xs transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-danger/40 whitespace-nowrap touch-manipulation"
             >
               <Ban size={14} />
               Report Spam
@@ -73,7 +73,6 @@ export function AuthWarningBanner({
 
             {onReportSpam && !android && (
               <button
-              style={android ? { minHeight: 48, minWidth: 48 } : undefined}
                 onClick={onReportSpam}
                 title="Move to Spam"
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 flex-1 sm:flex-initial text-xs font-medium rounded-xl sm:rounded-md text-danger hover:bg-danger/10 border border-danger/30 active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
@@ -84,21 +83,21 @@ export function AuthWarningBanner({
             )}
 
             {(!android || onTrustSender) && <button
-              style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+              data-compact-toggle
               onClick={android ? () => setConfirmTrust(true) : onTrustSender ?? onDismiss}
               title="I trust this sender"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 flex-1 sm:flex-initial text-xs font-medium rounded-xl sm:rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover border border-border active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 flex-1 sm:flex-initial text-xs font-medium rounded-lg sm:rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover border border-border active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
             >
               <ShieldCheck size={14} />
               {android ? "Trust sender…" : "I trust this sender"}
             </button>}
 
             <button
-              style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+              data-compact-toggle
               type="button"
               aria-expanded={showDetails}
               onClick={() => setShowDetails(!showDetails)}
-              className="w-full sm:w-auto justify-center sm:justify-start min-h-[36px] sm:min-h-0 py-1.5 sm:py-0 text-xs text-text-tertiary hover:text-text-secondary active:scale-95 transition-all underline-offset-2 hover:underline sm:ml-auto inline-flex items-center gap-1 touch-manipulation cursor-pointer"
+              className="w-full sm:w-auto justify-center sm:justify-start py-1 sm:py-0 text-xs text-text-tertiary hover:text-text-secondary active:scale-95 transition-all underline-offset-2 hover:underline sm:ml-auto inline-flex items-center gap-1 touch-manipulation cursor-pointer"
             >
               <span>{showDetails ? "Hide technical details" : "Why was this flagged?"}</span>
               {showDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}

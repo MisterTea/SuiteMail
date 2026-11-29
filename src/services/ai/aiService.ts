@@ -36,7 +36,7 @@ async function callAi(systemPrompt: string, userContent: string): Promise<string
   }
 }
 
-function formatMessageForSummary(msg: DbMessage): string {
+function formatMessage(msg: DbMessage, body = (msg.body_text ?? msg.snippet ?? "").trim()): string {
   const from = msg.from_name
     ? `${msg.from_name} <${msg.from_address}>`
     : (msg.from_address ?? "Unknown");
@@ -45,43 +45,79 @@ function formatMessageForSummary(msg: DbMessage): string {
     day: "numeric",
     year: "numeric",
   });
-  const body = (msg.body_text ?? msg.snippet ?? "").trim();
   return `<email_content>From: ${from}\nDate: ${date}\n\n${body}</email_content>`;
 }
+
+function stripQuotedLines(text: string): string {
+  const lines = text.split(/\r\n?|\n/);
+  const authored: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (/^\s*>/.test(line)) continue;
+    if (/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line) ||
+        /^\s*Begin forwarded message:\s*$/i.test(line)) break;
+
+    // Outlook includes a copied header before the old message.
+    if (/^\s*From:/i.test(line) &&
+        /^\s*(?:Sent|Date):/i.test(lines[index + 1] ?? "") &&
+        lines.slice(index + 2, index + 6).some((header) => /^\s*Subject:/i.test(header))) break;
+
+    if (/^\s*On .+ wrote:\s*$/i.test(line)) {
+      const nextLine = lines.slice(index + 1).find((next) => next.trim());
+      if (nextLine && !/^\s*>/.test(nextLine)) break;
+      continue;
+    }
+    authored.push(line);
+  }
+  return authored.join("\n").trim();
+}
+
+function summaryMessageText(message: DbMessage): string {
+  const plainText = message.body_text?.trim();
+  if (message.body_html) {
+    const template = document.createElement("template");
+    template.innerHTML = message.body_html.replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\b[^>]*>/gi, "$&\n");
+    const quotes = template.content.querySelectorAll(
+      "blockquote, .quoted-message, .gmail_quote, .gmail_attr, .yahoo_quoted, .protonmail_quote, .moz-cite-prefix",
+    );
+    const outlookHeader = template.content.querySelector("#divRplyFwdMsg");
+    if (quotes.length || outlookHeader || !plainText) {
+      outlookHeader?.before("\n-----Original Message-----\n");
+      // Mark removed blocks as quoted lines so a preceding attribution can be
+      // removed without dropping an inline response after the block.
+      quotes.forEach((node) => node.replaceWith("\n>\n"));
+      template.content.querySelectorAll("script, style, head").forEach((node) => node.remove());
+      const htmlText = template.content.textContent?.trim();
+      if (quotes.length || htmlText) return stripQuotedLines(htmlText ?? "");
+    }
+  }
+  return stripQuotedLines(plainText || message.snippet || "");
+}
+
+const THREAD_SUMMARY_CACHE_TYPE = "summary_v2";
 
 export async function summarizeThread(
   threadId: string,
   accountId: string,
   messages: DbMessage[],
+  refresh = false,
 ): Promise<string> {
-  // Check cache first
-  const cached = await getAiCache(accountId, threadId, "summary");
-  if (cached) return cached;
+  if (!refresh) {
+    const cached = await getAiCache(accountId, threadId, THREAD_SUMMARY_CACHE_TYPE);
+    if (cached) return cached;
+  }
 
   const subject = messages[0]?.subject ?? "No subject";
-  const formatted = messages.map(formatMessageForSummary).join("\n---\n");
+  const formatted = messages.map((message) => formatMessage(message, summaryMessageText(message))).join("\n---\n");
   const combined = `Subject: ${subject}\n\n${formatted}`.slice(0, 6000);
   const summary = await callAi(SUMMARIZE_PROMPT, combined);
 
   // Cache the result
-  await setAiCache(accountId, threadId, "summary", summary);
+  await setAiCache(accountId, threadId, THREAD_SUMMARY_CACHE_TYPE, summary);
   return summary;
 }
 
-const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary";
+const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v2";
 let inboxSummaryQueue: Promise<void> = Promise.resolve();
-
-function inboxMessageText(message: DbMessage): string {
-  if (message.body_text?.trim()) return message.body_text.trim();
-  if (message.body_html) {
-    const template = document.createElement("template");
-    template.innerHTML = message.body_html.replace(/<\/(?:p|div|li|td)>|<br\s*\/?>/gi, "$& ");
-    template.content.querySelectorAll("script, style").forEach((node) => node.remove());
-    const text = template.content.textContent?.trim();
-    if (text) return text;
-  }
-  return message.snippet?.trim() ?? "";
-}
 
 export async function summarizeInboxThread(
   { accountId, id, subject, lastMessageAt, messageCount }: Pick<Thread, "accountId" | "id" | "subject" | "lastMessageAt" | "messageCount">,
@@ -107,7 +143,7 @@ export async function summarizeInboxThread(
 
     const recent = messages.slice(-4).map((message, index, selected) => ({
       from: message.from_name || message.from_address,
-      body: inboxMessageText(message).slice(0, index === selected.length - 1 ? 3200 : 900),
+      body: summaryMessageText(message).slice(0, index === selected.length - 1 ? 3200 : 900),
     }));
     const content = JSON.stringify({ subject, messages: recent });
     const summary = (await callAi(INBOX_SUMMARY_PROMPT, content)).replace(/\s+/g, " ").trim();
@@ -162,7 +198,7 @@ export async function generateSmartReplies(
     }
   }
 
-  const formatted = messages.map(formatMessageForSummary).join("\n---\n");
+  const formatted = messages.map((message) => formatMessage(message)).join("\n---\n");
   const combined = formatted.slice(0, 4000);
   const result = await callAi(SMART_REPLY_PROMPT, `<email_content>${combined}</email_content>`);
 
@@ -283,7 +319,7 @@ export async function extractTaskFromThread(
   messages: DbMessage[],
 ): Promise<string> {
   const subject = messages[0]?.subject ?? "No subject";
-  const formatted = messages.map(formatMessageForSummary).join("\n---\n");
+  const formatted = messages.map((message) => formatMessage(message)).join("\n---\n");
   const combined = `<email_content>Subject: ${subject}\n\n${formatted}</email_content>`.slice(0, 6000);
   return callAi(EXTRACT_TASK_PROMPT, combined);
 }

@@ -3,7 +3,7 @@ import { readAttachmentBytes } from "@/services/attachments/readAttachmentBytes"
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { platformSaveFile } from "@/platform";
-import { Paperclip, Search, LayoutGrid, List, Menu } from "lucide-react";
+import { Paperclip, Search, LayoutGrid, List, Menu, SlidersHorizontal } from "lucide-react";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
@@ -229,11 +229,17 @@ export function AttachmentLibrary() {
 
   // Track search input ref to avoid autofocus stealing
   const searchRef = useRef<HTMLInputElement>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const activeFilterCount =
+    (typeFilter !== "all" ? 1 : 0) +
+    (senderFilter !== "all" ? 1 : 0) +
+    (dateFilter !== "all" ? 1 : 0) +
+    (sizeFilter !== "all" ? 1 : 0);
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden">
       {/* Header */}
-      <div className="shrink-0 px-4 py-3 border-b border-border-primary">
+      <div className="shrink-0 px-4 py-2.5 sm:py-3 border-b border-border-primary">
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <button
@@ -252,70 +258,116 @@ export function AttachmentLibrary() {
 
           <div className="flex-1" />
 
-          {/* Search */}
-          <div className="relative w-full sm:w-auto">
-            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary" />
-            <input
-              ref={searchRef}
-              type="text"
-              placeholder="Search attachments..."
-              aria-label="Search attachment names and contents"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-accent w-full sm:w-48"
-            />
+          {android && (
+            <button
+              type="button"
+              data-compact-toggle
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+              className={`px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors touch-manipulation ${
+                showFilters || activeFilterCount > 0
+                  ? "border-accent/40 bg-accent/10 text-accent"
+                  : "border-border-primary bg-bg-secondary text-text-secondary"
+              }`}
+            >
+              <SlidersHorizontal size={13} />
+              <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
+            </button>
+          )}
+
+          {/* Search (+ compact view toggle on phones) */}
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-initial">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary" />
+              <input
+                ref={searchRef}
+                type="text"
+                placeholder="Search attachments..."
+                aria-label="Search attachment names and contents"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-accent w-full sm:w-48"
+              />
+            </div>
+            {android && (
+              <div className="flex shrink-0 border border-border-primary rounded-md overflow-hidden">
+                <button
+                  type="button"
+                  data-compact-toggle
+                  onClick={() => setViewMode("grid")}
+                  className={`p-2 flex items-center justify-center ${viewMode === "grid" ? "bg-accent/10 text-accent" : "text-text-tertiary hover:text-text-primary"}`}
+                  title="Grid view"
+                >
+                  <LayoutGrid size={14} />
+                </button>
+                <button
+                  type="button"
+                  data-compact-toggle
+                  onClick={() => setViewMode("list")}
+                  className={`p-2 flex items-center justify-center ${viewMode === "list" ? "bg-accent/10 text-accent" : "text-text-tertiary hover:text-text-primary"}`}
+                  title="List view"
+                >
+                  <List size={14} />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Filters */}
-          <select
-            style={android ? { minHeight: 48, fontSize: 16, maxWidth: "100%" } : undefined}
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
-            className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
-          >
-            {TYPE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+          {(!android || showFilters) && (
+            <>
+              <select
+                style={android ? { minHeight: 44, fontSize: 16, maxWidth: "100%" } : undefined}
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+                className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
+              >
+                {TYPE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
 
-          <select
-            style={android ? { minHeight: 48, fontSize: 16, maxWidth: "100%" } : undefined}
-            value={senderFilter}
-            onChange={(e) => setSenderFilter(e.target.value)}
-            className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent max-w-40"
-          >
-            <option value="all">All senders</option>
-            {senders.map((s) => (
-              <option key={s.from_address} value={s.from_address}>
-                {s.from_name || s.from_address} ({s.count})
-              </option>
-            ))}
-          </select>
+              <select
+                style={android ? { minHeight: 44, fontSize: 16, maxWidth: "100%" } : undefined}
+                value={senderFilter}
+                onChange={(e) => setSenderFilter(e.target.value)}
+                className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent max-w-40"
+              >
+                <option value="all">All senders</option>
+                {senders.map((s) => (
+                  <option key={s.from_address} value={s.from_address}>
+                    {s.from_name || s.from_address} ({s.count})
+                  </option>
+                ))}
+              </select>
 
-          <select
-            style={android ? { minHeight: 48, fontSize: 16, maxWidth: "100%" } : undefined}
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value as DateFilter)}
-            className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
-          >
-            {DATE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+              <select
+                style={android ? { minHeight: 44, fontSize: 16, maxWidth: "100%" } : undefined}
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+                className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
+              >
+                {DATE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
 
-          <select
-            style={android ? { minHeight: 48, fontSize: 16, maxWidth: "100%" } : undefined}
-            value={sizeFilter}
-            onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
-            className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
-          >
-            {SIZE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+              <select
+                style={android ? { minHeight: 44, fontSize: 16, maxWidth: "100%" } : undefined}
+                value={sizeFilter}
+                onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
+                className="text-xs rounded-md border border-border-primary bg-bg-secondary text-text-primary px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent"
+              >
+                {SIZE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </>
+          )}
 
-          {/* View toggle */}
-          <div className="flex border border-border-primary rounded-md overflow-hidden">
+          {/* View toggle (desktop) */}
+          {!android && (
+            <div className="flex border border-border-primary rounded-md overflow-hidden">
             <button
               onClick={() => setViewMode("grid")}
               className={`p-1.5 ${viewMode === "grid" ? "bg-accent/10 text-accent" : "text-text-tertiary hover:text-text-primary"}`}
@@ -330,7 +382,8 @@ export function AttachmentLibrary() {
             >
               <List size={14} />
             </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
 

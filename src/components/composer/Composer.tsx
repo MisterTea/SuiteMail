@@ -728,7 +728,7 @@ export function Composer() {
 
   return (
     <CSSTransition nodeRef={overlayRef} in={isOpen} timeout={200} classNames="slide-up" unmountOnExit>
-    <div ref={overlayRef} style={androidMobile ? { height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined} className={`fixed inset-0 z-[60] flex ${isFullpage ? "items-stretch justify-center p-0 sm:p-4" : "items-end justify-center pb-0 sm:pb-4"} pointer-events-none`}>
+    <div ref={overlayRef} style={androidMobile ? { top: "var(--mobile-viewport-top, 0px)", height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined} className={`fixed inset-0 z-[60] flex ${isFullpage ? "items-stretch justify-center p-0 sm:p-4" : "items-end justify-center pb-0 sm:pb-4"} pointer-events-none`}>
       {/* Backdrop */}
       <div
         className="absolute inset-0 pointer-events-auto backdrop-animate"
@@ -740,7 +740,7 @@ export function Composer() {
         role="dialog"
         aria-modal="true"
         aria-label={displayMode === "new" ? "New message" : displayMode === "replyAll" ? "Reply all" : displayMode === "forward" ? "Forward email" : "Reply"}
-        style={androidMobile ? { height: "100%", maxHeight: "100%", paddingTop: "env(safe-area-inset-top)" } : undefined}
+        style={androidMobile ? { height: "100%", maxHeight: "100%", paddingTop: "var(--safe-area-inset-top, env(safe-area-inset-top, 0px))" } : undefined}
         className={`relative bg-bg-primary border rounded-t-2xl sm:rounded-2xl pb-0 glass-modal pointer-events-auto flex flex-col slide-up-panel shadow-2xl shadow-black/15 dark:shadow-black/45 overflow-hidden ${
           isFullpage ? "w-full h-full max-w-5xl" : "w-full max-w-2xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[82vh]"
         } ${isDragging ? "border-accent ring-2 ring-accent/30" : "border-border-primary/80 dark:border-white/10 ring-1 ring-black/[0.04] dark:ring-white/[0.06]"}`}
@@ -770,17 +770,19 @@ export function Composer() {
                   <ReplyAll size={16} className="text-accent shrink-0" />
                   Reply All
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setIsRecipientsExpanded((prev) => !prev)}
-                  className={`${androidMobile ? "hidden" : ""} inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-accent/10 hover:bg-accent/20 active:scale-95 text-accent border border-accent/20 transition-all cursor-pointer touch-manipulation`}
-                  title={isRecipientsExpanded ? "Collapse recipient details" : "Expand all recipients"}
-                  aria-expanded={isRecipientsExpanded}
-                >
-                  <Users size={12} className="shrink-0" />
-                  <span>{displayTo.length + displayCc.length + displayBcc.length} {displayTo.length + displayCc.length + displayBcc.length === 1 ? "recipient" : "recipients"}</span>
-                  <ChevronDown size={12} className={`transition-transform duration-200 ${isRecipientsExpanded ? "rotate-180" : ""}`} />
-                </button>
+                {!androidMobile && (
+                  <button
+                    type="button"
+                    onClick={() => setIsRecipientsExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-accent/10 hover:bg-accent/20 active:scale-95 text-accent border border-accent/20 transition-all cursor-pointer touch-manipulation"
+                    title={isRecipientsExpanded ? "Collapse recipient details" : "Expand all recipients"}
+                    aria-expanded={isRecipientsExpanded}
+                  >
+                    <Users size={12} className="shrink-0" />
+                    <span>{displayTo.length + displayCc.length + displayBcc.length} {displayTo.length + displayCc.length + displayBcc.length === 1 ? "recipient" : "recipients"}</span>
+                    <ChevronDown size={12} className={`transition-transform duration-200 ${isRecipientsExpanded ? "rotate-180" : ""}`} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1134,12 +1136,12 @@ export function Composer() {
         </div>}
 
         </div>
-        {androidMobile && <div data-composer-accessories className="shrink-0 border-t border-border-secondary"><AttachmentPicker /></div>}
-        {androidMobile && <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-2 px-4 border-t border-border-secondary">
-          <button type="button" className="min-h-[48px] px-3 text-sm" aria-expanded={showFormatting} onClick={() => setShowFormatting(!showFormatting)}>Format</button>
-          <button type="button" className="min-h-[48px] px-3 text-sm" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>More</button>
-          <button type="button" className="min-h-[48px] px-3 text-sm text-accent" disabled={!to.length} onClick={() => setShowSchedule(true)}>Send later</button>
-          {showMore && <div className="flex flex-wrap items-center gap-2 w-full"><SignatureSelector /><TemplatePicker editor={editor} /><button type="button" className="min-h-[48px] px-3 text-sm text-danger" onClick={() => setConfirmDiscard(true)}>Discard draft</button></div>}
+        {androidMobile && <div data-composer-attachments className="shrink-0 border-t border-border-secondary"><AttachmentPicker /></div>}
+        {androidMobile && <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-3 border-t border-border-secondary">
+          <button type="button" className="min-h-[40px] px-3 text-sm" aria-expanded={showFormatting} onClick={() => setShowFormatting(!showFormatting)}>Format</button>
+          <button type="button" className="min-h-[40px] px-3 text-sm" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>More</button>
+          <button type="button" className="min-h-[40px] px-3 text-sm text-accent" disabled={!to.length} onClick={() => setShowSchedule(true)}>Send later</button>
+          {showMore && <div className="flex flex-wrap items-center gap-2 w-full pb-1"><SignatureSelector /><TemplatePicker editor={editor} /><button type="button" className="min-h-[40px] px-3 text-sm text-danger" onClick={() => setConfirmDiscard(true)}>Discard draft</button></div>}
         </div>}
         {/* Footer */}
         <div data-composer-footer className="shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -1187,15 +1189,17 @@ export function Composer() {
             <TemplatePicker editor={editor} />
           </div>
           <div className={androidMobile ? "flex w-full justify-end gap-2" : "flex items-center gap-2 shrink-0"}>
-            <Button
-              variant="secondary"
-              onClick={() => androidMobile ? setConfirmDiscard(true) : void handleDiscard()}
-              className={`${androidMobile ? "hidden" : ""} min-h-[48px] sm:min-h-0 px-4 py-2 sm:px-3 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation`}
-              title="Discard this draft and close"
-              aria-label="Discard draft"
-            >
-              Discard
-            </Button>
+            {!androidMobile && (
+              <Button
+                variant="secondary"
+                onClick={() => void handleDiscard()}
+                className="min-h-[48px] sm:min-h-0 px-4 py-2 sm:px-3 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation"
+                title="Discard this draft and close"
+                aria-label="Discard draft"
+              >
+                Discard
+              </Button>
+            )}
             <div className="inline-flex items-stretch rounded-xl shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden group/split">
               <button
                 onClick={handleSend}

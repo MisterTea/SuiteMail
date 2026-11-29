@@ -607,7 +607,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       </div>
 
       {/* Header */}
-      <div className="px-4 py-2.5 border-b border-border-primary/80 bg-bg-secondary/40 backdrop-blur-xs flex items-center justify-between">
+      <div className={`px-4 py-2.5 border-b border-border-primary/80 bg-bg-secondary/40 backdrop-blur-xs items-center justify-between ${searchQuery.trim().length > 0 ? "hidden sm:flex" : "flex"}`}>
         <div>
           <h2 className="text-sm font-semibold text-text-primary capitalize flex items-center gap-1.5">
             {isSmartFolder && <FolderSearch size={14} className="text-accent shrink-0" />}
@@ -673,10 +673,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
       {/* Trash policy banner and empty action */}
       {activeLabel === "trash" && (
-        <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 bg-red-500/5 dark:bg-red-500/10 border-b border-red-500/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-xs animate-in fade-in duration-200">
-          <div className="flex items-center gap-2.5 min-w-0 text-text-secondary">
+        <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 bg-red-500/5 dark:bg-red-500/10 border-b border-red-500/20 flex flex-row items-center justify-between gap-2 sm:gap-3 text-xs animate-in fade-in duration-200">
+          <div className="flex items-center gap-2 min-w-0 text-text-secondary">
             <span className="p-1 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 shrink-0">
-              <Trash2 size={15} />
+              <Trash2 size={14} />
             </span>
             <span className="leading-snug">
               Messages in Trash for more than 30 days are automatically deleted.
@@ -684,8 +684,9 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
           </div>
           {filteredThreads.length > 0 && (
             <button
+              data-compact-toggle
               onClick={() => setShowEmptyTrashConfirm(true)}
-              className="self-start sm:self-auto shrink-0 font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 px-3 py-1.5 sm:py-1 rounded-full sm:rounded border border-red-500/25 sm:border-transparent hover:bg-red-500/10 active:bg-red-500/20 active:scale-95 transition-all text-xs touch-manipulation min-h-[38px] sm:min-h-0 flex items-center justify-center cursor-pointer"
+              className="shrink-0 whitespace-nowrap font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 px-2.5 py-1 rounded-full sm:rounded border border-red-500/25 sm:border-transparent hover:bg-red-500/10 active:bg-red-500/20 active:scale-95 transition-all text-xs touch-manipulation flex items-center justify-center cursor-pointer"
             >
               Empty Trash now
             </button>
@@ -695,7 +696,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
       {/* Search query chip / filter summary bar */}
       {searchQuery.trim().length > 0 && (
-        <div className="px-3.5 py-2 sm:py-1.5 bg-accent/[0.08] dark:bg-accent/[0.12] border-b border-accent/20 flex items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
+        <div className="px-3.5 py-1.5 bg-accent/[0.08] dark:bg-accent/[0.12] border-b border-accent/20 flex items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-text-tertiary shrink-0 text-xs font-medium hidden sm:inline">Search:</span>
             <span className="inline-flex items-center gap-1 font-semibold text-accent bg-accent/15 px-2.5 py-1 sm:py-0.5 rounded-full truncate max-w-[160px] sm:max-w-[200px] text-xs shadow-2xs">

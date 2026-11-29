@@ -89,7 +89,7 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
       is_starred: 0,
       body_html: null,
       body_text:
-        "Database migrations have been validated on staging and full backup is ready. Green light from database team.\n\n- Alex",
+        "Database migrations have been validated on staging and full backup is ready.\n\nOn Monday, Sarah wrote:\n> Quoted plain-text history\n\nGreen light from database team.\n\n- Alex",
       body_cached: 1,
       raw_size: 512,
       internal_date: 1740003600000,
@@ -110,9 +110,9 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
       date: 1740007200000,
       is_read: 0,
       is_starred: 1,
-      body_html: null,
+      body_html: '<p>Deployment complete.</p><div class="gmail_quote">Quoted HTML history</div><p>All smoke tests passed 100%.</p>',
       body_text:
-        "Deployment complete. All smoke tests passed 100%, and production latency metrics are green. Thanks everyone!\n\nSarah",
+        "Deployment complete. Quoted HTML history. All smoke tests passed 100%.",
       body_cached: 1,
       raw_size: 600,
       internal_date: 1740007200000,
@@ -126,6 +126,7 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     inMemorySettings["ai_provider"] = "pi";
     inMemorySettings["pi_server_url"] = "http://localhost:18420";
     inMemorySettings["pi_model"] = "gemma-4-e4b";
+    inMemoryAiCache["acc-user-1:thread-release-42:summary"] = "Legacy summary with quoted history";
 
     expect(await getActiveProviderName()).toBe("pi");
 
@@ -182,9 +183,12 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     expect(sentBody.messages[1].content).toContain("Production Release v1.4.0");
     expect(sentBody.messages[1].content).toContain("Sarah Chen");
     expect(sentBody.messages[1].content).toContain("Alex Rivera");
+    expect(sentBody.messages[1].content).toContain("Green light from database team.");
+    expect(sentBody.messages[1].content).toContain("All smoke tests passed 100%.");
+    expect(sentBody.messages[1].content).not.toMatch(/Quoted (plain-text|HTML) history|On Monday, Sarah wrote:/);
 
     // 6. Verify result is cached in the local AI cache
-    expect(inMemoryAiCache["acc-user-1:thread-release-42:summary"]).toBe(gemmaSummaryText);
+    expect(inMemoryAiCache["acc-user-1:thread-release-42:summary_v2"]).toBe(gemmaSummaryText);
 
     // 7. Verify subsequent summarization call uses cache without re-querying Pi harness
     const cachedSummary = await summarizeThread(
