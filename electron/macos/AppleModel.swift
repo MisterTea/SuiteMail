@@ -150,7 +150,12 @@ struct AppleModel {
 
         do {
             let session = LanguageModelSession(model: model, instructions: instructions)
-            let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: max(1, min(request.maxTokens ?? 1024, 2048)))
+            let maximumResponseTokens = max(1, min(request.maxTokens ?? 1024, 2048))
+            #if compiler(>=6.4)
+            let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: maximumResponseTokens)
+            #else
+            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: maximumResponseTokens)
+            #endif
             if request.responseFormat == "string-array" {
                 let response = try await session.respond(to: prompt, generating: QuickReplies.self, options: options)
                 return Response(value: String(decoding: try JSONEncoder().encode(response.content.replies), as: UTF8.self))

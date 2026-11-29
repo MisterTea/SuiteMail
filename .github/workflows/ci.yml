@@ -204,6 +204,10 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Compile the macOS Apple Intelligence helper
+        run: |
+          node --input-type=module -e 'import { buildMacAppleModel } from "./scripts/build-macos-apple-model.mjs"; await buildMacAppleModel(process.argv[1])' "$RUNNER_TEMP/suitemail-apple-model"
+
       - name: Build web bundle, sync Capacitor, and compile Rust core
         run: npm run build:ios
 

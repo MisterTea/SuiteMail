@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.15 (2026-11-29)
+## 0.1.16 (2026-11-29)
 
 * Sign the macOS app bundle for Apple Silicon and Intel and verify the signature in the DMG and ZIP. Ad hoc builds may require first-launch approval in System Settings.
 * Use the on-device Apple Intelligence model by default on Apple Silicon Macs running macOS 26 or later. Existing AI provider selections are preserved.
