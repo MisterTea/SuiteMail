@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   tab: "ai" as string,
+  platform: "web",
   settings: {} as Record<string, string>,
   navigateToSettings: vi.fn(),
   getBundleRules: vi.fn(async () => []),
@@ -16,7 +17,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { getPlatform: () => "web" },
+  Capacitor: { getPlatform: () => mocks.platform },
   registerPlugin: vi.fn(() => ({})),
 }));
 
@@ -85,6 +86,7 @@ vi.mock("@/services/crypto/pgpService", () => ({
   getPgpIdentity: vi.fn(async () => null),
 }));
 
+import { platformInvoke } from "@/platform";
 import { SettingsPage } from "./SettingsPage";
 import { useAccountStore } from "@/stores/accountStore";
 import { getSettingsGroup } from "@/constants/settingsGroups";
@@ -92,6 +94,7 @@ import { getSettingsGroup } from "@/constants/settingsGroups";
 describe("SettingsPage AI sections", () => {
   beforeEach(() => {
     mocks.settings = {};
+    mocks.platform = "web";
     vi.clearAllMocks();
     useAccountStore.setState({
       accounts: [
@@ -125,6 +128,38 @@ describe("SettingsPage AI sections", () => {
     expect(screen.queryByText("Auto-Draft Replies")).not.toBeInTheDocument();
     expect(screen.queryByText("Bundling & Delivery Schedules")).not.toBeInTheDocument();
     expect(screen.queryByText("Vector Database & Semantic Search")).not.toBeInTheDocument();
+  });
+
+  it("tests Apple's on-device model with a sample email on iOS", async () => {
+    mocks.platform = "ios";
+    mocks.tab = "ai";
+    vi.mocked(platformInvoke).mockImplementation(async (command) => {
+      if (command === "apple_model_status") return { available: true, model: "AFM 3 Core" } as never;
+      if (command === "apple_model_generate") return "Morgan moved the review to Friday." as never;
+      throw new Error(`Unexpected platform command: ${command}`);
+    });
+    render(<SettingsPage />);
+
+    expect(await screen.findByText(/Model: AFM 3 Core/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Test Apple Intelligence" }));
+    expect(await screen.findByText("Sample summary: Morgan moved the review to Friday.")).toBeInTheDocument();
+    expect(platformInvoke).toHaveBeenCalledWith("apple_model_generate", expect.objectContaining({
+      prompt: expect.stringContaining("Orion launch review"),
+    }));
+  });
+
+  it.each(["ios", "android", "web"])("enables mailbox AI by default on %s and honors a mailbox override", async (platform) => {
+    mocks.platform = platform;
+    mocks.tab = "mailbox-ai";
+    mocks.settings["ai_enabled:acc-2"] = "false";
+    render(<SettingsPage />);
+
+    const toggle = await screen.findByRole("switch", { name: "Enable AI features" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(screen.getByLabelText("Mailbox account"), { target: { value: "acc-2" } });
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "Enable AI features" })).toHaveAttribute("aria-checked", "false");
+    });
   });
 
   it("shows mailbox-specific AI settings in Mailbox settings > AI and scopes them per account", async () => {

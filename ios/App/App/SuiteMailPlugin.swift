@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import FoundationModels
 import OSLog
 import QuickLook
 import Security
@@ -196,6 +197,10 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         guard let command = call.getString("command") else { call.reject("Missing command."); return }
         guard command != "db_init" else { call.reject("Database initialization is managed by SuiteMail."); return }
         let args = call.getObject("args") ?? [:]
+        if command == "apple_model_status" || command == "apple_model_generate" {
+            handleAppleModel(command, args: args, call: call)
+            return
+        }
         let queue = command.hasPrefix("db_") ? MailCore.database :
             command == "credential_key" ? MailCore.keychain : DispatchQueue.global(qos: .userInitiated)
         queue.async {
@@ -222,6 +227,78 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
                 }
                 call.resolve(["value": try MailCore.call(command, args)])
             } catch { call.reject(error.localizedDescription) }
+        }
+    }
+
+    private func handleAppleModel(_ command: String, args: [String: Any], call: CAPPluginCall) {
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            let model = SystemLanguageModel.default
+            let availability = model.availability
+            var status: [String: Any] = ["available": availability == .available]
+            switch availability {
+            case .available:
+                let name = model.variant.displayName
+                if !name.isEmpty { status["model"] = name }
+            case .unavailable(.deviceNotEligible):
+                status["message"] = "This device does not support Apple Intelligence."
+            case .unavailable(.appleIntelligenceNotEnabled):
+                status["message"] = "Turn on Apple Intelligence in Settings."
+            case .unavailable(.modelNotReady):
+                status["message"] = "Apple Intelligence is getting ready. Try again shortly."
+            case .unavailable:
+                status["message"] = "Apple Intelligence is unavailable."
+            }
+
+            if command == "apple_model_status" {
+                call.resolve(["value": status])
+                return
+            }
+            guard availability == .available else {
+                call.reject(status["message"] as? String ?? "Apple Intelligence is unavailable.")
+                return
+            }
+            guard let instructions = args["systemPrompt"] as? String,
+                  let prompt = args["prompt"] as? String, !prompt.isEmpty else {
+                call.reject("A prompt and instructions are required.")
+                return
+            }
+
+            let maxTokens = max(1, min(args["maxTokens"] as? Int ?? 1024, model.contextSize / 2))
+            let responseFormat = args["responseFormat"] as? String
+            Task {
+                do {
+                    let session = LanguageModelSession(model: model, instructions: instructions)
+                    let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: maxTokens)
+                    let content: String
+                    if responseFormat == "string-array" {
+                        let response = try await session.respond(to: prompt, generating: [String].self, options: options)
+                        let data = try JSONEncoder().encode(response.content)
+                        content = String(decoding: data, as: UTF8.self)
+                    } else {
+                        let response = try await session.respond(to: prompt, options: options)
+                        content = response.content
+                    }
+                    call.resolve(["value": content])
+                } catch LanguageModelError.contextSizeExceeded {
+                    call.reject("This request is too long for the on-device model. Try a shorter selection.")
+                } catch LanguageModelError.guardrailViolation, LanguageModelError.refusal {
+                    call.reject("Apple Intelligence could not generate a response for this content.")
+                } catch {
+                    let failure = error as NSError
+                    AppLog.write(level: "warn", category: "apple-model",
+                                 message: "Generation failed (\(failure.domain), \(failure.code)).")
+                    call.reject("Apple Intelligence could not finish this request. Try again shortly.")
+                }
+            }
+            return
+        }
+        #endif
+        let message = "SuiteMail requires iOS 27 and Apple Intelligence for on-device AI."
+        if command == "apple_model_status" {
+            call.resolve(["value": ["available": false, "message": message]])
+        } else {
+            call.reject(message)
         }
     }
 

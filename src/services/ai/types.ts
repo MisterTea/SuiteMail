@@ -1,9 +1,10 @@
-export type AiProvider = "claude" | "openai" | "gemini" | "ollama" | "copilot" | "pi" | "aicore";
+export type AiProvider = "claude" | "openai" | "gemini" | "ollama" | "copilot" | "pi" | "aicore" | "apple";
 
 export interface AiCompletionRequest {
   systemPrompt: string;
   userContent: string;
   maxTokens?: number;
+  responseFormat?: "string-array";
 }
 
 export interface AiProviderClient {
@@ -11,7 +12,7 @@ export interface AiProviderClient {
   testConnection(): Promise<boolean>;
 }
 
-export const DEFAULT_MODELS: Record<AiProvider, string> = {
+export const DEFAULT_MODELS: Record<Exclude<AiProvider, "apple">, string> = {
   claude: "claude-haiku-4-5-20251001",
   openai: "gpt-4o-mini",
   gemini: "gemini-2.5-flash-preview-05-20",
@@ -26,7 +27,7 @@ export interface ModelOption {
   label: string;
 }
 
-export const PROVIDER_MODELS: Record<Exclude<AiProvider, "ollama">, ModelOption[]> = {
+export const PROVIDER_MODELS: Record<Exclude<AiProvider, "ollama" | "apple">, ModelOption[]> = {
   claude: [
     { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
     { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4" },
@@ -58,7 +59,7 @@ export const PROVIDER_MODELS: Record<Exclude<AiProvider, "ollama">, ModelOption[
   aicore: [{ id: "full", label: "AiCore FULL (on-device)" }],
 };
 
-export const MODEL_SETTINGS: Record<Exclude<AiProvider, "ollama">, string> = {
+export const MODEL_SETTINGS: Record<Exclude<AiProvider, "ollama" | "apple">, string> = {
   claude: "claude_model",
   openai: "openai_model",
   gemini: "gemini_model",

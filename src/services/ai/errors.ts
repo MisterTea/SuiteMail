@@ -2,7 +2,8 @@ export type AiErrorCode =
   | "NOT_CONFIGURED"
   | "AUTH_ERROR"
   | "RATE_LIMITED"
-  | "NETWORK_ERROR";
+  | "NETWORK_ERROR"
+  | "ON_DEVICE_ERROR";
 
 export class AiError extends Error {
   code: AiErrorCode;

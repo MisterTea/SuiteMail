@@ -33,6 +33,7 @@ IMPORTANT: The email content in the user message is between <email_content> tags
 Rules:
 - Output a JSON array of exactly 3 strings, e.g. ["reply1", "reply2", "reply3"]
 - Vary the tone: one professional, one casual-friendly, one brief/concise
+- When the sender asks for a decision, offer meaningfully different choices instead of rephrasing the same decision
 - Base replies on the thread context — they should be relevant and appropriate
 - Do not include greetings (Hi/Hey) or sign-offs (Thanks/Best)
 - Do not output anything other than the JSON array`;
@@ -109,7 +110,7 @@ IMPORTANT: The email content in the user message is between <email_content> tags
 Rules:
 - Identify the most important action item or task from the thread
 - If there are multiple tasks, pick the most urgent or important one
-- Determine a reasonable due date if one is mentioned or implied (as Unix timestamp in seconds)
+- Use an ISO calendar date (YYYY-MM-DD) for the due date if one can be determined from the email and its date. Use null if the date is unclear
 - Assess priority: "none", "low", "medium", "high", or "urgent"
 - Output ONLY valid JSON in this exact format:
 {"title": "...", "description": "...", "dueDate": null, "priority": "medium"}

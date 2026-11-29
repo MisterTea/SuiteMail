@@ -13,8 +13,9 @@ import { createPiProvider, clearPiProvider } from "./providers/piProvider";
 import { loadPiServerUrl } from "./llamaServer";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "./androidHostAi";
 import { createAiCoreProvider, clearAiCoreProvider } from "./providers/aicoreProvider";
+import { appleFoundationModels } from "./providers/appleProvider";
 
-const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore">, string> = {
+const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore" | "apple">, string> = {
   claude: "claude_api_key",
   openai: "openai_api_key",
   gemini: "gemini_api_key",
@@ -24,6 +25,7 @@ const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore">, 
 let cachedProvider: { name: AiProvider; key: string; client: AiProviderClient } | null = null;
 
 export async function getActiveProviderName(): Promise<AiProvider> {
+  if (Capacitor.getPlatform() === "ios") return "apple";
   const setting = await getSetting("ai_provider");
   const android = isAndroidAiRuntime();
   if (android && (setting === "pi" || (setting === "ollama" && !(await isAndroidEmulator())))) return "aicore";
@@ -44,6 +46,8 @@ export async function getActiveProviderName(): Promise<AiProvider> {
 
 export async function getActiveProvider(): Promise<AiProviderClient> {
   const providerName = await getActiveProviderName();
+
+  if (providerName === "apple") return appleFoundationModels;
 
   if (providerName === "ollama") {
     const serverUrl = await resolveOllamaServerUrl(await getSetting("ollama_server_url"));
@@ -121,7 +125,6 @@ export async function getActiveProvider(): Promise<AiProviderClient> {
 }
 
 export async function isAiAvailable(accountId?: string | null): Promise<boolean> {
-  if (Capacitor.getPlatform() === "ios") return false;
   try {
     const enabled = await getMailboxAiBoolean("ai_enabled", accountId);
     if (!enabled) return false;
@@ -137,7 +140,7 @@ export async function isAiAvailable(accountId?: string | null): Promise<boolean>
       return !!serverUrl;
     }
 
-    if (providerName === "aicore") {
+    if (providerName === "aicore" || providerName === "apple") {
       return (await getActiveProvider()).testConnection();
     }
 

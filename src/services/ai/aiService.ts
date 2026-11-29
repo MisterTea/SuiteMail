@@ -1,6 +1,9 @@
+import { Capacitor } from "@capacitor/core";
 import { getActiveProvider } from "./providerManager";
 import { getAiCache, setAiCache } from "@/services/db/aiCache";
 import { AiError } from "./errors";
+import { getMailboxAiBoolean } from "./mailboxAiSettings";
+import type { AiCompletionRequest } from "./types";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
 import type { Thread } from "@/stores/threadStore";
 import {
@@ -19,10 +22,14 @@ import {
   TRANSLATE_PROMPT,
 } from "./prompts";
 
-async function callAi(systemPrompt: string, userContent: string): Promise<string> {
+async function callAi(
+  systemPrompt: string,
+  userContent: string,
+  responseFormat?: AiCompletionRequest["responseFormat"],
+): Promise<string> {
   try {
     const provider = await getActiveProvider();
-    return await provider.complete({ systemPrompt, userContent });
+    return await provider.complete({ systemPrompt, userContent, ...(responseFormat && { responseFormat }) });
   } catch (err) {
     if (err instanceof AiError) throw err;
     const message = err instanceof Error ? err.message : String(err);
@@ -33,6 +40,12 @@ async function callAi(systemPrompt: string, userContent: string): Promise<string
       throw new AiError("RATE_LIMITED", "Rate limited — please try again shortly");
     }
     throw new AiError("NETWORK_ERROR", message);
+  }
+}
+
+async function requireIosMailboxAi(accountId?: string): Promise<void> {
+  if (Capacitor.getPlatform() === "ios" && !(await getMailboxAiBoolean("ai_enabled", accountId))) {
+    throw new AiError("NOT_CONFIGURED", "Enable AI for this mailbox in Mailbox Settings.");
   }
 }
 
@@ -106,6 +119,7 @@ export async function summarizeThread(
     if (cached) return cached;
   }
 
+  await requireIosMailboxAi(accountId);
   const subject = messages[0]?.subject ?? "No subject";
   const formatted = messages.map((message) => formatMessage(message, summaryMessageText(message))).join("\n---\n");
   const combined = `Subject: ${subject}\n\n${formatted}`.slice(0, 6000);
@@ -200,7 +214,7 @@ export async function generateSmartReplies(
 
   const formatted = messages.map((message) => formatMessage(message)).join("\n---\n");
   const combined = formatted.slice(0, 4000);
-  const result = await callAi(SMART_REPLY_PROMPT, `<email_content>${combined}</email_content>`);
+  const result = await callAi(SMART_REPLY_PROMPT, `<email_content>${combined}</email_content>`, "string-array");
 
   // Parse JSON array from response
   let replies: string[];
@@ -234,9 +248,10 @@ export async function generateSmartReplies(
 
 export async function askInbox(
   question: string,
-  _accountId: string,
+  accountId: string,
   context: string,
 ): Promise<string> {
+  await requireIosMailboxAi(accountId);
   const userContent = `<email_content>${context}</email_content>\n\nQuestion: ${question}`;
   return callAi(ASK_INBOX_PROMPT, userContent);
 }
@@ -315,9 +330,10 @@ export async function classifyThreadsBySmartLabels(
 
 export async function extractTaskFromThread(
   _threadId: string,
-  _accountId: string,
+  accountId: string,
   messages: DbMessage[],
 ): Promise<string> {
+  await requireIosMailboxAi(accountId);
   const subject = messages[0]?.subject ?? "No subject";
   const formatted = messages.map((message) => formatMessage(message)).join("\n---\n");
   const combined = `<email_content>Subject: ${subject}\n\n${formatted}</email_content>`.slice(0, 6000);
@@ -327,7 +343,9 @@ export async function extractTaskFromThread(
 export async function translateEmail(
   text: string,
   targetLanguage = "English",
+  accountId?: string,
 ): Promise<string> {
+  await requireIosMailboxAi(accountId);
   const userContent = `Target language: ${targetLanguage}\n\nEmail to translate:\n<email_content>${text}</email_content>`;
   return callAi(TRANSLATE_PROMPT, userContent);
 }

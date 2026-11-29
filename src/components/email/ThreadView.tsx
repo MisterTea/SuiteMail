@@ -30,6 +30,7 @@ import { MessageSkeleton } from "@/components/ui/Skeleton";
 import { RawMessageModal } from "./RawMessageModal";
 import { exportThreadToFile } from "@/utils/mailboxExport";
 import { translateEmail } from "@/services/ai/aiService";
+import { AiError } from "@/services/ai/errors";
 
 interface ThreadViewProps {
   thread: Thread;
@@ -301,7 +302,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
   const handleTranslate = async () => {
     if (!translationTarget || translation?.status === "translating") return;
-    const { id, body_text, snippet } = translationTarget;
+    const { id, account_id, body_text, snippet } = translationTarget;
     if (translation?.status === "ready") {
       setTranslations((current) => ({ ...current, [id]: { ...translation, visible: !translation.visible } }));
       return;
@@ -309,12 +310,13 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
     setTranslations((current) => ({ ...current, [id]: { status: "translating" } }));
     try {
-      const text = await translateEmail(body_text || snippet || "", "English");
+      const text = await translateEmail(body_text || snippet || "", "English", account_id);
       setTranslations((current) => ({ ...current, [id]: { status: "ready", text, visible: true } }));
     } catch (error) {
       setTranslations((current) => ({ ...current, [id]: undefined }));
       console.error("Translation error:", error);
-      useToastStore.getState().showToast({ message: "Couldn’t translate the message." });
+      useToastStore.getState().showToast({ message: error instanceof AiError && (error.code === "NOT_CONFIGURED" || error.code === "ON_DEVICE_ERROR")
+        ? error.message : "Couldn’t translate the message." });
     }
   };
 

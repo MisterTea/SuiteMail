@@ -56,6 +56,15 @@ describe("taskExtraction", () => {
     expect(result.priority).toBe("high");
   });
 
+  it.each([
+    ["2026-12-04", Date.UTC(2026, 11, 4) / 1000],
+    ["2026-02-31", null],
+  ])("validates calendar date %s before conversion", async (date, expected) => {
+    vi.mocked(extractTaskFromThread).mockResolvedValue(JSON.stringify({ title: "Review document", dueDate: date }));
+    const result = await extractTask("t1", "acc1", [makeMessage()]);
+    expect(result.dueDate).toBe(expected);
+  });
+
   it("handles JSON wrapped in markdown code fences", async () => {
     vi.mocked(extractTaskFromThread).mockResolvedValue(
       '```json\n{"title": "Review document", "description": null, "dueDate": null, "priority": "medium"}\n```',

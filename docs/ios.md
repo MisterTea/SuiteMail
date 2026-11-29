@@ -25,6 +25,10 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
   -derivedDataPath ios/DerivedData -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 ```
 
+## Apple Intelligence
+
+Build with Xcode 27 or later to use on-device AI on compatible devices running iOS 27 or later. **General Settings → AI** shows the system model and lets you summarize a sample email. AI is enabled by default. You can turn it off per account under **Mailbox Settings → AI**. SuiteMail uses the AFM variant provided by the system.
+
 ## Run on an Apple silicon Mac (testing only)
 
 Run the iOS app on your Mac as "Designed for iPad" to exercise iOS code without a phone. Mac users should use the Electron desktop app. Sign in under Xcode > Settings > Accounts, set `DEVELOPMENT_TEAM` in `ios/Signing.local.xcconfig`, run `npm run build:ios`, then:

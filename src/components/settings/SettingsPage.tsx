@@ -6,6 +6,7 @@ import { SEND_CHECKS } from "../composer/SendChecks";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@/services/ai/androidHostAi";
 import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
+import { AppleIntelligenceSettings } from "./AppleIntelligenceSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
 import { exportDiagnosticLogs } from "@/services/diagnostics/diagnosticLogs";
 import { useNativePhone } from "@/hooks/useNativePhone";
@@ -131,7 +132,7 @@ export function SettingsPage() {
   const { tab } = useParams({ strict: false }) as { tab?: string };
   const activeTab = (tab && tabs.some((t) => t.id === tab) ? tab : "general") as SettingsTab;
   const settingsGroup = getSettingsGroup(activeTab);
-  const visibleTabs = tabs.filter((item) => getSettingsGroup(item.id) === settingsGroup && (!ios || (item.id !== "ai" && item.id !== "mailbox-ai")));
+  const visibleTabs = tabs.filter((item) => getSettingsGroup(item.id) === settingsGroup);
   const setActiveTab = (t: SettingsTab) => navigateToSettings(t);
   const [lastSync, setLastSync] = useState<Record<string, number | null>>({});
   useEffect(() => {
@@ -241,7 +242,8 @@ export function SettingsPage() {
 
       const emulator = await isAndroidEmulator();
       setAndroidEmulator(emulator);
-      setAiProvider(await getActiveProviderName());
+      const provider = await getActiveProviderName();
+      if (provider !== "apple") setAiProvider(provider);
       const ollamaUrl = await getSetting("ollama_server_url");
       setOllamaServerUrl(await resolveOllamaServerUrl(ollamaUrl));
       const ollamaModelVal = await getSetting("ollama_model");
@@ -1147,7 +1149,13 @@ export function SettingsPage() {
                 <ShortcutsTab />
               )}
 
-              {activeTab === "ai" && (
+              {activeTab === "ai" && ios && (
+                <Section title="Apple Intelligence">
+                  <AppleIntelligenceSettings />
+                </Section>
+              )}
+
+              {activeTab === "ai" && !ios && (
                 <>
                   <Section title="Provider">
                     <p className="text-xs text-text-tertiary mb-3">

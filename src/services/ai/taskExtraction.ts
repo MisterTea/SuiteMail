@@ -29,18 +29,27 @@ export async function extractTask(
     const parsed = JSON.parse(jsonMatch[0]) as {
       title?: string;
       description?: string;
-      dueDate?: number | null;
+      dueDate?: number | string | null;
       priority?: string;
     };
 
     const subject = messages[0]?.subject ?? "Email task";
+    let dueDate: number | null = null;
+    if (typeof parsed.dueDate === "number" && Number.isFinite(parsed.dueDate)) {
+      dueDate = parsed.dueDate;
+    } else if (typeof parsed.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDate)) {
+      const date = new Date(parsed.dueDate);
+      if (Number.isFinite(date.getTime()) && date.toISOString().startsWith(parsed.dueDate)) {
+        dueDate = date.getTime() / 1000;
+      }
+    }
 
     return {
       title: (typeof parsed.title === "string" && parsed.title.trim())
         ? parsed.title.trim()
         : `Follow up on: ${subject}`,
       description: typeof parsed.description === "string" ? parsed.description : null,
-      dueDate: typeof parsed.dueDate === "number" ? parsed.dueDate : null,
+      dueDate,
       priority: VALID_PRIORITIES.has(parsed.priority as TaskPriority)
         ? (parsed.priority as TaskPriority)
         : "medium",
