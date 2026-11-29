@@ -192,16 +192,21 @@ app.run(None)
     const settings = Object.fromEntries(['HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME'].map(key => [key, env[key]]));
     await gnomeEval(`(async () => {
       const {default: St} = await import('gi://St');
+      Main.overview.hide();
+      global.suitemailTestLaunchStarted = false;
       global.suitemailLaunchButton = new St.Button({label:'Launch SuiteMail test', x:40, y:400, width:240, height:60, reactive:true});
       Main.uiGroup.add_child(global.suitemailLaunchButton);
       global.suitemailLaunchButton.connect('clicked', () => {
         const context = global.create_app_launch_context(global.get_current_time(), -1);
         for (const [key, value] of Object.entries(${JSON.stringify(settings)})) context.setenv(key, value);
-        Gio.DesktopAppInfo.new_from_filename(${JSON.stringify(launcher)}).launch_uris([${JSON.stringify(warmURL)}], context);
+        global.suitemailTestLaunchStarted = Gio.DesktopAppInfo.new_from_filename(${JSON.stringify(launcher)}).launch_uris([${JSON.stringify(warmURL)}], context);
         global.suitemailLaunchButton.destroy();
       });
     })()`);
-    await gnomePointer(150, 430, true);
+    await poll(() => gnomeEval('!Main.overview.visible && global.suitemailLaunchButton.mapped'), 'GNOME desktop launch button is mapped');
+    const button = await gnomeEval('({position: global.suitemailLaunchButton.get_transformed_position(), size: global.suitemailLaunchButton.get_size()})');
+    await gnomePointer(Math.round(button.position[0] + button.size[0] / 2), Math.round(button.position[1] + button.size[1] / 2), true);
+    await poll(() => gnomeEval('global.suitemailTestLaunchStarted'), 'GNOME desktop launch click starts the second instance');
   } else await run(executable, [...flags, warmURL], { env, timeout: 15000 });
   await poll(async () => (await mainWindow())?.minimized === false, 'second launch restores the window');
   await poll(async () => (await page.getByPlaceholder('Subject').inputValue()) === 'Wayland relaunch', 'second launch delivers its link');
