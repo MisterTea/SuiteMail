@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public void onPause() {
         BackgroundMailScheduler.foreground = false;
+        SuiteMailPlugin.stopIdleWatchers();
         BackgroundMailScheduler.scheduleBackfill(this);
         super.onPause();
     }

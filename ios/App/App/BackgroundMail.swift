@@ -1,4 +1,5 @@
 import BackgroundTasks
+import CryptoKit
 import Foundation
 import UIKit
 import UserNotifications
@@ -6,7 +7,7 @@ import UserNotifications
 @MainActor
 final class BackgroundMail {
     static let shared = BackgroundMail()
-    static let refreshInterval: TimeInterval = 30 * 60
+    static let refreshInterval: TimeInterval = 15 * 60
     private static let cacheFreshnessInterval: TimeInterval = 45 * 60
     private static let notifiedIDsKey = "gmail-notified-message-ids"
     private static let maxNotifiedIDs = 200
@@ -148,16 +149,26 @@ final class BackgroundMail {
 
     /// Everything a background refresh does.
     private func refreshWork() async throws {
+        let deadline = Date().addingTimeInterval(22)
         // Scheduled mail first: it is the time-sensitive part of the refresh window.
         _ = await sendDueScheduled()
         try Task.checkCancellation()
         // Archive / mark-read / reply taps that could not reach Gmail earlier.
         await NotificationActions.shared.retryPending()
         try Task.checkCancellation()
-        try await fetch()
+        if Date() < deadline {
+            if UserDefaults.standard.bool(forKey: "background-other-first") {
+                await fetchOtherMail(deadline: deadline)
+                if Date() < deadline { try await fetch(deadline: deadline) }
+            } else {
+                try await fetch(deadline: deadline)
+                if Date() < deadline { await fetchOtherMail(deadline: deadline) }
+            }
+            UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "background-other-first"), forKey: "background-other-first")
+        }
         try Task.checkCancellation()
         // Chip away at unfinished historical backfill during short refresh windows too.
-        _ = try? await backfillWork(deadline: Date().addingTimeInterval(15))
+        if Date() < deadline { _ = try? await backfillWork(deadline: deadline) }
     }
 
     #if DEBUG
@@ -199,9 +210,166 @@ final class BackgroundMail {
     func discard(_ account: String) throws {
         let file = try pageFile(account)
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        if let page = try? providerPageFile(account) { try? FileManager.default.removeItem(at: page) }
     }
 
-    private func fetch() async throws {
+    private func providerPageFile(_ account: String) throws -> URL {
+        guard UUID(uuidString: account) != nil else { throw MailError("Invalid mail account ID.") }
+        return try MailStorage.directory("BackgroundMail").appendingPathComponent("provider-\(account).json")
+    }
+
+    func providerPage(account: String, provider: String, cursor: String) -> Any? {
+        guard let url = try? providerPageFile(account),
+              let data = try? Data(contentsOf: url),
+              let staged = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              staged["provider"] as? String == provider, staged["cursor"] as? String == cursor,
+              let saved = staged["saved"] as? Double,
+              Date().timeIntervalSince1970 - saved < (provider == "imap" ? 120 : Self.cacheFreshnessInterval) else { return nil }
+        try? FileManager.default.removeItem(at: url)
+        return staged["page"]
+    }
+
+    private static func providerCall(_ command: String, _ args: [String: Any]) async throws -> Any {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    continuation.resume(returning: try MailCore.call("background_mail_check", ["command": command, "args": args]))
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    private static func credential(_ value: String?) throws -> String {
+        guard let value, !value.isEmpty else { return "" }
+        let fields = value.split(separator: ":")
+        guard fields.count == 2 else { return value }
+        guard let nonce = Data(base64Encoded: String(fields[0])),
+              let payload = Data(base64Encoded: String(fields[1])),
+              let key = try MailStorage.read("credential-key") else { throw MailError("Mail credential unavailable.") }
+        let box = try AES.GCM.SealedBox(combined: nonce + payload)
+        return String(decoding: try AES.GCM.open(box, using: SymmetricKey(data: key)), as: UTF8.self)
+    }
+
+    private static func providerToken(_ account: [String: Any], id: String) async throws -> String {
+        let token = try credential(account["access_token"] as? String)
+        let expires = (account["token_expires_at"] as? NSNumber)?.doubleValue ?? 0
+        guard token.isEmpty || expires - Date().timeIntervalSince1970 <= 300 else { return token }
+        guard let client = account["oauth_client_id"] as? String,
+              let provider = account["oauth_provider"] as? String else { throw MailError("Mail account needs to be reconnected.") }
+        let tokenURL: String
+        var scope: String?
+        switch provider {
+        case "microsoft_graph":
+            let tenant = account["oauth_tenant"] as? String ?? "organizations"
+            guard tenant.range(of: "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", options: .regularExpression) != nil else {
+                throw MailError("Microsoft account needs to be reconnected.")
+            }
+            tokenURL = "https://login.microsoftonline.com/\(tenant)/oauth2/v2.0/token"
+            scope = "openid profile email offline_access User.Read Mail.ReadWrite Mail.Send"
+        case "microsoft":
+            tokenURL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+            scope = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email"
+        case "google":
+            tokenURL = "https://oauth2.googleapis.com/token"
+        case "yahoo":
+            tokenURL = "https://api.login.yahoo.com/oauth2/get_token"
+        default:
+            throw MailError("Unsupported mail sign-in.")
+        }
+        let stored = account["refresh_token"] as? String
+        let refresh = try credential(stored)
+        guard !refresh.isEmpty else { throw MailError("Mail account needs to be reconnected.") }
+        let appSecret = try credential(account["oauth_client_secret"] as? String)
+        var args: [String: Any] = ["tokenUrl": tokenURL, "clientId": client, "refreshToken": refresh, "clientSecret": appSecret]
+        if let scope { args["scope"] = scope }
+        let response = try await providerCall("oauth_refresh_token", args) as? [String: Any]
+        guard let access = response?["access_token"] as? String,
+              let lifetime = response?["expires_in"] as? NSNumber,
+              let key = try MailStorage.read("credential-key") else { throw MailError("Mail credential refresh failed.") }
+        try Task.checkCancellation()
+        func seal(_ value: String) throws -> String {
+            let box = try AES.GCM.seal(Data(value.utf8), using: SymmetricKey(data: key))
+            let nonce = box.nonce.withUnsafeBytes { Data($0) }
+            return nonce.base64EncodedString() + ":" + (box.ciphertext + box.tag).base64EncodedString()
+        }
+        let rotated = try response?["refresh_token"].flatMap { $0 as? String }.map(seal) ?? stored
+        _ = try await execute(
+            "UPDATE accounts SET access_token = $1, refresh_token = $2, token_expires_at = $3 WHERE id = $4 AND oauth_provider = $5 AND refresh_token = $6",
+            [try seal(access), rotated ?? "", Int(Date().timeIntervalSince1970) + lifetime.intValue, id, provider, stored ?? ""]
+        )
+        return access
+    }
+
+    private func fetchOtherMail(deadline: Date) async {
+        guard !Task.isCancelled, !foreground,
+              let accounts = try? await Self.select(
+                "SELECT * FROM accounts WHERE is_active = 1 AND provider IN ('imap', 'msgraph') AND history_id IS NOT NULL ORDER BY id", []
+              ), !accounts.isEmpty else { return }
+        let offset = UserDefaults.standard.integer(forKey: "other-mail-refresh-offset") % accounts.count
+        for index in 0..<accounts.count {
+            guard !Task.isCancelled, !foreground, Date().addingTimeInterval(7) < deadline else { break }
+            let position = (offset + index) % accounts.count
+            let account = accounts[position]
+            UserDefaults.standard.set((position + 1) % accounts.count, forKey: "other-mail-refresh-offset")
+            guard let id = account["id"] as? String, let provider = account["provider"] as? String else { continue }
+            do {
+                let cursor: String
+                let page: Any
+                if provider == "msgraph" {
+                    guard let saved = account["history_id"] as? String, !saved.isEmpty else { continue }
+                    cursor = saved
+                    let token = try await Self.providerToken(account, id: id)
+                    guard !Task.isCancelled, !foreground, Date().addingTimeInterval(7) < deadline else { continue }
+                    page = try await Self.providerCall("msgraph_sync_page", ["token": token, "link": cursor, "limit": 15])
+                } else {
+                    guard let host = account["imap_host"] as? String,
+                          let email = account["email"] as? String else { continue }
+                    let security = (account["imap_security"] as? String ?? "tls").lowercased()
+                    guard ["ssl", "tls", "starttls"].contains(security),
+                          (account["accept_invalid_certs"] as? NSNumber)?.intValue != 1 else { continue }
+                    let oauth = account["auth_method"] as? String == "oauth2"
+                    let password = oauth
+                        ? try await Self.providerToken(account, id: id)
+                        : try Self.credential(account["imap_password"] as? String)
+                    guard !Task.isCancelled, !foreground, Date().addingTimeInterval(7) < deadline else { continue }
+                    let config: [String: Any] = [
+                        "host": host, "port": account["imap_port"] as? Int ?? 993,
+                        "security": security == "ssl" ? "tls" : security,
+                        "username": (account["imap_username"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? email,
+                        "password": password, "auth_method": oauth ? "oauth2" : "password",
+                    ]
+                    guard let state = try await Self.select(
+                        "SELECT folder_path, uidvalidity, last_uid FROM folder_sync_state WHERE account_id = $1 AND lower(folder_path) = 'inbox' LIMIT 1", [id]
+                    ).first, let folder = state["folder_path"] as? String,
+                          let uid = state["last_uid"] as? NSNumber,
+                          let validity = state["uidvalidity"] as? NSNumber else { continue }
+                    cursor = "\(folder):\(validity):\(uid)"
+                    guard let result = try await Self.providerCall("imap_delta_check", [
+                        "config": config, "folders": [["folder": folder, "last_uid": uid, "uidvalidity": validity]],
+                    ]) as? [[String: Any]], let delta = result.first,
+                          let uids = delta["new_uids"] as? [Int], !uids.isEmpty,
+                          uids.count <= 15,
+                          (delta["uidvalidity"] as? NSNumber) == validity,
+                          Date().addingTimeInterval(7) < deadline else { continue }
+                    page = try await Self.providerCall("imap_fetch_messages", ["config": config, "folder": folder, "uids": uids])
+                }
+                guard !Task.isCancelled, !foreground else { break }
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "provider": provider, "cursor": cursor, "page": page, "saved": Date().timeIntervalSince1970,
+                ])
+                guard data.count <= 2_000_000 else { continue }
+                try data.write(to: providerPageFile(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                if let messages = (page as? [String: Any])?["messages"] as? [[String: Any]] {
+                    await alertOtherMail(id: id, provider: provider, email: account["email"] as? String ?? "", messages: messages, deadline: deadline)
+                }
+            } catch {
+                // A slow or disconnected account should not prevent other accounts from getting their turn.
+                continue
+            }
+        }
+    }
+
+    private func fetch(deadline: Date) async throws {
         let accounts: [[String: String]] = try await withCheckedThrowingContinuation { continuation in
             MailCore.database.async {
                 do {
@@ -216,6 +384,7 @@ final class BackgroundMail {
         let offset = UserDefaults.standard.integer(forKey: "gmail-refresh-offset") % accounts.count
         for index in 0..<min(accounts.count, 3) {
             try Task.checkCancellation()
+            guard Date().addingTimeInterval(5) < deadline else { break }
             let position = (offset + index) % accounts.count
             let account = accounts[position]
             defer { UserDefaults.standard.set((position + 1) % accounts.count, forKey: "gmail-refresh-offset") }
@@ -241,6 +410,70 @@ final class BackgroundMail {
                 // A single revoked or unavailable account must not starve the other accounts.
                 continue
             }
+        }
+    }
+
+    private func alertOtherMail(id: String, provider: String, email: String, messages: [[String: Any]], deadline: Date) async {
+        guard !messages.isEmpty, !foreground, !Task.isCancelled, Date() < deadline, await canPostNotifications() else { return }
+        let inbox = try? await Self.select(
+            "SELECT imap_folder_path FROM labels WHERE account_id = $1 AND id = 'INBOX'", [id]
+        ).first?["imap_folder_path"] as? String
+        let formatter = ISO8601DateFormatter()
+        let cutoff = Date().addingTimeInterval(-86400)
+        var ids = Set<String>()
+        for message in messages {
+            guard !foreground, !Task.isCancelled, Date() < deadline else { break }
+            let messageId: String
+            let sender: String
+            if provider == "msgraph" {
+                guard let inbox, message["parentFolderId"] as? String == inbox,
+                      message["isRead"] as? Bool == false, message["isDraft"] as? Bool != true,
+                      let remoteId = message["id"] as? String, let received = message["receivedDateTime"] as? String else { continue }
+                formatter.formatOptions = [.withInternetDateTime]
+                var receivedAt = formatter.date(from: received)
+                if receivedAt == nil {
+                    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                    receivedAt = formatter.date(from: received)
+                }
+                guard let receivedAt, receivedAt >= cutoff else { continue }
+                messageId = remoteId
+                sender = (message["from"] as? [String: Any])?["address"] as? String ?? ""
+            } else {
+                guard message["is_read"] as? Bool == false, message["is_draft"] as? Bool != true,
+                      let folder = message["folder"] as? String, let uid = message["uid"] as? Int else { continue }
+                messageId = "imap-\(id)-\(folder)-\(uid)"
+                sender = message["from_address"] as? String ?? ""
+            }
+            guard sender.caseInsensitiveCompare(email) != .orderedSame,
+                  await shouldNotifyForAccount(accountId: id, fromAddress: sender) else { continue }
+            ids.insert(messageId)
+        }
+        guard !ids.isEmpty, !foreground, !Task.isCancelled, Date() < deadline else { return }
+        let claim = """
+            INSERT OR IGNORE INTO background_mail_alerts (account_id, message_id)
+            SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND is_active = 1 AND provider = $3)
+            AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = $1 AND id = $2)
+            """
+        let ordered = ids.sorted()
+        let statements: [(String, [Any])] = ordered.map { (claim, [id, $0, provider]) }
+        let prune: (String, [Any]) = ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND notified_at < unixepoch() - 604800", [id])
+        guard let affected = try? await Self.committed([prune] + statements) else { return }
+        let claimed = zip(ordered, affected.dropFirst()).compactMap { $0.1 > 0 ? $0.0 : nil }
+        guard !claimed.isEmpty else { return }
+        do {
+            try Task.checkCancellation()
+            let content = UNMutableNotificationContent()
+            content.title = email
+            content.body = claimed.count == 1 ? "New email" : "\(claimed.count) new emails"
+            content.sound = .default
+            content.threadIdentifier = "mailbox:\(id)"
+            content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
+            let request = UNNotificationRequest(identifier: "suitemail-provider-\(id)", content: content, trigger: nil)
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            _ = try? await Self.committed(claimed.map {
+                ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND message_id = $2", [id, $0])
+            })
         }
     }
 

@@ -29,11 +29,13 @@ public class BackgroundMailWorker extends Worker {
     private final SharedPreferences prefs;
     private final BackgroundMailStore store;
     private long nextRequest=0;
+    private long deadline;
     private String currentAccount="";
     private String token;
     private String email;
     private static final String GMAIL_URL="https://gmail.googleapis.com/gmail/v1/users/me";
     private static class Paused extends Exception {}
+    private static class BudgetExpired extends Paused {}
     private static class Reconnect extends Exception {}
     private static class HttpError extends IOException {
         final int status;
@@ -44,6 +46,7 @@ public class BackgroundMailWorker extends Worker {
     }
     private void check() throws Paused {
         if(isStopped() || BackgroundMailScheduler.foreground || !BackgroundMailScheduler.enabled(context))throw new Paused();
+        if (deadline > 0 && android.os.SystemClock.elapsedRealtime() >= deadline) throw new BudgetExpired();
     }
     private void save(String key,JSONObject state) throws IOException {
         if(!prefs.edit().putString(key,state.toString()).commit())throw new IOException("Cannot save sync progress");
@@ -262,12 +265,16 @@ public class BackgroundMailWorker extends Worker {
     }
 
     private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals){
+        notifyNewMessages(accountId, accountEmail, arrivals, null);
+    }
+
+    private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals,String provider){
         if(arrivals.isEmpty() || !MailNotifications.canPost(context))return;
         Set<String> notified=loadNotifiedIds();
         List<NotifiableMessage> fresh=new ArrayList<>();
         for(NotifiableMessage item:arrivals){
-            if(notified.contains(item.messageId))continue;
             if(!shouldNotifyForAccount(accountId,item.fromAddress))continue;
+            if (provider == null ? notified.contains(item.messageId) : !claimNotification(accountId, provider, item.messageId)) continue;
             fresh.add(item);
         }
         if(fresh.isEmpty())return;
@@ -297,6 +304,30 @@ public class BackgroundMailWorker extends Worker {
             MailNotifications.show(context,notifId,accountEmail,fresh.size()+" new emails",null,newest,group,accountEmail,extra,null);
         }
         saveNotifiedIds(notified);
+    }
+
+    private boolean claimNotification(String accountId, String provider, String messageId) {
+        if ("imap".equals(provider)) {
+            int uidSeparator = messageId.lastIndexOf(':');
+            if (uidSeparator <= 5) return false;
+            messageId = "imap-" + accountId + "-" + messageId.substring(5, uidSeparator)
+                + "-" + messageId.substring(uidSeparator + 1);
+        }
+        try {
+            JSONArray affected = AppDatabase.transaction(context,
+                new Object[]{"DELETE FROM background_mail_alerts WHERE account_id=$1 AND notified_at<unixepoch()-604800", accountId},
+                new Object[]{
+                    "INSERT OR IGNORE INTO background_mail_alerts (account_id,message_id) SELECT $1,$2 "
+                        + "WHERE EXISTS (SELECT 1 FROM accounts WHERE id=$1 AND provider=$3 AND is_active=1) "
+                        + "AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id=$1 AND id=$2)",
+                    accountId, messageId, provider
+                }
+            );
+            return affected.optInt(1) > 0;
+        } catch (Exception unavailable) {
+            // The foreground will apply any pending migrations and handle the mail notification.
+            return false;
+        }
     }
 
     private boolean syncAccount(String id,String accountEmail,String historyId) throws Exception {
@@ -659,7 +690,7 @@ public class BackgroundMailWorker extends Worker {
                 if (note != null) arrivals.add(note);
             }
         }
-        notifyNewMessages(id, accountEmail, arrivals);
+        notifyNewMessages(id, accountEmail, arrivals, "imap");
         prefs.edit().putLong(uidKey, maxUid).putLong(validityKey, delta.optLong("uidvalidity", dbUidValidity)).commit();
     }
 
@@ -725,12 +756,13 @@ public class BackgroundMailWorker extends Worker {
                 if (value.optBoolean("caughtUp", true)) break;
             }
         }
-        notifyNewMessages(id, accountEmail, arrivals);
+        notifyNewMessages(id, accountEmail, arrivals, provider);
         prefs.edit().putString(baseKey, dbCursor).putString(cursorKey, cursor).commit();
     }
 
     @NonNull @Override public Result doWork(){
         if(!BackgroundMailScheduler.enabled(context) || BackgroundMailScheduler.foreground)return Result.success();
+        deadline = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(2);
         prefs.edit().putLong("last_attempt",System.currentTimeMillis()).commit();
         boolean retry=false;String failure="";
         File file=new File(context.getFilesDir(),"suitemail.db");
@@ -741,12 +773,17 @@ public class BackgroundMailWorker extends Worker {
                 "SELECT id,email,history_id,provider,imap_host,imap_port,imap_security,imap_username,imap_password,"
                 + "auth_method,oauth_provider,oauth_client_id,oauth_client_secret,oauth_tenant,access_token,refresh_token,"
                 + "token_expires_at,accept_invalid_certs FROM accounts "
-                + "WHERE is_active=1 AND provider IN ('gmail_api','imap','msgraph','ews')");
+                + "WHERE is_active=1 AND provider IN ('gmail_api','imap','msgraph','ews') ORDER BY id");
             byte[] deviceKey = loadDeviceKey();
+            if (accounts.length() == 0) return Result.success();
+            int offset = prefs.getInt("account_offset", 0) % accounts.length();
             for(int i=0;i<accounts.length();i++){
-                JSONObject account=accounts.getJSONObject(i);
+                int position = (offset + i) % accounts.length();
+                JSONObject account=accounts.getJSONObject(position);
                 String provider = AppDatabase.string(account, "provider");
                 try{
+                    check();
+                    prefs.edit().putInt("account_offset", (position + 1) % accounts.length()).apply();
                     if("gmail_api".equals(provider)){
                         if(!syncAccount(AppDatabase.string(account,"id"),AppDatabase.string(account,"email"),AppDatabase.string(account,"history_id")))retry=true;
                     } else if("imap".equals(provider)){
@@ -755,6 +792,7 @@ public class BackgroundMailWorker extends Worker {
                         syncGraphOrEwsAccount(account, provider, deviceKey);
                     }
                 }
+                catch(BudgetExpired e){return Result.retry();}
                 catch(Paused e){return Result.success();}
                 catch(Reconnect e){failure="reconnect";}
                 catch(Exception e){

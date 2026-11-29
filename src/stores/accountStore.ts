@@ -43,7 +43,9 @@ export const useAccountStore = create<AccountState>((set) => ({
   addAccount: (account) => {
     setSetting("active_account_id", account.id).catch(() => {});
     set((state) => ({
-      accounts: [...state.accounts, account],
+      accounts: state.accounts.some((existing) => existing.id === account.id)
+        ? state.accounts.map((existing) => existing.id === account.id ? account : existing)
+        : [...state.accounts, account],
       activeAccountId: account.id,
     }));
   },

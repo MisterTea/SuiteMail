@@ -7,17 +7,27 @@ import { useAccountStore } from "@/stores/accountStore";
 import { startGraphDeviceCodeSignIn } from "@/services/oauth/oauthFlow";
 import { assertSafeTenant } from "@/services/microsoft/constants";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
+import { reconnectEwsToGraph } from "@/services/microsoft/ewsToGraph";
+
+export interface MicrosoftReconnect {
+  id: string;
+  email: string;
+  provider: "ews" | "msgraph";
+  tenant?: string | null;
+  clientId?: string | null;
+}
 
 interface AddMicrosoftAccountProps {
   onClose: () => void;
   onSuccess: () => void;
   onBack: () => void;
+  reconnectAccount?: MicrosoftReconnect;
 }
 
-export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoftAccountProps) {
+export function AddMicrosoftAccount({ onClose, onSuccess, onBack, reconnectAccount }: AddMicrosoftAccountProps) {
   const addAccount = useAccountStore((s) => s.addAccount);
-  const [tenant, setTenant] = useState("organizations");
-  const [clientId, setClientId] = useState("");
+  const [tenant, setTenant] = useState(reconnectAccount?.tenant || "organizations");
+  const [clientId, setClientId] = useState(reconnectAccount?.clientId || "");
   const [signingIn, setSigningIn] = useState(false);
   const [userCode, setUserCode] = useState<string | null>(null);
   const [verificationUri, setVerificationUri] = useState<string | null>(null);
@@ -63,8 +73,12 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoft
       if (!userInfo.email) {
         throw new Error("Microsoft Graph did not return a mailbox address.");
       }
+      if (cancelRef.current) return;
+      if (reconnectAccount && userInfo.email.trim().toLowerCase() !== reconnectAccount.email.trim().toLowerCase()) {
+        throw new Error("Sign in with the same Microsoft mailbox to reconnect it.");
+      }
 
-      const savedId = await saveMsGraphAccount({
+      const credentials = {
         id: crypto.randomUUID(),
         email: userInfo.email,
         displayName: userInfo.name || null,
@@ -75,14 +89,20 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoft
         oauthClientSecret: null,
         oauthTenant: safeTenant,
         oauthRedirectUri: "",
-      });
+      };
+      const savedId = reconnectAccount?.provider === "ews"
+        ? await reconnectEwsToGraph(reconnectAccount.id, credentials, () => cancelRef.current)
+        : await saveMsGraphAccount(credentials);
+      const previous = reconnectAccount
+        ? useAccountStore.getState().accounts.find((account) => account.id === savedId)
+        : undefined;
 
       addAccount({
         id: savedId,
         email: userInfo.email,
         displayName: userInfo.name || null,
         avatarUrl: null,
-        isActive: true,
+        isActive: previous?.isActive ?? true,
         provider: "msgraph",
       });
       onSuccess();
@@ -103,7 +123,7 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoft
         cancelRef.current = true;
         onClose();
       }}
-      title="Microsoft 365"
+      title={reconnectAccount ? "Reconnect with Microsoft Graph" : "Microsoft 365"}
       width="w-full max-w-md"
     >
       <div className="p-4 space-y-4">
@@ -114,7 +134,10 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoft
           <div>
             <h3 className="text-sm font-medium text-text-primary">Microsoft Graph</h3>
             <p className="text-xs text-text-tertiary">
-              Sign in with any work or school mailbox. Enter that organization's tenant and application.
+              {reconnectAccount?.provider === "ews"
+                ? `Sign in as ${reconnectAccount.email} to move this mailbox from EWS to Microsoft Graph.`
+                : reconnectAccount ? `Sign in as ${reconnectAccount.email} to reconnect this mailbox.`
+                : "Sign in with a Microsoft mailbox. Enter the tenant and application ID for your Microsoft configuration."}
             </p>
           </div>
         </div>
@@ -144,7 +167,7 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack }: AddMicrosoft
         )}
 
         <p className="text-xs text-text-tertiary">
-          Use tenant organizations for a multi-tenant public client, or paste your organization's tenant id.
+          Use organizations for work and school accounts, or common for an application that also supports personal accounts.
           Sign-in opens in your browser. Enter the code, then sign in with any Microsoft 365 address.
           The application needs public client flows and delegated Mail.ReadWrite, Mail.Send, User.Read, and offline_access.
           If Microsoft says the app is not allowed to read mail, that application has not been granted the mail permissions.

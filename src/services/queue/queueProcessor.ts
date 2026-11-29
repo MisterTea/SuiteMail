@@ -21,6 +21,7 @@ import { getAccount } from "../db/accounts";
 import { getMessageIdsForThreads } from "../db/messages";
 import { gmailLabelDelta } from "../gmail/labelActions";
 import { getGmailClient } from "../gmail/tokenManager";
+import { accountsChangingProvider } from "../sync/accountsChangingProvider";
 
 const BATCH_SIZE = 50;
 
@@ -94,7 +95,7 @@ export async function processQueue(): Promise<void> {
   const grouped = await executeGmailLabelGroups(ops);
 
   for (const op of ops) {
-    if (grouped.has(op.id)) continue;
+    if (grouped.has(op.id) || accountsChangingProvider.has(op.account_id)) continue;
     try {
       // Mark as executing
       await updateOperationStatus(op.id, "executing");

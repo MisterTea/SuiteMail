@@ -1,77 +1,93 @@
-import { triggerSync } from "../gmail/syncManager";
+import { platformInvoke } from "@/platform";
 import type { DbAccount } from "../db/accounts";
+import { getAccount } from "../db/accounts";
+import { requestMailboxSync } from "../gmail/syncManager";
+import { ensureFreshToken } from "../oauth/oauthTokenManager";
+import { buildImapConfig } from "./imapConfigBuilder";
 
-export interface IdleSession {
-  accountId: string;
-  active: boolean;
+interface IdleSession {
   stop: () => void;
+}
+
+interface IdleStatus {
+  revision: number;
+  state: "connecting" | "watching" | "unsupported" | "disconnected" | "stopped";
 }
 
 const activeSessions = new Map<string, IdleSession>();
 
-/**
- * Handle notification that an account mailbox received changes (via IDLE or push).
- */
-export async function onMailboxChange(accountId: string): Promise<void> {
-  try {
-    await triggerSync([accountId]);
-  } catch (err) {
-    console.error(`IDLE: Failed to trigger delta sync for ${accountId}:`, err);
-  }
-}
-
-/**
- * Start IMAP IDLE listener for an account.
- */
 export function startAccountIdle(account: DbAccount): IdleSession {
   stopAccountIdle(account.id);
+  let id: string | undefined;
+  let stopped = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 1_000;
 
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const stopNative = (watcher: string) =>
+    platformInvoke("imap_idle_stop", { id: watcher }).catch(() => undefined);
 
-  const stop = () => {
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
+  const run = async () => {
+    try {
+      const latest = await getAccount(account.id);
+      if (stopped || !latest?.is_active || latest.provider !== "imap") return;
+      const token = latest.auth_method === "oauth2" ? await ensureFreshToken(latest) : undefined;
+      if (stopped) return;
+      const watcher = crypto.randomUUID();
+      id = watcher;
+      try {
+        await platformInvoke("imap_idle_start", { id: watcher, config: buildImapConfig(latest, token) });
+        let revision = 0;
+        while (!stopped) {
+          const status = await platformInvoke<IdleStatus>("imap_idle_next", { id: watcher, revision });
+          if (stopped || status.state === "unsupported") return;
+          if (status.state === "disconnected" || status.state === "stopped") break;
+          if (status.revision !== revision) {
+            retryDelay = 1_000;
+            requestMailboxSync(account.id);
+            revision = status.revision;
+          }
+        }
+      } finally {
+        await stopNative(watcher);
+        id = undefined;
+      }
+    } catch {
+      // Regular polling remains available during connection or authentication failures.
     }
-    activeSessions.delete(account.id);
+    if (!stopped) {
+      retryTimer = setTimeout(() => void run(), retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 60_000);
+    }
   };
 
-  const session: IdleSession = {
-    accountId: account.id,
-    active: true,
-    stop,
+  const session = {
+    stop() {
+      stopped = true;
+      clearTimeout(retryTimer);
+      if (id) void stopNative(id);
+      activeSessions.delete(account.id);
+    },
   };
-
   activeSessions.set(account.id, session);
+  void run();
   return session;
 }
 
-/**
- * Stop IMAP IDLE listener for a specific account.
- */
 export function stopAccountIdle(accountId: string): void {
-  const existing = activeSessions.get(accountId);
-  if (existing) {
-    existing.stop();
-  }
+  activeSessions.get(accountId)?.stop();
 }
 
-/**
- * Start IDLE listeners for all IMAP accounts.
- */
 export function startAllIdle(accounts: DbAccount[]): void {
-  const imapAccounts = accounts.filter((a) => a.provider === "imap");
-  for (const acc of imapAccounts) {
-    startAccountIdle(acc);
+  const eligible = accounts.filter((account) => account.is_active && account.provider === "imap");
+  const ids = new Set(eligible.map((account) => account.id));
+  for (const accountId of activeSessions.keys()) {
+    if (!ids.has(accountId)) stopAccountIdle(accountId);
+  }
+  for (const account of eligible) {
+    if (!activeSessions.has(account.id)) startAccountIdle(account);
   }
 }
 
-/**
- * Stop all active IDLE listeners.
- */
 export function stopAllIdle(): void {
-  for (const session of activeSessions.values()) {
-    session.stop();
-  }
-  activeSessions.clear();
+  for (const session of activeSessions.values()) session.stop();
 }

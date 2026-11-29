@@ -10,14 +10,14 @@ public final class BackgroundMailScheduler {
     static final String TAG = "suitemail-background-mail";
     static final String BACKFILL_NAME = "suitemail-gmail-backfill";
     static final String BACKFILL_TAG = "suitemail-gmail-backfill";
-    static final int INTERVAL_MINUTES = 30;
+    static final int INTERVAL_MINUTES = 15;
     static volatile boolean foreground = false;
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("background_mail", Context.MODE_PRIVATE);
     }
     static boolean enabled(Context context) { return prefs(context).getBoolean("enabled", true); }
     static Constraints constraints() {
-        return new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build();
+        return new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
     }
     static void schedule(Context context) {
         if (!enabled(context)) return;

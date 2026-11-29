@@ -47,6 +47,10 @@ public class SuiteMailPlugin extends Plugin {
         return nativeCall(command, args);
     }
 
+    static void stopIdleWatchers() {
+        nativeCall("imap_idle_stop_all", "{}");
+    }
+
     /** Calls any Rust core command from native background workers, configuring Proton Bridge if needed. */
     static String coreCall(android.content.Context context, String command, org.json.JSONObject args) throws Exception {
         if (command.startsWith("imap_") || command.startsWith("smtp_")) {
@@ -248,6 +252,10 @@ public class SuiteMailPlugin extends Plugin {
                     return;
                 }
                 boolean isProtonImap = false;
+                if (command.equals("imap_idle_start") && !BackgroundMailScheduler.foreground) {
+                    call.reject("IMAP IDLE requires the app to be active.");
+                    return;
+                }
                 if (command.startsWith("imap_") || command.startsWith("smtp_")) {
                     JSObject config = args.getJSObject("config");
                     if (config != null && ProtonBridge.ACCOUNT_HOST.equals(config.optString("host"))) {

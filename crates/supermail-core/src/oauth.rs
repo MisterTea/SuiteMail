@@ -159,6 +159,53 @@ pub struct TokenExchangeResult {
     pub id_token: Option<String>,
 }
 
+fn microsoft_device_url(tenant: &str, endpoint: &str) -> Result<String, String> {
+    if tenant.is_empty() || tenant.len() > 253 ||
+        !tenant.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.') ||
+        !tenant.as_bytes()[0].is_ascii_alphanumeric() {
+        return Err("Invalid Microsoft tenant".into());
+    }
+    Ok(format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/{endpoint}"))
+}
+
+pub async fn device_code_begin(tenant: String, client_id: String, scope: String) -> Result<serde_json::Value, String> {
+    let response = reqwest::Client::new()
+        .post(microsoft_device_url(&tenant, "devicecode")?)
+        .timeout(Duration::from_secs(15))
+        .form(&[("client_id", client_id), ("scope", scope)])
+        .send().await.map_err(|e| e.to_string())?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(body["error_description"].as_str().unwrap_or("Microsoft sign-in could not start").into());
+    }
+    Ok(body)
+}
+
+pub async fn device_code_poll(
+    tenant: String, client_id: String, device_code: String, scope: String,
+) -> Result<serde_json::Value, String> {
+    let response = reqwest::Client::new()
+        .post(microsoft_device_url(&tenant, "token")?)
+        .timeout(Duration::from_secs(15))
+        .form(&[
+            ("client_id", client_id), ("device_code", device_code), ("scope", scope),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code".into()),
+        ])
+        .send().await.map_err(|e| e.to_string())?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    if status.is_success() {
+        let tokens: TokenExchangeResult = serde_json::from_value(body).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "pending": false, "slow_down": false, "tokens": tokens }));
+    }
+    match body["error"].as_str() {
+        Some("authorization_pending") => Ok(serde_json::json!({ "pending": true, "slow_down": false })),
+        Some("slow_down") => Ok(serde_json::json!({ "pending": true, "slow_down": true })),
+        _ => Err(body["error_description"].as_str().unwrap_or("Microsoft sign-in failed").into()),
+    }
+}
+
 // Azure AD v1 (EWS) returns expires_in as a string; v2 and other
 // providers return a JSON number. Keep the IPC response numeric.
 fn deserialize_expires_in<'de, D>(deserializer: D) -> Result<u64, D::Error>

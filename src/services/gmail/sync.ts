@@ -461,7 +461,7 @@ export async function deltaSync(
   lastHistoryId: string,
   persistHistory: typeof updateAccountSyncState = updateAccountSyncState,
   onMessagesStored?: (count: number) => void,
-): Promise<void> {
+): Promise<boolean> {
   try {
     // Paginate through all history pages
     const changes = new Map<string, MessageChange>();
@@ -511,7 +511,7 @@ export async function deltaSync(
 
     if (byThread.size === 0) {
       await persistHistory(accountId, latestHistoryId);
-      return;
+      return false;
     }
 
     // Load settings once for the whole sync cycle
@@ -658,6 +658,7 @@ export async function deltaSync(
     import("@/services/ai/embeddingIndexer")
       .then(({ indexBatchForAccount }) => indexBatchForAccount(accountId, 50))
       .catch((err) => console.error("Embedding indexing error:", err));
+    return plans.length > 0;
   } catch (err) {
     // historyId might be too old — need full re-sync
     const message = err instanceof Error ? err.message : String(err);

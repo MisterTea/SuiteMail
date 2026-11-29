@@ -388,6 +388,9 @@ export async function saveMsGraphAccount(account: {
   if (existing?.provider === "gmail_api") {
     throw new Error("This email is already connected as a Gmail account.");
   }
+  if (existing?.provider === "ews") {
+    throw new Error("Use Reconnect with Microsoft Graph from this mailbox’s settings.");
+  }
   if (existing) {
     await updateMsGraphAccount({ ...account, id: existing.id });
     return existing.id;
@@ -399,6 +402,9 @@ export async function saveMsGraphAccount(account: {
     if (!isUniqueConstraintError(err)) throw err;
     const again = await getAccountByEmail(account.email);
     if (!again || again.provider === "gmail_api") throw err;
+    if (again.provider === "ews") {
+      throw new Error("Use Reconnect with Microsoft Graph from this mailbox’s settings.");
+    }
     await updateMsGraphAccount({ ...account, id: again.id });
     return again.id;
   }

@@ -16,11 +16,18 @@ interface IOSBridge {
   googleRequest(options: { account: string; url: string; method?: string; headers: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   backgroundMail(options: { action: "discard"; account: string }): Promise<void>;
   backgroundMail(options: { action: "sendScheduled" }): Promise<{ sent: number; failed: number }>;
+  backgroundMail(options: { action: "providerPage"; account: string; provider: string; cursor: string }): Promise<{ page: unknown }>;
   log(options: { entries: LogEntry[] }): Promise<void>;
 }
 
 export const iosNative = registerPluginOnce<IOSBridge>("SuiteMailIOS");
 export const isIOS = () => Capacitor.getPlatform() === "ios";
+
+export async function takeIOSBackgroundPage<T>(account: string, provider: string, cursor: string): Promise<T | null> {
+  if (!isIOS()) return null;
+  const result = await iosNative.backgroundMail({ action: "providerPage", account, provider, cursor }).catch(() => null);
+  return (result?.page as T | null) ?? null;
+}
 
 export function iosBytes(data: string): Uint8Array<ArrayBuffer> {
   const decoded = atob(data);

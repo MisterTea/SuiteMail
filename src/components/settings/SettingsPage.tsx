@@ -28,7 +28,8 @@ import { supportsDesktopAppleIntelligence } from "@/services/ai/providers/appleP
 import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services/ai/llamaServer";
 import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
-import { triggerSync, forceFullSync, resyncAccount } from "@/services/gmail/syncManager";
+import { triggerSync, forceFullSync, resyncAccount, FAST_MAIL_SETTING, setFastMailSync } from "@/services/gmail/syncManager";
+import { AddMicrosoftAccount, type MicrosoftReconnect } from "@/components/accounts/AddMicrosoftAccount";
 import {
   registerComposeShortcut,
   getCurrentShortcut,
@@ -159,6 +160,10 @@ export function SettingsPage() {
   const [apiSettingsSaved, setApiSettingsSaved] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncPeriodDays, setSyncPeriodDays] = useState("365");
+  const [fastMailSync, setFastMailSyncEnabled] = useState(false);
+  const [savingFastMailSync, setSavingFastMailSync] = useState(false);
+  const [fastMailSyncError, setFastMailSyncError] = useState(false);
+  const [microsoftReconnect, setMicrosoftReconnect] = useState<MicrosoftReconnect | null>(null);
   const [blockRemoteImages, setBlockRemoteImages] = useState(true);
   const [startupTelemetry, setStartupTelemetry] = useState<boolean | null>(null);
   const [startupTelemetryError, setStartupTelemetryError] = useState(false);
@@ -226,8 +231,9 @@ export function SettingsPage() {
       setPhishingDetectionEnabled(phishingEnabled !== "false");
       const phishingSens = await getSetting("phishing_sensitivity");
       if (phishingSens === "low" || phishingSens === "high") setPhishingSensitivity(phishingSens);
-      const syncDays = await getSetting("sync_period_days");
+      const [syncDays, fastMail] = await Promise.all([getSetting("sync_period_days"), getSetting(FAST_MAIL_SETTING)]);
       setSyncPeriodDays(syncDays ?? "365");
+      setFastMailSyncEnabled(fastMail === "true");
 
       // Load autostart state
       if (isElectron()) {
@@ -376,9 +382,16 @@ export function SettingsPage() {
   );
 
   const handleReauthorizeAccount = useCallback(
-    async (accountId: string, email: string) => {
+    async (accountId: string, email: string, provider?: string) => {
       setReauthStatus((prev) => ({ ...prev, [accountId]: "authorizing" }));
       try {
+        if (provider === "msgraph") {
+          const account = await getAccount(accountId);
+          if (!account || account.provider !== "msgraph") throw new Error("This Microsoft mailbox is unavailable.");
+          setMicrosoftReconnect({ id: accountId, email, provider, tenant: account.oauth_tenant, clientId: account.oauth_client_id });
+          setReauthStatus((prev) => ({ ...prev, [accountId]: "idle" }));
+          return;
+        }
         await reauthorizeAccount(accountId, email);
         if (ios) void triggerSync([accountId]);
         setReauthStatus((prev) => ({ ...prev, [accountId]: "done" }));
@@ -794,19 +807,33 @@ export function SettingsPage() {
               )}
 
               {activeTab === "mailbox-general" && (
-                <MailboxGeneralSettings
-                  accounts={accounts}
-                  activeAccountId={activeAccountId}
-                  ios={ios}
-                  lastSync={lastSync}
-                  reauthStatus={reauthStatus}
-                  resyncStatus={resyncStatus}
-                  exportStatus={exportStatus}
-                  onReauthorize={handleReauthorizeAccount}
-                  onResync={handleResyncAccount}
-                  onExport={handleExportMailbox}
-                  onRemove={handleRemoveAccount}
-                />
+                <>
+                  <MailboxGeneralSettings
+                    accounts={accounts}
+                    activeAccountId={activeAccountId}
+                    ios={ios}
+                    lastSync={lastSync}
+                    reauthStatus={reauthStatus}
+                    resyncStatus={resyncStatus}
+                    exportStatus={exportStatus}
+                    onReauthorize={handleReauthorizeAccount}
+                    onResync={handleResyncAccount}
+                    onExport={handleExportMailbox}
+                    onRemove={handleRemoveAccount}
+                    onReconnectEws={(id, email) => setMicrosoftReconnect({ id, email, provider: "ews" })}
+                  />
+                  {microsoftReconnect && (
+                    <AddMicrosoftAccount
+                      reconnectAccount={microsoftReconnect}
+                      onClose={() => setMicrosoftReconnect(null)}
+                      onBack={() => setMicrosoftReconnect(null)}
+                      onSuccess={() => {
+                        void triggerSync([microsoftReconnect.id]);
+                        setMicrosoftReconnect(null);
+                      }}
+                    />
+                  )}
+                </>
               )}
 
               {activeTab === "notifications" && (
@@ -1122,6 +1149,28 @@ export function SettingsPage() {
                   </Section>
 
                   <Section title="Sync Period">
+                    <label className="flex items-center gap-2 text-sm text-text-secondary">
+                      <input
+                        type="checkbox"
+                        checked={fastMailSync}
+                        disabled={savingFastMailSync}
+                        onChange={async (event) => {
+                          const enabled = event.currentTarget.checked;
+                          setSavingFastMailSync(true);
+                          setFastMailSyncError(false);
+                          try {
+                            await setFastMailSync(enabled);
+                            setFastMailSyncEnabled(enabled);
+                          } catch {
+                            setFastMailSyncError(true);
+                          } finally {
+                            setSavingFastMailSync(false);
+                          }
+                        }}
+                      />
+                      Check Gmail and Outlook every 15 seconds while the app runs
+                    </label>
+                    {fastMailSyncError && <p role="alert">Could not save the mail sync setting.</p>}
                     <SettingRow label="Sync emails from">
                       <select
                         value={syncPeriodDays}
@@ -1516,6 +1565,7 @@ function MailboxGeneralSettings({
   resyncStatus,
   exportStatus,
   onReauthorize,
+  onReconnectEws,
   onResync,
   onExport,
   onRemove,
@@ -1527,7 +1577,8 @@ function MailboxGeneralSettings({
   reauthStatus: Record<string, "idle" | "authorizing" | "done" | "error">;
   resyncStatus: Record<string, "idle" | "syncing" | "done" | "error">;
   exportStatus: Record<string, "idle" | "exporting" | "done" | "error">;
-  onReauthorize: (accountId: string, email: string) => void;
+  onReauthorize: (accountId: string, email: string, provider?: string) => void;
+  onReconnectEws: (accountId: string, email: string) => void;
   onResync: (accountId: string) => void;
   onExport: (accountId: string, email: string) => void;
   onRemove: (accountId: string) => void;
@@ -1586,9 +1637,19 @@ function MailboxGeneralSettings({
             )}
           </div>
           <div className="flex items-center gap-3">
-            {(!ios || account.provider === "gmail_api") && (
+            {account.provider === "ews" && (
               <button
-                onClick={() => onReauthorize(account.id, account.email)}
+                type="button"
+                onClick={() => onReconnectEws(account.id, account.email)}
+                className="text-xs text-accent hover:text-accent-hover transition-colors"
+              >
+                Reconnect with Microsoft Graph
+              </button>
+            )}
+            {(account.provider === "msgraph" || account.provider === "gmail_api" ||
+              (!ios && account.provider !== "ews")) && (
+              <button
+                onClick={() => onReauthorize(account.id, account.email, account.provider)}
                 disabled={reauthStatus[account.id] === "authorizing"}
                 className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
               >

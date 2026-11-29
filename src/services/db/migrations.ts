@@ -1005,6 +1005,28 @@ export const MIGRATIONS = [
       ALTER TABLE scheduled_emails ADD COLUMN claimed_at INTEGER;
     `,
   },
+  {
+    version: 39,
+    description: "Stage Microsoft Graph reconnects and deduplicate background mail alerts",
+    sql: `
+      CREATE TABLE IF NOT EXISTS graph_reconnect_pages (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        page_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS graph_conversation_aliases (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        graph_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, graph_id)
+      );
+      CREATE TABLE IF NOT EXISTS background_mail_alerts (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL,
+        notified_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        PRIMARY KEY (account_id, message_id)
+      );
+    `,
+  },
 ];
 
 /**

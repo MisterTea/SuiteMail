@@ -1,4 +1,5 @@
-import type { ImapConfig, ImapMessage, DeltaCheckRequest, DeltaCheckResult } from "./electronCommands";
+import type { ImapConfig, ImapMessage, ImapFetchResult, DeltaCheckRequest, DeltaCheckResult } from "./electronCommands";
+import { takeIOSBackgroundPage } from "@/platform/ios";
 import {
   imapListFolders,
   imapGetFolderStatus,
@@ -26,6 +27,7 @@ import { withTransaction } from "../db/connection";
 import {
   upsertFolderSyncState,
   getAllFolderSyncStates,
+  type FolderSyncState,
 } from "../db/folderSyncState";
 import {
   buildThreads,
@@ -985,6 +987,7 @@ export async function imapDeltaSync(
   accountId: string,
   daysBack = 365,
   onMessagesSynced?: (total: number) => void,
+  { inboxOnly = false }: { inboxOnly?: boolean } = {},
 ): Promise<SyncResult> {
   const account = await getAccount(accountId);
   if (!account) {
@@ -997,25 +1000,31 @@ export async function imapDeltaSync(
   const syncStates = await getAllFolderSyncStates(accountId);
 
   // Also check for any new folders
-  const allFolders = await imapListFolders(config);
-  const syncableFolders = getSyncableFolders(allFolders);
-  await syncFoldersToLabels(accountId, syncableFolders);
+  let syncableFolders;
+  if (inboxOnly) {
+    const path = syncStates.find((state) => state.folder_path.toUpperCase() === "INBOX")?.folder_path ?? "INBOX";
+    syncableFolders = [{ path, raw_path: path, name: "Inbox", delimiter: "/", special_use: "\\Inbox", exists: 0, unseen: 0 }];
+  } else {
+    syncableFolders = getSyncableFolders(await imapListFolders(config));
+    await syncFoldersToLabels(accountId, syncableFolders);
+  }
 
   // Sync sidecar metadata before downloading emails so we don't assume empty metadata
-  try {
+  if (!inboxOnly) try {
     await syncSidecarMetadata(accountId, config);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in delta sync:`, err);
   }
 
   // Sync settings and filters from the .settings sidecar folder
-  try {
+  if (!inboxOnly) try {
     await syncSettingsForAccount(accountId);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing settings sidecar in delta sync:`, err);
   }
 
   const syncStateMap = new Map(syncStates.map((s) => [s.folder_path, s]));
+  const checkpoints: FolderSyncState[] = [];
 
   const allParsed = new Map<string, ParsedMessage>();
   const allThreadable: ThreadableMessage[] = [];
@@ -1066,7 +1075,7 @@ export async function imapDeltaSync(
         allImapMsgs.set(parsed.id, msg);
       }
 
-      await upsertFolderSyncState({
+      checkpoints.push({
         account_id: accountId,
         folder_path: folder.raw_path,
         uidvalidity: searchResult.folder_status.uidvalidity,
@@ -1175,7 +1184,7 @@ export async function imapDeltaSync(
             allImapMsgs.set(parsed.id, msg);
           }
 
-          await upsertFolderSyncState({
+          checkpoints.push({
             account_id: accountId,
             folder_path: folder.raw_path,
             uidvalidity: searchResult.folder_status.uidvalidity,
@@ -1189,11 +1198,26 @@ export async function imapDeltaSync(
         // Normal delta: fetch the new UIDs returned by delta check
         if (deltaResult.new_uids.length === 0) continue;
 
-        const { messages, lastUid, uidvalidity } = await fetchMessagesInBatches(
-          config,
-          folder.raw_path,
-          deltaResult.new_uids,
+        const staged = await takeIOSBackgroundPage<ImapFetchResult>(
+          accountId, "imap", `${folder.raw_path}:${savedState.uidvalidity}:${savedState.last_uid}`,
         );
+        const stagedByUid = new Map(
+          staged && staged.folder_status.uidvalidity === deltaResult.uidvalidity
+            ? staged.messages.map((message) => [message.uid, message] as const)
+            : [],
+        );
+        const cached = deltaResult.new_uids.flatMap((uid) => {
+          const message = stagedByUid.get(uid);
+          return message ? [message] : [];
+        });
+        const remaining = deltaResult.new_uids.filter((uid) => !stagedByUid.has(uid));
+        const fetched = remaining.length
+          ? await fetchMessagesInBatches(config, folder.raw_path, remaining)
+          : { messages: [], lastUid: 0, uidvalidity: deltaResult.uidvalidity };
+        const { uidvalidity } = fetched;
+        if (uidvalidity !== deltaResult.uidvalidity) throw new Error("Inbox UIDVALIDITY changed during sync");
+        const messages = [...cached, ...fetched.messages];
+        const lastUid = Math.max(fetched.lastUid, ...cached.map((message) => message.uid));
 
         for (const msg of messages) {
           if (isSidecarEmailSubject(msg.subject)) continue;
@@ -1208,7 +1232,7 @@ export async function imapDeltaSync(
           allImapMsgs.set(parsed.id, msg);
         }
 
-        await upsertFolderSyncState({
+        checkpoints.push({
           account_id: accountId,
           folder_path: folder.raw_path,
           uidvalidity,
@@ -1229,9 +1253,10 @@ export async function imapDeltaSync(
     throw new Error(`All folders failed to sync: ${deltaFolderErrors[0]}`);
   }
 
-  await retryUnfilteredEmails(accountId, config);
+  if (!inboxOnly) await retryUnfilteredEmails(accountId, config);
 
   if (allThreadable.length === 0) {
+    for (const checkpoint of checkpoints) await upsertFolderSyncState(checkpoint);
     await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
     return { messages: [] };
   }
@@ -1266,6 +1291,7 @@ export async function imapDeltaSync(
   );
 
   // Update sync state timestamp
+  for (const checkpoint of checkpoints) await upsertFolderSyncState(checkpoint);
   await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
 
   // Fire-and-forget vector embedding for new messages

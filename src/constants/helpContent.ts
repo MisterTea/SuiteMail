@@ -1201,7 +1201,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "Multiple accounts",
         summary: "Manage Gmail and IMAP accounts side by side.",
         description:
-          "Add and manage multiple email accounts — mix Gmail (OAuth) and IMAP/SMTP accounts freely. Each account has its own inbox, labels, filters, and sync state. Switch between accounts using the account switcher at the top of the sidebar. The active account's email is displayed in the main view. You can add, re-authorize, or remove accounts in Settings. Each account syncs independently on its own 60-second cycle.",
+          "Add and manage multiple email accounts — mix Gmail (OAuth) and IMAP/SMTP accounts freely. Each account has its own inbox, labels, filters, and sync state. Switch between accounts using the account switcher at the top of the sidebar. The active account's email is displayed in the main view. You can add, re-authorize, or remove accounts in Settings.",
         tips: [
           { text: "Click the account switcher at the top of the sidebar to switch." },
           { text: "Mix Gmail and IMAP accounts — they work side by side." },
@@ -1262,10 +1262,10 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "Manual sync",
         summary: "Trigger an immediate sync of the current folder.",
         description:
-          "Press F5 to immediately sync the current folder or label instead of waiting for the next 60-second background sync cycle. This is useful when you're expecting an email and don't want to wait, or after making changes in another client. For Gmail, this fetches new history changes; for IMAP, it checks for new UIDs in the current folder.",
+          "Press F5 to check for changes immediately. While the app is running, IMAP servers that support IDLE signal Inbox changes as they happen. You can enable 15-second checks for Gmail and Outlook in Sync settings.",
         tips: [
           { text: "Sync current folder", shortcut: "F5" },
-          { text: "Background sync runs every 60 seconds automatically." },
+          { text: "Mobile background checks run when the operating system allows." },
           { text: "Manual sync is useful when you're expecting a new email." },
         ],
       },

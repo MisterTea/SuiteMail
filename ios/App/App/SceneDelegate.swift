@@ -23,6 +23,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         BackgroundMail.shared.setForeground(false)
+        _ = try? MailCore.call("imap_idle_stop_all", [:])
         BackgroundMail.shared.schedule()
         #if DEBUG
         BackgroundMail.shared.debugRefreshAfterBackground()

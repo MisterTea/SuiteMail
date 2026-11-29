@@ -60,8 +60,10 @@ import {
   triggerSync,
   forceFullSync,
   onSyncStatus,
+  requestMailboxSync,
 } from "./syncManager";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
+import { getSetting } from "../db/settings";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
 import { imapInitialSync } from "../imap/imapSync";
 import { getGmailClient } from "./tokenManager";
@@ -113,7 +115,7 @@ describe("syncManager", () => {
         : never,
     );
     mockInitialSync.mockResolvedValue();
-    mockDeltaSync.mockResolvedValue();
+    mockDeltaSync.mockResolvedValue(false);
   });
 
   afterEach(() => {
@@ -245,6 +247,42 @@ describe("syncManager", () => {
 
       expect(mockDeltaSync).not.toHaveBeenCalled();
       expect(mockGetAccount).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("fast mail sync", () => {
+    it("polls only the delta on the 15-second opt-in cadence", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(getSetting).mockResolvedValueOnce("true");
+        mockGetAccount.mockResolvedValue(makeGmailAccount("fast", "100"));
+        startBackgroundSync(["fast"], true);
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(mockDeltaSync).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mockDeltaSync).toHaveBeenCalledTimes(1);
+        expect(backfillBodies).not.toHaveBeenCalled();
+        expect(mockInitialSync).not.toHaveBeenCalled();
+        stopBackgroundSync();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(mockDeltaSync).toHaveBeenCalledTimes(1);
+      } finally {
+        stopBackgroundSync();
+        vi.useRealTimers();
+      }
+    });
+
+    it("coalesces signals received during an account delta into one follow-up", async () => {
+      mockGetAccount.mockResolvedValue(makeGmailAccount("burst", "100"));
+      let complete: () => void = () => {};
+      mockDeltaSync.mockImplementationOnce(() => new Promise<boolean>((resolve) => { complete = () => resolve(false); }));
+      requestMailboxSync("burst");
+      await vi.waitFor(() => expect(mockDeltaSync).toHaveBeenCalledTimes(1));
+      requestMailboxSync("burst");
+      requestMailboxSync("burst");
+      complete();
+      await vi.waitFor(() => expect(mockDeltaSync).toHaveBeenCalledTimes(2));
+      expect(backfillBodies).not.toHaveBeenCalled();
     });
   });
 

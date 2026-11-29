@@ -7,6 +7,6 @@ edition = "2021"
 crate-type = ["staticlib"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
-supermail_core = { path = "../supermail-core", default-features = false }
+supermail_core = { path = "../supermail-core", default-features = false, features = ["graph"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

@@ -37,8 +37,8 @@ public class BackgroundMailWorkerTest {
         assertEquals("t1",thread.getJSONArray("messages").getJSONObject(0).getString("id"));
     }
 
-    @Test public void schedulesBackgroundSyncEveryThirtyMinutes() {
-        assertEquals(30, BackgroundMailScheduler.INTERVAL_MINUTES);
+    @Test public void schedulesBackgroundSyncEveryFifteenMinutes() {
+        assertEquals(15, BackgroundMailScheduler.INTERVAL_MINUTES);
     }
 
     @Test public void parsesSenderHeadersAndQuietHours() {

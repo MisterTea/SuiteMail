@@ -17,8 +17,11 @@ import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "..
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
 import { classifyError } from "@/utils/networkErrors";
 import { platformInvoke } from "@/platform";
+import { accountsChangingProvider } from "../sync/accountsChangingProvider";
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
+const FAST_MAIL_INTERVAL_MS = 15_000;
+export const FAST_MAIL_SETTING = "fast_mail_sync";
 /**
  * Wall-clock budget per sync cycle for backfill work (initial listing, then body downloads), shared by
  * the Gmail accounts being synced. New-mail polling always runs first and is not limited.
@@ -32,6 +35,12 @@ const ANDROID_RESUME_RETRY_MS = 1_000;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let syncPromise: Promise<void> | null = null;
 let pendingAccountIds: string[] | null = null;
+const pendingMailboxChanges = new Set<string>();
+const recentDeltas = new Map<string, number>();
+const fastRetryAt = new Map<string, number>();
+const fastTimers = new Set<ReturnType<typeof setTimeout>>();
+let syncGeneration = 0;
+let pollingAccounts: string[] = [];
 let androidSyncForeground: boolean | undefined;
 let androidResumedAt: number | undefined;
 
@@ -86,7 +95,7 @@ async function syncGmailAccount(accountId: string): Promise<void> {
   // Backfill until this account's share of the cycle budget is used, then resume next cycle.
   const deadline = Date.now() + accountBudgetMs;
   // A sync requested meanwhile (user refresh or the next timer tick) takes priority over backfill.
-  const shouldStop = () => pendingAccountIds !== null;
+  const shouldStop = () => pendingAccountIds !== null || pendingMailboxChanges.size > 0;
   // Threads stored without client-side filtering are hidden from mail lists; filtering them is local-only,
   // so it goes before the network-bound backfill uses up the budget.
   const filterStored = () => filterUnfilteredThreads(accountId, { deadline, shouldStop });
@@ -101,7 +110,9 @@ async function syncGmailAccount(accountId: string): Promise<void> {
   if (account.history_id) {
     // Delta sync
     try {
-      await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored);
+      if (!hasRecentDelta(accountId) && canCheckMail(accountId)) {
+        await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err ?? "");
       if (message === "HISTORY_EXPIRED") {
@@ -244,6 +255,7 @@ async function syncCalendarForAccount(accountId: string): Promise<void> {
  * Routes to Gmail or IMAP sync based on account provider.
  */
 async function syncAccountInternal(accountId: string, canRetry = true): Promise<void> {
+  if (accountsChangingProvider.has(accountId)) return;
   const resumedAtStart = androidResumedAt;
   const startedOnResume = resumedAtStart !== undefined && Date.now() - resumedAtStart < ANDROID_RESUME_WINDOW_MS;
   try {
@@ -252,6 +264,8 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     if (!account) {
       throw new Error("Account not found");
     }
+    if (account.is_active === 0) return;
+    if (!canCheckMail(accountId)) return;
 
     statusCallback?.(accountId, "syncing");
 
@@ -284,6 +298,9 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
           current,
           total,
         });
+      }, undefined, {
+        skipDelta: hasRecentDelta(accountId),
+        shouldYield: () => pendingMailboxChanges.size > 0,
       });
     } else if (account.provider === "imap") {
       await syncImapAccount(accountId);
@@ -329,8 +346,87 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
   }
 }
 
+function hasRecentDelta(accountId: string): boolean {
+  const last = recentDeltas.get(accountId);
+  return last !== undefined && Date.now() - last < FAST_MAIL_INTERVAL_MS;
+}
+
+function online(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+function canCheckMail(accountId: string): boolean {
+  return Date.now() >= (fastRetryAt.get(accountId) ?? 0);
+}
+
+async function drainMailboxChanges(): Promise<void> {
+  // Take a snapshot so a busy inbox cannot starve a scheduled maintenance pass.
+  const accountIds = [...pendingMailboxChanges];
+  pendingMailboxChanges.clear();
+  for (const id of accountIds) {
+    if (isAndroidSyncPaused() || !online()) break;
+    if (accountsChangingProvider.has(id) || !canCheckMail(id)) continue;
+    try {
+      const account = await getAccount(id);
+      if (!account?.is_active || !account.history_id) continue;
+      let complete = true;
+      let changed: boolean;
+      if (account.provider === "imap") {
+        if (account.auth_method === "oauth2") await ensureFreshToken(account);
+        const days = parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365;
+        const result = await imapDeltaSync(id, days, undefined, { inboxOnly: true });
+        changed = result.messages.length > 0;
+      } else if (account.provider === "msgraph") {
+        const result = await syncGraphAccount(id, undefined, undefined, { deltaOnly: true });
+        complete = result?.complete ?? false;
+        changed = result?.changed ?? false;
+      } else if (account.provider === "gmail_api" || account.provider === "gmail") {
+        const client = await getGmailClient(id);
+        changed = await deltaSync(client, id, account.history_id);
+      } else {
+        continue;
+      }
+      if (complete) recentDeltas.set(id, Date.now());
+      fastRetryAt.delete(id);
+      if (!changed) continue;
+      if (account.provider === "imap" || account.provider === "msgraph") {
+        await notifyNewlySyncedMail(id, account.last_sync_at, true);
+      }
+      statusCallback?.(id, "done");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("HISTORY_EXPIRED") || message.includes("DELTA_EXPIRED")) {
+        await clearAccountHistoryId(id);
+        pendingAccountIds = [...new Set([...(pendingAccountIds ?? []), id])];
+      } else {
+        const retryAfter = Number(message.match(/retry[- ]after[:= ]+(\d+)/i)?.[1] ?? 0);
+        fastRetryAt.set(id, Date.now() + Math.max(60, retryAfter) * 1_000);
+      }
+    }
+  }
+}
+
+export function requestMailboxSync(accountId: string): void {
+  if (isAndroidSyncPaused() || !online()) return;
+  pendingMailboxChanges.add(accountId);
+  if (!syncPromise) void runSync([]);
+}
+
+export async function withAccountSyncPaused<T>(accountId: string, work: () => Promise<T>): Promise<T> {
+  if (accountsChangingProvider.has(accountId)) throw new Error("This account is already being updated.");
+  accountsChangingProvider.add(accountId);
+  try {
+    await syncPromise;
+    return await work();
+  } finally {
+    accountsChangingProvider.delete(accountId);
+    recentDeltas.delete(accountId);
+    fastRetryAt.delete(accountId);
+  }
+}
+
 async function runSync(accountIds: string[]): Promise<void> {
-  if (isAndroidSyncPaused()) return;
+  if (isAndroidSyncPaused() || !online()) return;
   if (syncPromise) {
     // Queue these accounts, merging with any already-pending IDs
     const existing = new Set(pendingAccountIds ?? []);
@@ -342,18 +438,22 @@ async function runSync(accountIds: string[]): Promise<void> {
   syncPromise = (async () => {
     try {
       accountBudgetMs = Math.max(MIN_ACCOUNT_BUDGET_MS, GMAIL_BACKFILL_BUDGET_MS / Math.max(1, accountIds.length));
-      await importBackgroundMail().catch((error) => console.warn("Background mail import failed:", error));
+      if (accountIds.length) {
+        await importBackgroundMail().catch((error) => console.warn("Background mail import failed:", error));
+      }
       for (const id of accountIds) {
-        if (isAndroidSyncPaused()) break;
+        await drainMailboxChanges();
+        if (isAndroidSyncPaused() || !online()) break;
         await syncAccountInternal(id);
       }
+      await drainMailboxChanges();
     } finally {
       syncPromise = null;
     }
 
     // Drain the queue — if something was queued while we were syncing, run it now
-    if (pendingAccountIds) {
-      const queued = pendingAccountIds;
+    if (pendingAccountIds || pendingMailboxChanges.size > 0) {
+      const queued = pendingAccountIds ?? [];
       pendingAccountIds = null;
       await runSync(queued);
     }
@@ -377,6 +477,29 @@ export async function syncAccount(accountId: string): Promise<void> {
  */
 export function startBackgroundSync(accountIds: string[], skipImmediateSync = false): void {
   stopBackgroundSync();
+  pollingAccounts = accountIds;
+  const generation = syncGeneration;
+  void getSetting(FAST_MAIL_SETTING).then(async (setting) => {
+    if (setting !== "true" || generation !== syncGeneration) return;
+    const accounts = await Promise.all(accountIds.map(getAccount));
+    if (generation !== syncGeneration) return;
+    const eligible = accounts.filter((account) => account?.is_active &&
+      ["gmail_api", "gmail", "msgraph"].includes(account.provider));
+    eligible.forEach((account, index) => {
+      if (!account) return;
+      const schedule = (delay: number) => {
+        const timer = setTimeout(() => {
+          fastTimers.delete(timer);
+          if (generation !== syncGeneration) return;
+          // An account already in a maintenance pass will get its delta there.
+          if (!pendingAccountIds?.includes(account.id)) requestMailboxSync(account.id);
+          schedule(FAST_MAIL_INTERVAL_MS);
+        }, delay);
+        fastTimers.add(timer);
+      };
+      schedule(FAST_MAIL_INTERVAL_MS + Math.floor(index * FAST_MAIL_INTERVAL_MS / eligible.length));
+    });
+  }).catch((err) => console.warn("Could not configure fast mail sync:", err));
 
   if (!skipImmediateSync) {
     // Immediate sync
@@ -393,10 +516,21 @@ export function startBackgroundSync(accountIds: string[], skipImmediateSync = fa
  * Stop the background sync timer.
  */
 export function stopBackgroundSync(): void {
+  syncGeneration++;
+  for (const timer of fastTimers) clearTimeout(timer);
+  fastTimers.clear();
+  pendingMailboxChanges.clear();
+  recentDeltas.clear();
+  pollingAccounts = [];
   if (syncTimer) {
     clearInterval(syncTimer);
     syncTimer = null;
   }
+}
+
+export async function setFastMailSync(enabled: boolean): Promise<void> {
+  await setSetting(FAST_MAIL_SETTING, String(enabled));
+  if (pollingAccounts.length) startBackgroundSync(pollingAccounts, true);
 }
 
 /**
@@ -404,6 +538,7 @@ export function stopBackgroundSync(): void {
  * Waits for completion even if a background sync is in progress.
  */
 export async function triggerSync(accountIds: string[]): Promise<void> {
+  for (const id of accountIds) recentDeltas.delete(id);
   await runSync(accountIds);
 }
 

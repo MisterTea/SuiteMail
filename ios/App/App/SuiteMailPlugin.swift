@@ -407,6 +407,10 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
                 if call.getString("action") == "discard", let account = call.getString("account") {
                     try BackgroundMail.shared.discard(account)
                     call.resolve()
+                } else if call.getString("action") == "providerPage", let account = call.getString("account"),
+                          let provider = call.getString("provider"), let cursor = call.getString("cursor") {
+                    let page = BackgroundMail.shared.providerPage(account: account, provider: provider, cursor: cursor)
+                    call.resolve(["page": page ?? NSNull()])
                 } else if call.getString("action") == "sendScheduled" {
                     // BGAppRefreshTask never runs in the foreground, so the open app asks the same sender to run.
                     let result = await BackgroundMail.shared.sendDueScheduled()

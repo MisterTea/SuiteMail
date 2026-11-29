@@ -955,8 +955,8 @@ describe("conversation labels and metadata during import", () => {
       { account_id: "acc-1", folder_path: "Sent", uidvalidity: 1, last_uid: 0, modseq: null, last_sync_at: 0 },
     ]);
     vi.mocked(imapDeltaCheck).mockResolvedValue([
-      { folder: "INBOX", new_uids: [10], highest_modseq: null, vanished: [] },
-      { folder: "Sent", new_uids: [20], highest_modseq: null, vanished: [] },
+      { folder: "INBOX", new_uids: [10], uidvalidity: 1, uidvalidity_changed: false },
+      { folder: "Sent", new_uids: [20], uidvalidity: 1, uidvalidity_changed: false },
     ]);
     mockImapFetchMessages.mockImplementation(async (_config, folderPath, _uids) => {
       if (folderPath === "INBOX") {

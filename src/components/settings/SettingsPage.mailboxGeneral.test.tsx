@@ -106,6 +106,8 @@ vi.mock("@/services/gmail/tokenManager", () => ({
 }));
 
 vi.mock("@/services/gmail/syncManager", () => ({
+  FAST_MAIL_SETTING: "fast_mail_sync",
+  setFastMailSync: vi.fn(async () => {}),
   triggerSync: vi.fn(async () => {}),
   forceFullSync: mocks.forceFullSync,
   resyncAccount: mocks.resyncAccount,

@@ -8,6 +8,7 @@ import { getPendingOpsForResource } from "../db/pendingOperations";
 import { getSetting } from "../db/settings";
 import { addEmail } from "../filters/filterEngine";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
+import { takeIOSBackgroundPage } from "@/platform/ios";
 import {
   isDeltaExpired,
   msgraphListFolders,
@@ -125,6 +126,7 @@ export async function storeGraphPage(
   accountId: string,
   page: GraphSyncPage,
   folderLabelByGraphId: Map<string, string>,
+  preserveLocalThreads = false,
 ): Promise<number> {
   const addedIds = new Set(page.messages.map((message) => message.id));
   for (const removedId of page.removedIds) {
@@ -135,6 +137,22 @@ export async function storeGraphPage(
   const groups = new Map<string, GraphStoredMessage[]>();
   for (const message of page.messages) {
     const stored = graphMessageToStored(message);
+    if (preserveLocalThreads) {
+      const db = await getDb();
+      const graphId = stored.parsed.threadId;
+      const aliases = await db.select<{ thread_id: string }[]>(
+        "SELECT thread_id FROM graph_conversation_aliases WHERE account_id = $1 AND graph_id = $2",
+        [accountId, graphId],
+      );
+      const localThread = await findMessageThread(accountId, message.id) ?? aliases[0]?.thread_id;
+      if (localThread) {
+        stored.parsed.threadId = localThread;
+        await db.execute(
+          "INSERT OR IGNORE INTO graph_conversation_aliases (account_id, graph_id, thread_id) VALUES ($1, $2, $3)",
+          [accountId, graphId, localThread],
+        );
+      }
+    }
     const label = labelIdForFolder(stored.parentFolderId, folderLabelByGraphId);
     stored.parsed.labelIds = label ? [label] : [];
     if (stored.isDraft && !stored.parsed.labelIds.includes("DRAFT")) {
@@ -235,44 +253,71 @@ async function followPages(
   startLink: string | null,
   receivedAfter: string | null,
   onProgress?: (phase: string, current: number, total: number) => void,
-): Promise<string | null> {
+  deltaOnly = false,
+  shouldYield?: () => boolean,
+): Promise<{ complete: boolean; changed: boolean }> {
   let link = startLink;
   let deltaLink: string | null = null;
   let count = 0;
-  const folderLabelByGraphId = await syncGraphFolders(accountId);
+  let changed = false;
+  const folderLabelByGraphId = deltaOnly
+    ? new Map((await getLabelsForAccount(accountId)).flatMap((label) =>
+        label.imap_folder_path ? [[label.imap_folder_path, label.id] as const] : []))
+    : await syncGraphFolders(accountId);
+  const db = await getDb();
+  const reconnect = (await db.select<{ page_json: string }[]>(
+    "SELECT page_json FROM graph_reconnect_pages WHERE account_id = $1", [accountId],
+  ))[0];
   onProgress?.("messages", 0, 0);
 
-  for (let pageNumber = 0; pageNumber < 500; pageNumber += 1) {
-    const token = await freshToken(accountId);
-    const page = await msgraphSyncPage(token, link, link ? null : receivedAfter, 40);
-    count += await storeGraphPage(accountId, page, folderLabelByGraphId);
+  for (let pageNumber = 0; pageNumber < (deltaOnly ? 2 : 500); pageNumber += 1) {
+    if (pageNumber > 0 && shouldYield?.()) break;
+    const migrationPage = !link && reconnect ? JSON.parse(reconnect.page_json) as GraphSyncPage | null : null;
+    const staged = link ? await takeIOSBackgroundPage<GraphSyncPage>(accountId, "msgraph", link) : migrationPage;
+    const page = staged ?? await msgraphSyncPage(await freshToken(accountId), link, link ? null : receivedAfter, 40);
+    // Let the regular pass discover new folders before committing entries that reference them.
+    if (deltaOnly && page.messages.some((message) => message.parentFolderId &&
+        !folderLabelByGraphId.has(message.parentFolderId))) break;
+    count += await storeGraphPage(accountId, page, folderLabelByGraphId, Boolean(reconnect));
+    changed ||= page.messages.length > 0 || page.removedIds.length > 0;
     onProgress?.("messages", count, 0);
     if (page.deltaLink) {
       deltaLink = page.deltaLink;
       await updateAccountSyncState(accountId, page.deltaLink);
+      if (migrationPage) await db.execute("UPDATE graph_reconnect_pages SET page_json = 'null' WHERE account_id = $1", [accountId]);
       break;
     }
     if (!page.nextLink) break;
     link = page.nextLink;
     // A year of mail can take more than one pass. The next link resumes it.
     await updateAccountSyncState(accountId, link);
+    if (migrationPage) await db.execute("UPDATE graph_reconnect_pages SET page_json = 'null' WHERE account_id = $1", [accountId]);
   }
 
-  return deltaLink;
+  return { complete: deltaLink !== null, changed };
 }
 
 export async function syncGraphAccount(
   accountId: string,
   onProgress?: (phase: string, current: number, total: number) => void,
   daysBack?: number,
-): Promise<void> {
+  options: { deltaOnly?: boolean; skipDelta?: boolean; shouldYield?: () => boolean } = {},
+): Promise<void | { complete: boolean; changed: boolean }> {
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found");
+  if (options.deltaOnly) {
+    if (!account.history_id) return { complete: false, changed: false };
+    return followPages(accountId, account.history_id, null, undefined, true);
+  }
+  if (options.skipDelta && account.history_id) {
+    await syncGraphFolders(accountId);
+    return;
+  }
 
   const syncPeriod = daysBack ?? (parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365);
   onProgress?.("folders", 0, 0);
 
-  const runInitial = () => followPages(accountId, null, receivedAfterIso(syncPeriod), onProgress);
+  const runInitial = () => followPages(accountId, null, receivedAfterIso(syncPeriod), onProgress, false, options.shouldYield);
 
   if (!account.history_id) {
     await runInitial();
@@ -281,7 +326,7 @@ export async function syncGraphAccount(
   }
 
   try {
-    await followPages(accountId, account.history_id, null, onProgress);
+    await followPages(accountId, account.history_id, null, onProgress, false, options.shouldYield);
   } catch (err) {
     if (!isDeltaExpired(err)) throw err;
     await clearAccountHistoryId(accountId);

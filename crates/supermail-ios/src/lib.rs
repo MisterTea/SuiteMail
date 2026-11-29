@@ -22,7 +22,22 @@ fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 supermail_core::db::db_execute(query, params)
             }
         }
-        command if command.starts_with("imap_") || command.starts_with("smtp_") => RUNTIME
+        "background_mail_check" => {
+            let provider_command = string("command")?;
+            if !matches!(provider_command,
+                "imap_delta_check" | "imap_fetch_messages" | "msgraph_sync_page" | "oauth_refresh_token") {
+                return Err("Invalid background mail command".into());
+            }
+            RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("Tokio runtime")).block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(7),
+                    supermail_core::dispatcher::dispatch(provider_command, args["args"].clone()),
+                ).await.map_err(|_| "Background mail check timed out".to_string())?
+            })
+        }
+        command if command.starts_with("imap_") || command.starts_with("smtp_") ||
+            command.starts_with("msgraph_") ||
+            matches!(command, "oauth_device_code_begin" | "oauth_device_code_poll" | "oauth_refresh_token") => RUNTIME
             .get_or_init(|| tokio::runtime::Runtime::new().expect("Tokio runtime"))
             .block_on(supermail_core::dispatcher::dispatch(command, args)),
         _ => Err(format!("Command '{command}' is unavailable on iOS")),

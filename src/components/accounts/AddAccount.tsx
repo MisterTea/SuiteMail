@@ -281,7 +281,7 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
             </div>
           </button>
 
-          {!androidPreview && !ios && <button
+          <button
             onClick={() => setView("microsoft")}
             className="w-full flex items-center gap-4 p-4 rounded-lg border border-border-primary bg-bg-secondary hover:bg-bg-hover transition-colors text-left group"
           >
@@ -296,7 +296,7 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
                 Office 365 mail via Microsoft Graph
               </div>
             </div>
-          </button>}
+          </button>
 
           {!ios && <button
             onClick={() => setView("ews")}

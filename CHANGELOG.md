@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.17 (2026-11-29)
+
+* Use IMAP IDLE for near-real-time Inbox updates while SuiteMail is running, including desktop Proton Bridge accounts.
+* Offer optional 15-second Gmail and Outlook checks while SuiteMail is running.
+* Request Android background mail checks every 15 minutes and check Graph and IMAP accounts during iOS background refresh.
+* Add Microsoft Graph sign-in on Android and iOS and a reconnect path for legacy Exchange Online mailboxes.
+
 ## 0.1.16 (2026-11-29)
 
 * Sign the macOS app bundle for Apple Silicon and Intel and verify the signature in the DMG and ZIP. Ad hoc builds may require first-launch approval in System Settings.

@@ -405,9 +405,6 @@ export default function App() {
           startBackgroundSync(activeIds);
         }
 
-        // Start IMAP IDLE push listeners
-        if (!isIOS()) startAllIdle(dbAccounts);
-
         // Start snooze, scheduled send, follow-up, bundle, and queue checkers
         startSnoozeChecker();
         startScheduledSendChecker();
@@ -497,28 +494,74 @@ export default function App() {
   }, [initialized, accountCount]);
 
   useEffect(() => {
-    if (!initialized || (!hasAndroidBackgroundSync() && !isIOS())) return;
+    if (!initialized) return;
+    const mobile = hasAndroidBackgroundSync() || isIOS();
     let disposed = false;
-    let foreground: boolean | undefined;
-    const onStateChange = ({ isActive }: { isActive: boolean }) => {
-      if (disposed || foreground === isActive) return;
-      foreground = isActive;
-      if (!isIOS()) setAndroidSyncForeground(isActive);
-      if (!isActive) {
-        stopBackgroundSync();
-        return;
+    let foreground: boolean | undefined = mobile ? undefined : true;
+    let watcherGeneration = 0;
+    const stopWatchers = () => {
+      watcherGeneration++;
+      stopAllIdle();
+    };
+    const startWatchers = async () => {
+      if (!foreground || !navigator.onLine) return;
+      const generation = ++watcherGeneration;
+      try {
+        const accounts = await getAllAccounts();
+        if (!disposed && generation === watcherGeneration) startAllIdle(accounts);
+      } catch (error) {
+        console.warn("Could not configure IMAP IDLE:", error);
       }
+    };
+    const onResume = () => {
+      stopWatchers();
+      void startWatchers();
       const activeIds = useAccountStore.getState().accounts.filter((account) => account.isActive).map((account) => account.id);
       if (activeIds.length) startBackgroundSync(activeIds);
     };
-    const listener = AndroidApp.addListener("appStateChange", onStateChange);
-    void AndroidApp.getState().then((state) => {
-      if (foreground === undefined && !state.isActive) onStateChange(state);
-    }).catch(() => {});
+    const onStateChange = ({ isActive }: { isActive: boolean }) => {
+      if (disposed || foreground === isActive) return;
+      const firstState = foreground === undefined;
+      foreground = isActive;
+      setAndroidSyncForeground(isActive);
+      if (!isActive) {
+        stopBackgroundSync();
+        stopWatchers();
+        return;
+      }
+      if (firstState) void startWatchers();
+      else onResume();
+    };
+    const listener = mobile ? AndroidApp.addListener("appStateChange", onStateChange) : undefined;
+    if (mobile) {
+      void AndroidApp.getState().then((state) => {
+        if (foreground === undefined) onStateChange(state);
+      }).catch(() => {});
+    } else if (window.supermail?.isElectron) {
+      void startWatchers();
+    }
+    const unsubscribeResume = window.supermail?.on?.("supermail:system-resume", onResume);
+    window.addEventListener("online", startWatchers);
+    window.addEventListener("offline", stopWatchers);
+    const unsubscribeAccounts = useAccountStore.subscribe((state, previous) => {
+      if (!foreground || state.accounts === previous.accounts) return;
+      const active = state.accounts.filter((account) => account.isActive);
+      const before = previous.accounts.filter((account) => account.isActive);
+      if (active.length === before.length &&
+          active.every((account, index) => account.id === before[index]?.id && account.provider === before[index]?.provider)) return;
+      void startWatchers();
+      if (active.length) startBackgroundSync(active.map((account) => account.id), true);
+      else stopBackgroundSync();
+    });
     return () => {
       disposed = true;
+      stopWatchers();
+      unsubscribeAccounts();
+      unsubscribeResume?.();
+      window.removeEventListener("online", startWatchers);
+      window.removeEventListener("offline", stopWatchers);
       setAndroidSyncForeground(undefined);
-      void listener.then((handle) => handle.remove()).catch(() => {});
+      void listener?.then((handle) => handle.remove()).catch(() => {});
     };
   }, [initialized]);
 

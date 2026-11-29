@@ -13,6 +13,31 @@ fn str_arg(args: &Value, name: &str) -> Result<String, String> {
 
 pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
     match cmd {
+        "oauth_device_code_begin" => oauth::device_code_begin(
+            str_arg(&args, "tenant")?, str_arg(&args, "clientId")?, str_arg(&args, "scope")?,
+        ).await,
+        "oauth_device_code_poll" => oauth::device_code_poll(
+            str_arg(&args, "tenant")?, str_arg(&args, "clientId")?, str_arg(&args, "deviceCode")?,
+            str_arg(&args, "scope")?,
+        ).await,
+        "imap_idle_start" => {
+            let id = str_arg(&args, "id")?;
+            let config = serde_json::from_value(args["config"].clone())
+                .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
+            crate::imap::idle::start(id, config);
+            Ok(Value::Null)
+        }
+        "imap_idle_next" => Ok(json!(crate::imap::idle::next(
+            &str_arg(&args, "id")?, args["revision"].as_u64().unwrap_or(0),
+        ).await)),
+        "imap_idle_stop" => {
+            crate::imap::idle::stop(&str_arg(&args, "id")?);
+            Ok(Value::Null)
+        }
+        "imap_idle_stop_all" => {
+            crate::imap::idle::stop_all();
+            Ok(Value::Null)
+        }
         "imap_test_connection" => {
             let config = serde_json::from_value(args.get("config").cloned().unwrap_or(args))
                 .map_err(|e| format!("Invalid ImapConfig: {e}"))?;
@@ -432,6 +457,12 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let folder_id = args.get("folderId").or_else(|| args.get("folder_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             ews::ews_delete_folder(token, anchor, folder_id).await?;
             Ok(Value::Null)
+        }
+        #[cfg(feature = "graph")]
+        "msgraph_translate_ews_ids" => {
+            let ids = serde_json::from_value(args["ids"].clone())
+                .map_err(|e| format!("Invalid Exchange IDs: {e}"))?;
+            msgraph::translate_ews_ids(str_arg(&args, "token")?, ids).await
         }
         #[cfg(feature = "graph")]
         "msgraph_get_profile" => {

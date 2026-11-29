@@ -37,6 +37,10 @@ export async function notifyNewlySyncedMail(accountId: string, previousSync: num
        LEFT JOIN labels inbox ON inbox.account_id = m.account_id AND inbox.id = 'INBOX'
        LEFT JOIN thread_categories category ON category.account_id = t.account_id AND category.thread_id = t.id
        WHERE arrival.account_id = $1 AND m.is_read = 0 AND COALESCE(t.is_muted, 0) = 0 AND m.date >= $2
+         AND NOT EXISTS (
+           SELECT 1 FROM background_mail_alerts alert
+           WHERE alert.account_id = m.account_id AND alert.message_id = m.id
+         )
          AND (
            lower(m.imap_folder) = 'inbox' OR m.imap_folder = inbox.imap_folder_path
            OR (m.imap_folder IS NULL AND EXISTS (

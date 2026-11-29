@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage, globalShortcut, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage, globalShortcut, Notification, powerMonitor } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -238,6 +238,7 @@ async function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
   rendererSecurity.protect(mainWindow.webContents);
@@ -372,6 +373,7 @@ app.whenReady().then(() => {
   // 3. Open splash and main windows
   if (!startHidden || mailtoQueue.hasPending()) createSplashWindow();
   createMainWindow();
+  powerMonitor.on('resume', () => mainWindow?.webContents.send('supermail:system-resume'));
 
   // 4. Setup electron-updater
   setupUpdater(mainWindow);

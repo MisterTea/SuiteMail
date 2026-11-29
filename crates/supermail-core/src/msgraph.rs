@@ -48,6 +48,9 @@ fn map_graph_error(err: MsgraphClientStdError) -> String {
         if expired {
             return "DELTA_EXPIRED".to_string();
         }
+        if let Some(delay) = send.retry_after() {
+            return format!("{text}; Retry-After: {}", delay.as_secs());
+        }
         return text;
     }
     err.to_string()
@@ -430,6 +433,25 @@ pub async fn msgraph_get_profile(token: String) -> Result<GraphProfile, String> 
         })
     })
     .await
+}
+
+pub async fn translate_ews_ids(token: String, ids: Vec<String>) -> Result<serde_json::Value, String> {
+    if ids.is_empty() || ids.len() > 1000 {
+        return Err("Exchange ID translation requires 1–1000 items".into());
+    }
+    let response = reqwest::Client::new()
+        .post("https://graph.microsoft.com/v1.0/me/translateExchangeIds")
+        .timeout(std::time::Duration::from_secs(30))
+        .bearer_auth(token)
+        .json(&serde_json::json!({
+            "inputIds": ids,
+            "sourceIdType": "ewsId",
+            "targetIdType": "restId",
+        }))
+        .send().await.map_err(|error| error.to_string())?;
+    let response = response.error_for_status().map_err(|error| error.to_string())?;
+    let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    Ok(body["value"].clone())
 }
 
 pub async fn msgraph_list_folders(token: String) -> Result<Vec<GraphFolderDto>, String> {
