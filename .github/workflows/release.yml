@@ -104,6 +104,7 @@ jobs:
             npx electron-builder ${{ matrix.args }} --publish never -c.mac.type=distribution -c.mac.forceCodeSigning=true -c.dmg.sign=true
             echo "notarized=true" >> "$GITHUB_OUTPUT"
           else
+            unset CSC_LINK CSC_KEY_PASSWORD
             npx electron-builder ${{ matrix.args }} --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
             echo "notarized=false" >> "$GITHUB_OUTPUT"
           fi
