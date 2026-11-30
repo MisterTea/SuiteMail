@@ -36,7 +36,7 @@ import {
 } from "../threading/threadBuilder";
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { syncSidecarMetadata, syncBatchConversationLabelsToRemote } from "./metadataSidecarSync";
-import { syncSettingsForAccount } from "./settingsSidecarSync";
+import { syncFilterSettings, syncSettingsForAccount } from "./settingsSidecarSync";
 import { prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
 
 // ---------------------------------------------------------------------------
@@ -236,11 +236,6 @@ async function storeThreadsAndMessages(
   for (let i = 0; i < threadGroups.length; i += THREAD_BATCH_SIZE) {
     const batch = threadGroups.slice(i, i + THREAD_BATCH_SIZE);
     const previousCount = storedMessages.length;
-    const filterBatch = await prepareFilterBatch(accountId, config).catch((err) => {
-      console.warn("[imapSync] Deferring filters until metadata and rules refresh succeeds:", err);
-      return undefined;
-    });
-
     const threadsToFilter: { threadId: string; messages: ParsedMessage[] }[] = [];
 
     await withTransaction(async () => {
@@ -373,6 +368,10 @@ async function storeThreadsAndMessages(
 
     // Apply client-side filters & flush sidecar metadata OUTSIDE the SQLite transaction
     // so network/IMAP I/O never holds a DB write lock open.
+    const filterBatch = threadsToFilter.length > 0 ? await prepareFilterBatch(accountId, config).catch((err) => {
+      console.warn("[imapSync] Deferring filters until metadata and rules refresh succeeds:", err);
+      return undefined;
+    }) : undefined;
     if (filterBatch) {
       for (const { threadId, messages } of threadsToFilter) {
         try {
@@ -445,11 +444,15 @@ export async function imapInitialSync(
   }
 
   const config = buildImapConfig(account);
+  const settingsSync = syncSettingsForAccount(accountId).catch((err) => {
+    console.warn("[imapSync] Could not refresh settings during initial sync:", err);
+  });
 
   // Phase 1: List and sync folders
   onProgress?.({ phase: "folders", current: 0, total: 1 });
   const allFolders = await imapListFolders(config);
   const syncableFolders = getSyncableFolders(allFolders);
+  await settingsSync;
   await syncFoldersToLabels(accountId, syncableFolders);
   console.log(`[imapSync] Initial sync for account ${accountId}: ${syncableFolders.length} syncable folders`);
   onProgress?.({ phase: "folders", current: 1, total: 1 });
@@ -460,13 +463,6 @@ export async function imapInitialSync(
     await syncSidecarMetadata(accountId, config);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in initial sync:`, err);
-  }
-
-  // Sync settings and filters from the .settings sidecar folder
-  try {
-    await syncSettingsForAccount(accountId);
-  } catch (err) {
-    console.warn(`[imapSync] Note on syncing settings sidecar in initial sync:`, err);
   }
 
   // ---------------------------------------------------------------------------
@@ -761,10 +757,6 @@ export async function imapInitialSync(
 
   for (let batchStart = 0; batchStart < threadGroups.length; batchStart += THREAD_BATCH_SIZE) {
     const batch = threadGroups.slice(batchStart, batchStart + THREAD_BATCH_SIZE);
-    const filterBatch = await prepareFilterBatch(accountId, config).catch((err) => {
-      console.warn("[imapSync] Deferring filters until metadata and rules refresh succeeds:", err);
-      return undefined;
-    });
 
     // Pre-check pending ops OUTSIDE the transaction to avoid nested DB issues
     const skippedThreadIds = new Set<string>();
@@ -839,6 +831,10 @@ export async function imapInitialSync(
     });
 
     // Apply client-side filters & flush sidecar metadata OUTSIDE the SQLite transaction
+    const filterBatch = threadIdsToFilter.length > 0 ? await prepareFilterBatch(accountId, config).catch((err) => {
+      console.warn("[imapSync] Deferring filters until metadata and rules refresh succeeds:", err);
+      return undefined;
+    }) : undefined;
     if (filterBatch) {
       for (const threadId of threadIdsToFilter) {
         try {
@@ -988,13 +984,21 @@ export async function imapDeltaSync(
   daysBack = 365,
   onMessagesSynced?: (total: number) => void,
   { inboxOnly = false }: { inboxOnly?: boolean } = {},
-): Promise<SyncResult> {
+): Promise<SyncResult & { recoveredFilters: boolean }> {
   const account = await getAccount(accountId);
   if (!account) {
     throw new Error(`Account ${accountId} not found`);
   }
 
   const config = buildImapConfig(account);
+  // Start the rules exchange while discovering mail. The fast path needs
+  // current filters even when the inbox has no new UIDs.
+  const settingsSync = (inboxOnly
+    ? syncFilterSettings(accountId, config, { email: account.email })
+    : syncSettingsForAccount(accountId)
+  ).catch((err) => {
+    console.warn("[imapSync] Could not refresh settings during delta sync:", err);
+  });
 
   // Get all folders we've synced before
   const syncStates = await getAllFolderSyncStates(accountId);
@@ -1006,6 +1010,7 @@ export async function imapDeltaSync(
     syncableFolders = [{ path, raw_path: path, name: "Inbox", delimiter: "/", special_use: "\\Inbox", exists: 0, unseen: 0 }];
   } else {
     syncableFolders = getSyncableFolders(await imapListFolders(config));
+    await settingsSync;
     await syncFoldersToLabels(accountId, syncableFolders);
   }
 
@@ -1014,13 +1019,6 @@ export async function imapDeltaSync(
     await syncSidecarMetadata(accountId, config);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in delta sync:`, err);
-  }
-
-  // Sync settings and filters from the .settings sidecar folder
-  if (!inboxOnly) try {
-    await syncSettingsForAccount(accountId);
-  } catch (err) {
-    console.warn(`[imapSync] Note on syncing settings sidecar in delta sync:`, err);
   }
 
   const syncStateMap = new Map(syncStates.map((s) => [s.folder_path, s]));
@@ -1253,12 +1251,16 @@ export async function imapDeltaSync(
     throw new Error(`All folders failed to sync: ${deltaFolderErrors[0]}`);
   }
 
-  if (!inboxOnly) await retryUnfilteredEmails(accountId, config);
+  if (inboxOnly) await settingsSync;
+  const recoveredFilters = await retryUnfilteredEmails(accountId, config).catch((err) => {
+    console.warn("[imapSync] Could not retry pending filters:", err);
+    return false;
+  });
 
   if (allThreadable.length === 0) {
     for (const checkpoint of checkpoints) await upsertFolderSyncState(checkpoint);
     await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
-    return { messages: [] };
+    return { messages: [], recoveredFilters };
   }
 
   // Build RFC Message-ID → labels map for cross-folder label merging
@@ -1299,5 +1301,5 @@ export async function imapDeltaSync(
     .then(({ indexBatchForAccount }) => indexBatchForAccount(accountId, 50))
     .catch((err) => console.error("Embedding indexing error:", err));
 
-  return { messages: storedMessages };
+  return { messages: storedMessages, recoveredFilters };
 }

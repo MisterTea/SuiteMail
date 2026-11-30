@@ -71,7 +71,11 @@ vi.mock("../db/connection", () => ({
 vi.mock("../filters/filterEngine", () => ({
   addEmail: vi.fn().mockResolvedValue({ filtered: true }),
   prepareFilterBatch: vi.fn(async () => (await import("../filters/filterEngine")).addEmail.bind(null, "acc-1")),
-  retryUnfilteredEmails: vi.fn().mockResolvedValue(undefined),
+  retryUnfilteredEmails: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("./settingsSidecarSync", () => ({
+  syncFilterSettings: vi.fn().mockResolvedValue(null),
+  syncSettingsForAccount: vi.fn().mockResolvedValue({ general: false, filters: false }),
 }));
 vi.mock("./metadataSidecarSync", () => ({
   syncSidecarMetadata: vi.fn().mockResolvedValue(0),
@@ -107,8 +111,9 @@ import { setConversationMetadataLabels } from "../crdt/metadataCrdt";
 import { upsertAttachment } from "../db/attachments";
 import { getAllFolderSyncStates } from "../db/folderSyncState";
 import { getPendingOpsForResource } from "../db/pendingOperations";
-import { addEmail, prepareFilterBatch } from "../filters/filterEngine";
+import { addEmail, prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
 import { syncBatchConversationLabelsToRemote } from "./metadataSidecarSync";
+import { syncFilterSettings, syncSettingsForAccount } from "./settingsSidecarSync";
 
 describe("imapMessageToParsedMessage", () => {
   it("converts basic IMAP message to ParsedMessage format", () => {
@@ -448,6 +453,7 @@ describe("imapInitialSync", () => {
     expect(mockUpsertMessage).toHaveBeenCalled();
     expect(mockUpsertThread).toHaveBeenCalled();
     expect(addEmail).not.toHaveBeenCalled();
+    expect(syncSettingsForAccount).toHaveBeenCalledBefore(imapListFolders);
   });
 
   it("handles empty folders gracefully", async () => {
@@ -993,6 +999,22 @@ describe("conversation labels and metadata during import", () => {
     for (const msg of result.messages) {
       expect(msg.labelIds).toEqual([]);
     }
+  });
+
+  it("refreshes filters and retries deferred mail on fast sync with no new inbox messages", async () => {
+    vi.mocked(getAllFolderSyncStates).mockResolvedValue([
+      { account_id: "acc-1", folder_path: "INBOX", uidvalidity: 1, last_uid: 10, modseq: null, last_sync_at: 0 },
+    ]);
+    vi.mocked(imapDeltaCheck).mockResolvedValue([
+      { folder: "INBOX", new_uids: [], uidvalidity: 1, uidvalidity_changed: false },
+    ]);
+    vi.mocked(retryUnfilteredEmails).mockResolvedValueOnce(true);
+
+    const result = await imapDeltaSync("acc-1", 365, undefined, { inboxOnly: true });
+
+    expect(syncFilterSettings).toHaveBeenCalledBefore(imapDeltaCheck);
+    expect(retryUnfilteredEmails).toHaveBeenCalledWith("acc-1", expect.anything());
+    expect(result).toMatchObject({ messages: [], recoveredFilters: true });
   });
 
   it("delta sync passes since_date in DeltaCheckRequest, filters out older messages, and runs filterBatch outside withTransaction", async () => {

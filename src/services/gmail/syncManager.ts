@@ -375,7 +375,7 @@ async function drainMailboxChanges(): Promise<void> {
         if (account.auth_method === "oauth2") await ensureFreshToken(account);
         const days = parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365;
         const result = await imapDeltaSync(id, days, undefined, { inboxOnly: true });
-        changed = result.messages.length > 0;
+        changed = result.messages.length > 0 || result.recoveredFilters;
       } else if (account.provider === "msgraph") {
         const result = await syncGraphAccount(id, undefined, undefined, { deltaOnly: true });
         complete = result?.complete ?? false;

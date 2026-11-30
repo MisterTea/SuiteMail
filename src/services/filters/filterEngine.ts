@@ -197,8 +197,8 @@ export async function prepareFilterBatch(
   accountId: string,
   config: ImapConfig,
 ): Promise<PreparedFilterBatch> {
-  await syncFilterSettings(accountId, config, { strict: true });
   await ensureMetadataDownloadedForEmail(accountId, config);
+  await syncFilterSettings(accountId, config, { strict: true });
   const account = await getAccount(accountId);
   const pendingPayloads: SidecarPayload[] = [];
 
@@ -262,8 +262,8 @@ export async function addEmail(
   const account = config ? undefined : await getAccount(accountId);
   const imapConfig = config ?? (account?.provider === "imap" ? buildImapConfig(account) : undefined);
   if (imapConfig) {
-    await syncFilterSettings(accountId, imapConfig, { strict: true });
     await ensureMetadataDownloadedForEmail(accountId, imapConfig, threadId);
+    await syncFilterSettings(accountId, imapConfig, { strict: true });
   }
   return addEmailLocally(accountId, threadId, messageOrMessages, imapConfig, options);
 }
@@ -530,13 +530,14 @@ export async function applyFilterActionsToThreads(
 }
 
 /** Retry persisted unfinished work even when the provider has no new messages. */
-export async function retryUnfilteredEmails(accountId: string, config: ImapConfig): Promise<void> {
+export async function retryUnfilteredEmails(accountId: string, config: ImapConfig): Promise<boolean> {
   const db = await getDb();
   const threads = await db.select<{ id: string }[]>(
     `SELECT t.id FROM threads t WHERE t.account_id = $1 AND t.is_filtered = 0
      AND EXISTS (SELECT 1 FROM messages m WHERE m.account_id = t.account_id AND m.thread_id = t.id)`,
     [accountId],
   );
+  let recovered = false;
   for (let i = 0; i < threads.length; i += 100) {
     const filter = await prepareFilterBatch(accountId, config);
     for (const { id } of threads.slice(i, i + 100)) {
@@ -558,8 +559,12 @@ export async function retryUnfilteredEmails(accountId: string, config: ImapConfi
           authResults: m.auth_results,
         };
       }));
-      if (messages.length > 0) await filter(id, messages);
+      if (messages.length > 0) {
+        const { filtered } = await filter(id, messages);
+        recovered ||= filtered;
+      }
     }
     await filter.flush();
   }
+  return recovered;
 }

@@ -453,7 +453,7 @@ describe("downloadEmail", () => {
     vi.mocked(syncFilterSettings).mockRejectedValueOnce(new Error("rules unavailable"));
     await expect(prepareFilterBatch("acc-1", testImapConfig)).rejects.toThrow("rules unavailable");
     expect(mockFilters).not.toHaveBeenCalled();
-    expect(mockEnsureMetadataDownloadedForEmail).not.toHaveBeenCalled();
+    expect(mockEnsureMetadataDownloadedForEmail).toHaveBeenCalledBefore(syncFilterSettings);
   });
 
   it("retries saved unfiltered mail without requiring newly downloaded mail", async () => {
@@ -468,7 +468,7 @@ describe("downloadEmail", () => {
     } as any]);
     const opsSpy = vi.spyOn(operations, "getPendingOpsForResource").mockResolvedValue([]);
     try {
-      await retryUnfilteredEmails("acc-1", testImapConfig);
+      await expect(retryUnfilteredEmails("acc-1", testImapConfig)).resolves.toBe(true);
       expect(messagesSpy).toHaveBeenCalledWith("acc-1", "saved-thread");
       expect(await isEmailFiltered("acc-1", "saved-thread")).toBe(true);
       expect(mockPushSidecarMetadata).toHaveBeenCalled();
