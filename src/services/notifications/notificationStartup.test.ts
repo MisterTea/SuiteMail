@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   getPlatform: vi.fn(),
   registerPlugin: vi.fn(),
   showNotification: vi.fn(),
+  claimGmailArrival: vi.fn(),
   addMailNotificationListener: vi.fn(),
   getSetting: vi.fn(),
   checkPermissions: vi.fn(),
@@ -43,6 +44,7 @@ beforeEach(() => {
   mocks.getPlatform.mockReturnValue("android");
   mocks.registerPlugin.mockReturnValue({
     showNotification: mocks.showNotification,
+    claimGmailArrival: mocks.claimGmailArrival,
     addListener: mocks.addMailNotificationListener,
   });
   mocks.showNotification.mockResolvedValue(undefined);
@@ -129,6 +131,28 @@ describe("Android new mail notifications", () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it("excludes Gmail arrivals already claimed by the background worker from the foreground batch", async () => {
+    const claimedIds = new Set(["background-message"]);
+    mocks.claimGmailArrival.mockImplementation(async ({ messageId }: { messageId: string }) => {
+      if (claimedIds.has(messageId)) return { claimed: false };
+      claimedIds.add(messageId);
+      return { claimed: true };
+    });
+    const { queueNewEmailNotification } = await import("./notificationManager");
+
+    queueNewEmailNotification("Alice", "Already alerted", "thread-1", "account-1", undefined, "", undefined, "background-message");
+    queueNewEmailNotification("Alice", "New reply", "thread-1", "account-1", undefined, "", undefined, "reply-message");
+    queueNewEmailNotification("Alice", "New reply", "thread-1", "account-1", undefined, "", undefined, "reply-message");
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(mocks.claimGmailArrival).toHaveBeenCalledTimes(3);
+    expect(mocks.claimGmailArrival).toHaveBeenCalledWith({ accountId: "account-1", messageId: "background-message" });
+    expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      title: "Alice",
+      body: "New reply",
+    }));
+  });
 
   it("includes the inbox summary, email timestamp, and thread context", async () => {
     mocks.summarizeInboxThread.mockResolvedValue("Christian asks to meet on Tuesday.");

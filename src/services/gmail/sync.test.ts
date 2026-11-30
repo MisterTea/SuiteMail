@@ -159,6 +159,7 @@ describe("deltaSync notifications", () => {
       "sender@example.com",
       "snippet",
       "2024-01-01T00:00:00Z",
+      "msg-thread-1",
     );
   });
 

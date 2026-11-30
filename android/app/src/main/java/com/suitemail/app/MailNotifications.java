@@ -44,6 +44,9 @@ final class MailNotifications {
     private static final int MAX_SMART_REPLIES = 3;
     private static final int MAX_SMART_REPLY_LENGTH = 200;
     private static final int MAX_PENDING_ACTIONS = 50;
+    private static final String GMAIL_NOTIFIED_IDS = "gmail_notified_message_ids:";
+    private static final String LEGACY_NOTIFIED_IDS = "notified_message_ids";
+    private static final int MAX_GMAIL_NOTIFIED_IDS = 200;
 
     static final int SLOT_OPEN = 0;
     static final int SLOT_ARCHIVE = 1;
@@ -192,6 +195,28 @@ final class MailNotifications {
                 == PackageManager.PERMISSION_GRANTED;
         }
         return true;
+    }
+
+    // The worker and Capacitor bridge run in the same process. Keep the lookup and write under one lock.
+    static synchronized boolean claimGmailArrival(Context context, String accountId, String messageId) {
+        if (accountId.isEmpty() || messageId.isEmpty()) return false;
+
+        SharedPreferences prefs = BackgroundMailScheduler.prefs(context);
+        String key = GMAIL_NOTIFIED_IDS + accountId;
+        JSONArray claimed = readArray(prefs, key);
+        if (containsMessage(claimed, messageId)
+            || containsMessage(readArray(prefs, LEGACY_NOTIFIED_IDS), messageId)) return false;
+
+        claimed.put(messageId);
+        while (claimed.length() > MAX_GMAIL_NOTIFIED_IDS) claimed.remove(0);
+        return prefs.edit().putString(key, claimed.toString()).commit();
+    }
+
+    private static boolean containsMessage(JSONArray ids, String messageId) {
+        for (int i = 0; i < ids.length(); i++) {
+            if (messageId.equals(ids.optString(i))) return true;
+        }
+        return false;
     }
 
     static void show(
@@ -397,7 +422,7 @@ final class MailNotifications {
         }
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONArray queue = readQueue(prefs);
+        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
         queue.put(payload);
         while (queue.length() > MAX_PENDING_ACTIONS) {
             queue.remove(0);
@@ -408,7 +433,7 @@ final class MailNotifications {
 
     static synchronized JSArray readPendingActions(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONArray queue = readQueue(prefs);
+        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
         JSArray result = new JSArray();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject item = queue.optJSONObject(i);
@@ -423,7 +448,7 @@ final class MailNotifications {
     static synchronized void acknowledgePendingAction(Context context, String actionId) {
         if (actionId == null || actionId.isEmpty()) return;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONArray queue = readQueue(prefs);
+        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
         JSONArray updated = new JSONArray();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject item = queue.optJSONObject(i);
@@ -434,8 +459,8 @@ final class MailNotifications {
         prefs.edit().putString(PREFS_PENDING_KEY, updated.toString()).commit();
     }
 
-    private static JSONArray readQueue(SharedPreferences prefs) {
-        String raw = prefs.getString(PREFS_PENDING_KEY, "[]");
+    private static JSONArray readArray(SharedPreferences prefs, String key) {
+        String raw = prefs.getString(key, "[]");
         try {
             return new JSONArray(raw);
         } catch (Exception ignored) {

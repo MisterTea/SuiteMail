@@ -102,6 +102,13 @@ public class SuiteMailPlugin extends Plugin {
         }
     }
 
+    @PluginMethod public void claimGmailArrival(PluginCall call) {
+        boolean claimed = MailNotifications.canPost(getContext()) && MailNotifications.claimGmailArrival(
+            getContext(), call.getString("accountId", ""), call.getString("messageId", "")
+        );
+        call.resolve(new JSObject().put("claimed", claimed));
+    }
+
     @PluginMethod public void showNotification(PluginCall call) {
         int id = call.getInt("id", (int) (System.currentTimeMillis() % 1_000_000_000L));
         String title = call.getString("title", "SuiteMail");

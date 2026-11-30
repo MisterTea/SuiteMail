@@ -628,6 +628,7 @@ export async function deltaSync(
               fromAddr,
               parsed.snippet,
               parsed.date,
+              parsed.id,
             );
           }
         }

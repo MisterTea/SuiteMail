@@ -158,8 +158,6 @@ public class BackgroundMailWorker extends Worker {
             this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;
         }
     }
-    private static final String PREFS_NOTIFIED_IDS="notified_message_ids";
-    private static final int MAX_NOTIFIED_IDS=200;
     private static final int MAX_INDIVIDUAL_NOTIFICATIONS=3;
 
     static String[] parseSender(String fromHeader){
@@ -225,21 +223,6 @@ public class BackgroundMailWorker extends Worker {
         return new NotifiableMessage(messageId,threadId,sender[0],sender[1],subject.isEmpty()?"(No subject)":subject,snippet,timestampMs);
     }
 
-    private Set<String> loadNotifiedIds(){
-        Set<String> ids=new LinkedHashSet<>();
-        try{
-            JSONArray array=new JSONArray(prefs.getString(PREFS_NOTIFIED_IDS,"[]"));
-            for(int i=0;i<array.length();i++){String id=array.optString(i,"");if(!id.isEmpty())ids.add(id);}
-        }catch(Exception ignored){}
-        return ids;
-    }
-
-    private void saveNotifiedIds(Set<String> ids){
-        List<String> list=new ArrayList<>(ids);
-        if(list.size()>MAX_NOTIFIED_IDS)list=list.subList(list.size()-MAX_NOTIFIED_IDS,list.size());
-        prefs.edit().putString(PREFS_NOTIFIED_IDS,new JSONArray(list).toString()).commit();
-    }
-
     private boolean shouldNotifyForAccount(String accountId,String fromAddress){
         if(!MailNotifications.canPost(context))return false;
         try{
@@ -268,17 +251,15 @@ public class BackgroundMailWorker extends Worker {
         return true;
     }
 
-    private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals){
-        notifyNewMessages(accountId, accountEmail, arrivals, null);
-    }
-
     private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals,String provider){
         if(arrivals.isEmpty() || !MailNotifications.canPost(context))return;
-        Set<String> notified=loadNotifiedIds();
         List<NotifiableMessage> fresh=new ArrayList<>();
         for(NotifiableMessage item:arrivals){
             if(!shouldNotifyForAccount(accountId,item.fromAddress))continue;
-            if (provider == null ? notified.contains(item.messageId) : !claimNotification(accountId, provider, item.messageId)) continue;
+            boolean claimed = "gmail_api".equals(provider)
+                ? MailNotifications.claimGmailArrival(context, accountId, item.messageId)
+                : claimNotification(accountId, provider, item.messageId);
+            if (!claimed) continue;
             fresh.add(item);
         }
         if(fresh.isEmpty())return;
@@ -294,20 +275,17 @@ public class BackgroundMailWorker extends Worker {
                 extra.put("subject",item.subject);
                 int notifId=Math.abs((accountId+":"+item.messageId).hashCode()&0x1fffffff);
                 MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,group,accountEmail,extra,null);
-                notified.add(item.messageId);
             }
         }else{
             long newest=-1L;
             for(NotifiableMessage item:fresh){
                 if(item.timestampMs>newest)newest=item.timestampMs;
-                notified.add(item.messageId);
             }
             JSObject extra=new JSObject();
             extra.put("accountId",accountId);
             int notifId=Math.abs((accountId+":batch").hashCode()&0x1fffffff);
             MailNotifications.show(context,notifId,accountEmail,fresh.size()+" new emails",null,newest,group,accountEmail,extra,null);
         }
-        saveNotifiedIds(notified);
     }
 
     private boolean claimNotification(String accountId, String provider, String messageId) {
@@ -412,7 +390,7 @@ public class BackgroundMailWorker extends Worker {
             }
             return false;
         }finally{
-            notifyNewMessages(id,accountEmail,arrivals);
+            notifyNewMessages(id, accountEmail, arrivals, "gmail_api");
         }
     }
     private static final String BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

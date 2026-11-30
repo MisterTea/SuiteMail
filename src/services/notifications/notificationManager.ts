@@ -79,14 +79,18 @@ interface MailNotificationsPlugin {
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
-let androidMailNotifications: MailNotificationsPlugin | null = null;
+interface AndroidMailNotificationsPlugin extends MailNotificationsPlugin {
+  claimGmailArrival(options: { accountId: string; messageId: string }): Promise<{ claimed: boolean }>;
+}
+
+let androidMailNotifications: AndroidMailNotificationsPlugin | null = null;
 let iosMailNotifications: MailNotificationsPlugin | null = null;
 
-function getAndroidMailNotifications(): MailNotificationsPlugin | null {
+function getAndroidMailNotifications(): AndroidMailNotificationsPlugin | null {
   if (Capacitor.getPlatform() !== "android") return null;
   if (!androidMailNotifications) {
     // Shared with platform/android.ts, which registers the same "SuiteMail" plugin.
-    androidMailNotifications = registerPluginOnce<MailNotificationsPlugin>("SuiteMail");
+    androidMailNotifications = registerPluginOnce<AndroidMailNotificationsPlugin>("SuiteMail");
   }
   return androidMailNotifications;
 }
@@ -448,6 +452,7 @@ export function queueNewEmailNotification(
   fromAddress?: string,
   snippet = "",
   timestamp?: number | string | Date,
+  gmailMessageId?: string,
 ): void {
   if (!notificationsEnabled) return;
 
@@ -473,6 +478,11 @@ export function queueNewEmailNotification(
         }
       }
       if (!notificationsEnabled) return;
+
+      if (accountId && gmailMessageId) {
+        const android = getAndroidMailNotifications();
+        if (android && !(await android.claimGmailArrival({ accountId, messageId: gmailMessageId })).claimed) return;
+      }
 
       const ctx = { threadId, accountId, fromAddress, subject };
       lastNotificationContext = ctx;
