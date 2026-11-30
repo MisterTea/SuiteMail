@@ -56,7 +56,10 @@
 	<array>
 		<string>fetch</string>
 		<string>processing</string>
+		<string>remote-notification</string>
 	</array>
+	<key>SuiteMailAPNsEnvironment</key>
+	<string>$(SUITEMAIL_APNS_ENVIRONMENT)</string>
 	<key>SuiteMailGoogleClientID</key>
 	<string>$(SUITEMAIL_GOOGLE_IOS_CLIENT_ID)</string>
 	<key>CFBundleURLTypes</key>

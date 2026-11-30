@@ -8,6 +8,8 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 @CapacitorPlugin(name="BackgroundMail")
 public class BackgroundMailPlugin extends Plugin {
@@ -28,6 +30,18 @@ public class BackgroundMailPlugin extends Plugin {
     }
     @PluginMethod public void configure(PluginCall call) {
         BackgroundMailScheduler.setEnabled(getContext(),call.getBoolean("enabled",true));status(call);
+    }
+    @PluginMethod public void pushToken(PluginCall call) {
+        if (FirebaseApp.getApps(getContext()).isEmpty()) {
+            call.reject("This Android build is missing Firebase configuration.");
+            return;
+        }
+        FirebaseMessaging.getInstance().getToken()
+            .addOnSuccessListener(token -> {
+                GmailPushRegistration.saveToken(getContext(), token);
+                call.resolve(new JSObject().put("token", token).put("platform", "android"));
+            })
+            .addOnFailureListener(error -> call.reject("Could not register this device for push.", error));
     }
     @PluginMethod public void status(PluginCall call) {
         SharedPreferences prefs=BackgroundMailScheduler.prefs(getContext());

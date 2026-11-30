@@ -12,6 +12,8 @@ interface IOSBridge {
   openUrl(options: { url: string }): Promise<void>;
   attachment(options: { filename: string; data: string; preview: boolean }): Promise<void>;
   authorizeGoogle(options: { email?: string }): Promise<{ email: string }>;
+  authorizePushIdentity(options: { email: string }): Promise<{ token: string; kind: "id-token" }>;
+  pushToken(): Promise<{ token: string; platform: "ios" | "ios-sandbox" }>;
   googleToken(options: { email: string; invalidToken?: string; remove?: boolean }): Promise<{ accessToken: string; expiresAt: number }>;
   googleRequest(options: { account: string; url: string; method?: string; headers: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   backgroundMail(options: { action: "discard"; account: string }): Promise<void>;

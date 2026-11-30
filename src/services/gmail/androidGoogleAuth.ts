@@ -10,9 +10,11 @@ interface GoogleAuthorization {
 }
 interface GoogleAccountsPlugin {
   authorize(options: {interactive: boolean; email?: string; invalidToken?: string}): Promise<GoogleAuthorization>;
+  authorizePushIdentity(options: {email: string}): Promise<{token: string; kind: "email-token"}>;
 }
 const google = registerPluginOnce<GoogleAccountsPlugin>("GoogleAccounts");
 export const isAndroidGoogle = () => Capacitor.getPlatform() === "android";
+export const authorizeAndroidPushIdentity = (email: string) => google.authorizePushIdentity({ email });
 
 export async function getAndroidGoogleToken(email: string, invalidToken?: string): Promise<{accessToken: string; expiresAt: number}> {
   const result = await google.authorize({interactive:false,email,invalidToken});

@@ -529,6 +529,7 @@ export default function App() {
         stopWatchers();
         return;
       }
+      void import("@/services/gmail/mobileGmailPush").then(push => push.maintainMobileGmailPush()).catch(() => {});
       if (firstState) void startWatchers();
       else onResume();
     };

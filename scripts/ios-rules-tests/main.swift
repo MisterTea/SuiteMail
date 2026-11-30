@@ -99,6 +99,10 @@ check(R.context(from: swiftInfo)?.fromAddress == "f@x", "cap_extra context")
 check(R.context(from: ["accountId": "a", "threadId": "t"])?.threadId == "t", "top-level context")
 check(R.context(from: ["accountId": "a"]) == nil, "digest/batch notifications have no thread")
 check(R.context(from: [:]) == nil, "empty")
+check(R.openContext(from: swiftInfo)?["fromAddress"] == "f@x", "tap reads cap_extra context")
+check(R.openContext(from: ["cap_extra": ["accountId": "second"]]) == ["accountId": "second"], "batch tap preserves mailbox")
+check(R.openContext(from: ["accountId": "second", "threadId": "t"]) == ["accountId": "second", "threadId": "t"], "tap reads top-level context")
+check(R.openContext(from: ["cap_extra": ["subject": "No target"]]) == nil, "tap requires a mailbox or thread")
 
 // Pending actions survive a JSON round trip (they live in a file across launches).
 let pending = PendingNotificationAction(id: "1", action: .markRead, accountId: "a", threadId: "t", fromAddress: nil, subject: "S",

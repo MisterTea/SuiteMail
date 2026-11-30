@@ -310,12 +310,10 @@ export async function initNotifications(): Promise<void> {
   const platform = Capacitor.getPlatform();
   if (platform === "android" || platform === "ios") {
     const { plugin: nativeNotifications } = await getNativeMailNotifications();
-    if (platform === "android" && nativeNotifications?.addListener) {
-      await nativeNotifications.addListener("mailNotificationOpened", (context) => {
-        openNotification(context);
-      }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
-    }
     if (nativeNotifications?.addListener) {
+      await nativeNotifications.addListener("mailNotificationOpened", (context) => {
+        void openNotification(context);
+      }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
       await nativeNotifications.addListener("mailNotificationAction", (event) => {
         void handleMailNotificationAction(event);
       }).catch((error) => console.warn("Could not listen for mail notification actions", error));
@@ -349,7 +347,7 @@ export async function initNotifications(): Promise<void> {
         });
         return;
       }
-      openNotification(context);
+      if (actionId !== "dismiss") void openNotification(context);
     }).catch((error) => console.warn("Could not listen for mail notification clicks", error));
   } else if (typeof window !== "undefined" && window.supermail?.isElectron) {
     window.supermail.on?.("supermail:mail-notification-opened", (context) => {

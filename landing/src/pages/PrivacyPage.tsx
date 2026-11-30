@@ -96,7 +96,7 @@ export function PrivacyPage() {
               </h2>
               <p>
                 SuiteMail is an open-source, local-first email client for Windows, macOS, Linux,
-                and Android. Your messages, attachments, search index, drafts, filters, labels,
+                Android, and iOS. Your messages, attachments, search index, drafts, filters, labels,
                 and cached AI outputs are stored locally in an SQLite database on your own
                 device. SuiteMail does not require creating a SuiteMail user account and does not
                 transmit your mailbox contents to any server operated by the SuiteMail project.
@@ -120,6 +120,14 @@ export function PrivacyPage() {
                 keeps them for 90 days.
               </p>
               <p className="mt-3">
+                <strong>Optional Gmail push on Android.</strong> When you enable Faster Gmail alerts,
+                the Cloudflare relay receives your Gmail address and a Google identity credential to verify
+                ownership. It stores a protected hash of the address, a device push token, and delivery status.
+                Google sends the relay mailbox-change events containing the address and a history ID. The relay
+                uses Firebase Cloud Messaging to wake SuiteMail so it can
+                check Gmail directly. Message contents and Gmail access credentials stay off the relay.
+              </p>
+              <p className="mt-3">
                 This static website is hosted on GitHub Pages. Standard web server access logs
                 (such as IP address and requested path) may be processed by GitHub in accordance
                 with GitHub’s own privacy statement. SuiteMail does not set tracking cookies or
@@ -139,8 +147,7 @@ export function PrivacyPage() {
               <p className="mt-3">
                 To keep labels, filters, and mail metadata synchronized across your desktop and
                 mobile devices, SuiteMail uses conflict-free replicated data types (CRDTs)
-                stored directly on your existing mail server. No additional third-party cloud
-                database is created or used.
+                stored directly on your existing mail server.
               </p>
             </section>
 
@@ -218,13 +225,11 @@ export function PrivacyPage() {
                 , including the Limited Use requirements.
               </p>
               <p className="mt-3">
-                All Gmail and Google Calendar data accessed through Google APIs is fetched directly
-                by the SuiteMail application running on your local device and stored only in your
-                local encrypted database. SuiteMail does not transfer or store Google user data on
-                any SuiteMail-operated server, does not sell or share Google user data for
-                advertising, and does not use data obtained through Google Workspace APIs to
-                develop, improve, or train generalized artificial intelligence (AI) or machine
-                learning (ML) models.
+                SuiteMail fetches Gmail messages and Google Calendar data directly from Google.
+                The optional mobile push relay processes only the routing and mailbox-change data
+                described above. SuiteMail does not sell or share Google user data for advertising,
+                and does not use data obtained through Google Workspace APIs to develop, improve,
+                or train generalized artificial intelligence (AI) or machine learning (ML) models.
               </p>
             </section>
 
@@ -237,6 +242,10 @@ export function PrivacyPage() {
                 account in SuiteMail or deleting the local SuiteMail application data directory
                 permanently removes all local copies, caches, embeddings, and encrypted tokens
                 from your device.
+              </p>
+              <p className="mt-3">
+                Turning off Faster Gmail alerts removes the phone’s registration when it can reach
+                the relay. Registrations expire after 30 days without renewal.
               </p>
             </section>
 

@@ -1,2 +1,4 @@
 CAPACITOR_DEBUG = false
+SUITEMAIL_APNS_ENVIRONMENT = production
+CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*] = $(SUITEMAIL_APNS_ENTITLEMENTS_FILE)
 #include? "Signing.local.xcconfig"

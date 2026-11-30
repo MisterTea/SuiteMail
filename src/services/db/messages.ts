@@ -41,6 +41,19 @@ export async function getMessagesForThread(
   );
 }
 
+export async function getThreadIdForImapMessage(
+  accountId: string,
+  folder: string,
+  uid: number,
+): Promise<string | undefined> {
+  const db = await getDb();
+  const [message] = await db.select<{ thread_id: string }[]>(
+    "SELECT thread_id FROM messages WHERE account_id = $1 AND imap_folder = $2 AND imap_uid = $3 LIMIT 1",
+    [accountId, folder, uid],
+  );
+  return message?.thread_id;
+}
+
 export async function upsertMessage(msg: {
   id: string;
   accountId: string;

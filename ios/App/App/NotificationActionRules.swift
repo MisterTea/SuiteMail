@@ -213,10 +213,19 @@ enum NotificationActionRules {
     // MARK: Notification payload
 
     /// The mail context stored by BackgroundMail and by Capacitor's LocalNotifications (`cap_extra`).
-    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, fromAddress: String?, subject: String?)? {
+    static func openContext(from userInfo: [AnyHashable: Any]) -> [String: String]? {
         let extra = userInfo["cap_extra"] as? [String: Any] ?? userInfo as? [String: Any] ?? [:]
-        guard let accountId = extra["accountId"] as? String, !accountId.isEmpty,
-              let threadId = extra["threadId"] as? String, !threadId.isEmpty else { return nil }
-        return (accountId, threadId, extra["fromAddress"] as? String, extra["subject"] as? String)
+        var context: [String: String] = [:]
+        for key in ["accountId", "threadId", "fromAddress", "subject"] {
+            if let value = extra[key] as? String, !value.isEmpty { context[key] = value }
+        }
+        guard context["accountId"] != nil || context["threadId"] != nil else { return nil }
+        return context
+    }
+
+    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, fromAddress: String?, subject: String?)? {
+        guard let extra = openContext(from: userInfo),
+              let accountId = extra["accountId"], let threadId = extra["threadId"] else { return nil }
+        return (accountId, threadId, extra["fromAddress"], extra["subject"])
     }
 }

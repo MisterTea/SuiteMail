@@ -8,6 +8,7 @@ import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
 import { AppleIntelligenceSettings } from "./AppleIntelligenceSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
+import { MobileGmailPushSettings } from "./MobileGmailPushSettings";
 import { exportDiagnosticLogs } from "@/services/diagnostics/diagnosticLogs";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { Capacitor } from "@capacitor/core";
@@ -377,6 +378,9 @@ export function SettingsPage() {
       removeClient(accountId);
       await deleteAccount(accountId);
       removeAccountFromStore(accountId);
+      if (Capacitor.getPlatform() === "android" || Capacitor.getPlatform() === "ios") {
+        void import("@/services/gmail/mobileGmailPush").then(push => push.setGmailPushEnabled(accountId, false)).catch(() => {});
+      }
     },
     [removeAccountFromStore],
   );
@@ -1044,6 +1048,7 @@ export function SettingsPage() {
                 <>
                   <SandboxAccountSettings />
                   <AndroidBackgroundSyncSettings />
+                  <MobileGmailPushSettings accounts={accounts} />
 
                   {accounts.some((a) => a.provider === "caldav") && (
                     <Section title="Calendar Accounts">

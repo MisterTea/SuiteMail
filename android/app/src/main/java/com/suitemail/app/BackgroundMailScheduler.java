@@ -11,6 +11,7 @@ public final class BackgroundMailScheduler {
     static final String BACKFILL_NAME = "suitemail-gmail-backfill";
     static final String BACKFILL_TAG = "suitemail-gmail-backfill";
     static final int INTERVAL_MINUTES = 15;
+    static final String PUSH_ONLY = "gmail_push_only";
     static volatile boolean foreground = false;
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("background_mail", Context.MODE_PRIVATE);
@@ -25,6 +26,14 @@ public final class BackgroundMailScheduler {
             .setInitialDelay(INTERVAL_MINUTES, TimeUnit.MINUTES).setConstraints(constraints())
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).addTag(TAG).build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, work);
+    }
+    static void schedulePush(Context context) {
+        if (foreground || !enabled(context)) return;
+        OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(BackgroundMailWorker.class)
+            .setInputData(new Data.Builder().putBoolean(PUSH_ONLY, true).build())
+            .setConstraints(constraints()).setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).addTag(TAG).build();
+        // One wake-up drains Gmail history for every opted-in account, including collapsed push messages.
+        WorkManager.getInstance(context).enqueueUniqueWork("suitemail-gmail-push", ExistingWorkPolicy.KEEP, work);
     }
     static final String SCHEDULED_SEND = "suitemail-scheduled-send";
     /** Scheduled mail must go out even when background sync is off or the battery is low, so it has its own job. */

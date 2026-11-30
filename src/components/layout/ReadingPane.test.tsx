@@ -6,10 +6,12 @@ const mocks = vi.hoisted(() => ({
   getThreadById: vi.fn(),
   ensureThreadAvailable: vi.fn(),
   filterStoredThread: vi.fn(),
+  getThreadIdForImapMessage: vi.fn(),
 }));
 
 vi.mock("@/hooks/useRouteNavigation", () => ({ useSelectedThreadId: () => mocks.selectedThreadId }));
 vi.mock("@/services/db/threads", () => ({ getThreadById: mocks.getThreadById, getThreadLabelIds: async () => ["INBOX"] }));
+vi.mock("@/services/db/messages", () => ({ getThreadIdForImapMessage: mocks.getThreadIdForImapMessage }));
 vi.mock("@/services/threadAvailability", () => ({ ensureThreadAvailable: mocks.ensureThreadAvailable }));
 vi.mock("@/services/gmail/sync", () => ({ filterStoredThread: mocks.filterStoredThread }));
 vi.mock("@/router/navigate", () => ({ navigateToLabel: vi.fn() }));
@@ -18,6 +20,7 @@ vi.mock("../email/ThreadViewLoader", () => ({ ThreadViewLoader: ({ thread }: { t
 import { ReadingPane } from "./ReadingPane";
 import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
+import { mapDbThread } from "@/services/db/mapThread";
 
 const row = (filtered: number) => ({
   id: "t1", account_id: "a1", subject: "Hello", snippet: "hi", last_message_at: 1, message_count: 1, is_read: 0, is_starred: 0,
@@ -59,6 +62,31 @@ describe("ReadingPane deep links", () => {
     render(<ReadingPane />);
     expect(await screen.findByTestId("thread-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("thread-view")).toBeNull();
+  });
+
+  it("waits for messages in the receiving mailbox even when the previous mailbox has the same thread ID", async () => {
+    mocks.selectedThreadId = "t1";
+    useThreadStore.getState().setThreads([await mapDbThread({ ...row(1), account_id: "other-mailbox" })]);
+    mocks.getThreadById.mockResolvedValue({ ...row(1), latest_message_id: null });
+    mocks.ensureThreadAvailable.mockReturnValue(new Promise(() => {}));
+    render(<ReadingPane />);
+    expect(await screen.findByTestId("thread-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-view")).toBeNull();
+    expect(mocks.getThreadById).toHaveBeenCalledWith("a1", "t1");
+
+    mocks.getThreadById.mockResolvedValue({ ...row(1), latest_message_id: "m1" });
+    await act(async () => { window.dispatchEvent(new Event("suitemail-sync-progress")); });
+    expect(await screen.findByTestId("thread-view")).toHaveTextContent("t1");
+  });
+
+  it("opens the conversation for an Android IMAP notification", async () => {
+    mocks.selectedThreadId = "imap:INBOX:42";
+    mocks.getThreadIdForImapMessage.mockResolvedValue("t1");
+    mocks.getThreadById.mockResolvedValueOnce(undefined).mockResolvedValueOnce(row(1));
+    render(<ReadingPane />);
+
+    expect(await screen.findByTestId("thread-view")).toHaveTextContent("t1");
+    expect(mocks.getThreadIdForImapMessage).toHaveBeenCalledWith("a1", "INBOX", 42);
   });
 
   it("shows the thread right away, and filters it, when it is stored but not filtered", async () => {

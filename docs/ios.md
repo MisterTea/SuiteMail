@@ -85,7 +85,7 @@ The raw command is `log stream --style compact --predicate 'subsystem == "com.su
 
 ## Notification taps
 
-Every tap on a mail notification reaches the web layer as `localNotificationActionPerformed` and ends in `openNotification` (`src/services/notifications/notificationManager.ts`). It waits for app startup (database and router), then opens the thread. A thread the app hasn't stored yet (the notification came from native background code, or the metadata-first sync hasn't filtered it) shows a loading state in the reading pane while `ensureThreadAvailable` fetches just that thread through the normal sync pipeline. After about 25 seconds it shows "Couldn’t load this message" with Retry and Go to inbox; a thread deleted on the server shows "This message is no longer available". The log category is `notifications`.
+The native notification handler retains the `mailNotificationOpened` event until the web layer is listening. `openNotification` (`src/services/notifications/notificationManager.ts`) waits for the database and router, switches to the receiving mailbox, and opens the thread. Grouped notifications open that mailbox’s inbox. If the app needs to fetch the thread, the reading pane shows a loading state while `ensureThreadAvailable` fetches it through the normal sync pipeline. After about 25 seconds it offers **Retry** and **Go to inbox**. A thread deleted on the server shows "This message is no longer available". The log category is `notifications`.
 
 To exercise this without tapping a banner, a debug build accepts a launch argument that delivers the same event as a real tap, including on a cold launch:
 

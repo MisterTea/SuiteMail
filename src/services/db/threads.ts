@@ -19,6 +19,7 @@ export interface DbThread {
   from_address: string | null;
   to_addresses?: string | null;
   is_filtered?: number;
+  latest_message_id?: string | null;
 }
 
 export async function getThreadsForAccount(
@@ -180,7 +181,7 @@ export async function getThreadById(
     ? "WHERE t.account_id = $1 AND t.id = $2 AND t.is_filtered = 1"
     : "WHERE t.account_id = $1 AND t.id = $2";
   const rows = await db.select<DbThread[]>(
-    `SELECT t.*, m.from_name, m.from_address FROM threads t
+    `SELECT t.*, m.from_name, m.from_address, m.id AS latest_message_id FROM threads t
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
      ${whereClause}

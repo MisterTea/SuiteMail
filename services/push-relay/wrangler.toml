@@ -1,0 +1,40 @@
+name = "suitemail-push-relay"
+main = "worker.js"
+compatibility_date = "2026-11-24"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+GMAIL_TOPIC = "projects/suiteleaf/topics/suitemail-mailbox-changes"
+PUBSUB_SUBSCRIPTION = "projects/suiteleaf/subscriptions/suitemail-push-relay"
+PUBSUB_AUDIENCE = "https://suitemail-push-relay.jgmath2000.workers.dev/v1/pubsub"
+PUBSUB_SERVICE_ACCOUNT = "suitemail-pubsub-push@suiteleaf.iam.gserviceaccount.com"
+FCM_PROJECT = "suiteleaf"
+APNS_TOPIC = "com.suitemail.app"
+
+[triggers]
+crons = ["32 3 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "suitemail-push-relay"
+database_id = "67c8d5ae-3bea-4e1e-ab9e-2e7707ff238f"
+
+[[queues.producers]]
+binding = "MAILBOX_CHANGES"
+queue = "suitemail-push-relay"
+
+[[queues.consumers]]
+queue = "suitemail-push-relay"
+max_batch_size = 5
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 30
+
+[[ratelimits]]
+name = "REGISTER_LIMITER"
+namespace_id = "741572"
+simple = { limit = 30, period = 60 }

@@ -1,17 +1,11 @@
 import { getAccount } from "./db/accounts";
-import { getThreadById } from "./db/threads";
+import { getThreadForReading } from "./db/threadForReading";
 
 /**
  * "ready": the thread is stored locally and visible. "gone": the server no longer has it
  * (deleted, or the account's sync completed without it appearing).
  */
 export type ThreadAvailability = "ready" | "gone";
-
-async function storedThread(accountId: string, threadId: string): Promise<"visible" | "unfiltered" | "missing"> {
-  const row = await getThreadById(accountId, threadId);
-  if (!row) return "missing";
-  return row.is_filtered ? "visible" : "unfiltered";
-}
 
 /** Make a stored but never-filtered thread show in mail lists. Best effort: the thread itself is readable regardless. */
 async function makeVisible(accountId: string, threadId: string): Promise<void> {
@@ -34,11 +28,12 @@ async function makeVisible(accountId: string, threadId: string): Promise<void> {
  * Throws when the fetch fails (offline, auth, quota) so the caller can offer a retry.
  */
 export async function ensureThreadAvailable(accountId: string, threadId: string): Promise<ThreadAvailability> {
-  const initial = await storedThread(accountId, threadId);
-  if (initial === "visible") return "ready";
-  if (initial === "unfiltered") {
-    console.info(`[notifications] Thread ${threadId} was stored but not filtered; filtering it now`);
-    await makeVisible(accountId, threadId);
+  const initial = await getThreadForReading(accountId, threadId);
+  if (initial) {
+    if (!initial.is_filtered) {
+      console.info(`[notifications] Thread ${threadId} was stored but not filtered; filtering it now`);
+      await makeVisible(accountId, initial.id);
+    }
     return "ready";
   }
   console.info(`[notifications] Thread ${threadId} is not stored yet; fetching it`);
@@ -61,12 +56,12 @@ export async function ensureThreadAvailable(accountId: string, threadId: string)
     await triggerSync([accountId]);
   }
 
-  const after = await storedThread(accountId, threadId);
-  if (after === "missing") {
+  const after = await getThreadForReading(accountId, threadId);
+  if (!after) {
     console.info(`[notifications] Thread ${threadId} still not stored after fetching (${Date.now() - startedAt}ms)`);
     return "gone";
   }
-  if (after === "unfiltered") await makeVisible(accountId, threadId);
+  if (!after.is_filtered) await makeVisible(accountId, after.id);
   console.info(`[notifications] Thread ${threadId} stored and visible (${Date.now() - startedAt}ms)`);
   return "ready";
 }

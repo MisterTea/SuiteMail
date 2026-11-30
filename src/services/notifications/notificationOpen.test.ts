@@ -27,13 +27,14 @@ vi.mock("../backgroundCheckers", () => ({ createBackgroundChecker: () => ({ star
 vi.mock("../../router/navigate", () => ({ navigateToLabel: mocks.navigateToLabel }));
 
 const ACCOUNT = { id: "a1", email: "me@example.com", displayName: null, avatarUrl: null, isActive: true, provider: "gmail_api" };
+const OTHER_ACCOUNT = { ...ACCOUNT, id: "a2", email: "other@example.com" };
 const context = { accountId: "a1", threadId: "t1", subject: "Lunch?", fromAddress: "friend@example.com" };
 
 async function setup(platform: "android" | "ios") {
   vi.resetModules();
   mocks.getPlatform.mockReturnValue(platform);
   const { useAccountStore } = await import("@/stores/accountStore");
-  useAccountStore.setState({ accounts: [ACCOUNT], activeAccountId: null });
+  useAccountStore.setState({ accounts: [ACCOUNT, OTHER_ACCOUNT], activeAccountId: OTHER_ACCOUNT.id });
   const appReady = await import("../appReady");
   const manager = await import("./notificationManager");
   const hints = await import("./openHints");
@@ -44,7 +45,7 @@ async function setup(platform: "android" | "ios") {
 function localNotificationListener() {
   return mocks.addListener.mock.calls.find(([name]) => name === "localNotificationActionPerformed")![1] as (event: unknown) => void;
 }
-function androidIntentListener() {
+function nativeOpenListener() {
   return mocks.addMailNotificationListener.mock.calls.find(([name]) => name === "mailNotificationOpened")![1] as (ctx: unknown) => void;
 }
 
@@ -59,13 +60,36 @@ beforeEach(() => {
 describe("opening a notification", () => {
   it("Android: a tap delivered during cold start waits for app startup before navigating", async () => {
     const { appReady, useAccountStore } = await setup("android");
-    androidIntentListener()(context);
+    nativeOpenListener()(context);
     await Promise.resolve();
     expect(mocks.navigateToLabel).not.toHaveBeenCalled();
 
     appReady.markAppReady();
     await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" }));
     expect(useAccountStore.getState().activeAccountId).toBe("a1");
+  });
+
+  it("iOS: a cold-start tap switches mailboxes before requesting the thread", async () => {
+    const { appReady, useAccountStore, hints } = await setup("ios");
+    mocks.navigateToLabel.mockImplementation(() => {
+      expect(useAccountStore.getState().activeAccountId).toBe(ACCOUNT.id);
+    });
+    nativeOpenListener()(context);
+    await Promise.resolve();
+    expect(useAccountStore.getState().activeAccountId).toBe(OTHER_ACCOUNT.id);
+    expect(mocks.navigateToLabel).not.toHaveBeenCalled();
+
+    appReady.markAppReady();
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("all", { threadId: "t1" }));
+    expect(hints.getThreadHint(ACCOUNT.id, "t1")?.subject).toBe("Lunch?");
+  });
+
+  it("iOS: opens the receiving inbox for a grouped notification", async () => {
+    const { appReady, useAccountStore } = await setup("ios");
+    appReady.markAppReady();
+    nativeOpenListener()({ accountId: ACCOUNT.id });
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox"));
+    expect(useAccountStore.getState().activeAccountId).toBe(ACCOUNT.id);
   });
 
   it("iOS: a tap through Capacitor's localNotificationActionPerformed opens the thread", async () => {
@@ -78,7 +102,7 @@ describe("opening a notification", () => {
   it("remembers the notification's subject and sender for the loading screen", async () => {
     const { appReady, hints } = await setup("android");
     appReady.markAppReady();
-    androidIntentListener()(context);
+    nativeOpenListener()(context);
     await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalled());
     expect(hints.getThreadHint("a1", "t1")).toEqual({ subject: "Lunch?", fromAddress: "friend@example.com" });
   });
@@ -86,7 +110,7 @@ describe("opening a notification", () => {
   it("a tap for an account that was removed lands in the inbox instead of nowhere", async () => {
     const { appReady } = await setup("android");
     appReady.markAppReady();
-    androidIntentListener()({ ...context, accountId: "gone-account" });
+    nativeOpenListener()({ ...context, accountId: "gone-account" });
     await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
     expect(mocks.navigateToLabel).not.toHaveBeenCalledWith("all", expect.anything());
   });
@@ -94,7 +118,7 @@ describe("opening a notification", () => {
   it("a summary notification with only an account opens that account's inbox", async () => {
     const { appReady } = await setup("android");
     appReady.markAppReady();
-    androidIntentListener()({ accountId: "a1" });
+    nativeOpenListener()({ accountId: "a1" });
     await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
   });
 
@@ -102,7 +126,7 @@ describe("opening a notification", () => {
     vi.useFakeTimers();
     try {
       await setup("android");
-      androidIntentListener()(context);
+      nativeOpenListener()(context);
       await vi.advanceTimersByTimeAsync(20_001);
       expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" });
     } finally {

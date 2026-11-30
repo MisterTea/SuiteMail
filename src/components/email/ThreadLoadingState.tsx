@@ -4,7 +4,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { navigateToLabel } from "@/router/navigate";
 import { ensureThreadAvailable } from "@/services/threadAvailability";
 import { getThreadHint } from "@/services/notifications/openHints";
-import { getThreadById } from "@/services/db/threads";
+import { getThreadForReading } from "@/services/db/threadForReading";
 
 /** How long to wait for a deep-linked thread before offering Retry. */
 export const THREAD_LOAD_TIMEOUT_MS = 25_000;
@@ -53,7 +53,7 @@ export function ThreadLoadingState({ accountId, threadId, onReady, timeoutMs = T
 
     // A sync cycle can store the thread before our own fetch returns: swap as soon as it is there.
     const recheck = () => {
-      void getThreadById(accountId, threadId).then((row) => {
+      void getThreadForReading(accountId, threadId).then((row) => {
         if (row?.is_filtered) finish("ready");
       }).catch(() => {});
     };

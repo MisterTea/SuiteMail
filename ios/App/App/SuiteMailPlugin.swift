@@ -176,6 +176,8 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "openUrl", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "attachment", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "authorizeGoogle", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "authorizePushIdentity", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "pushToken", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "googleToken", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "googleRequest", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "backgroundMail", returnType: CAPPluginReturnPromise)!,
@@ -367,6 +369,24 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         }
     }
 
+    @objc func authorizePushIdentity(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            do {
+                guard let presenter = bridge?.viewController, let email = call.getString("email") else {
+                    throw MailError("Cannot verify the Gmail address.")
+                }
+                call.resolve(try await GoogleMail.shared.authorizePushIdentity(from: presenter, email: email))
+            } catch { call.reject(error.localizedDescription) }
+        }
+    }
+
+    @objc func pushToken(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            do { call.resolve(try await GmailPush.shared.register()) }
+            catch { call.reject(error.localizedDescription) }
+        }
+    }
+
     @objc func googleToken(_ call: CAPPluginCall) {
         Task { @MainActor in
             do {
@@ -421,6 +441,10 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
     }
 
     // MARK: Notification actions (Archive / Mark as read / Reply), see NotificationActions.swift
+
+    func deliverNotificationOpen(_ context: [String: String]) {
+        notifyListeners("mailNotificationOpened", data: context, retainUntilConsumed: true)
+    }
 
     /// Foreground taps: the same `mailNotificationAction` event Android emits, handled by the shared JS handler.
     func deliver(_ action: [String: Any]) {

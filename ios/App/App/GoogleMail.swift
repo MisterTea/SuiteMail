@@ -20,32 +20,7 @@ final class GoogleMail {
     }
 
     func authorize(from presenter: UIViewController, expected: String?) async throws -> [String: String] {
-        guard !authorizationInProgress else { throw MailError("Finish the current Google sign-in first.") }
-        guard let client = Bundle.main.object(forInfoDictionaryKey: "SuiteMailGoogleClientID") as? String,
-              client.hasSuffix(".apps.googleusercontent.com") else {
-            throw MailError("Google sign-in is unavailable in this build. Ask the beta organizer for a configured build.")
-        }
-        let scheme = client.split(separator: ".").reversed().joined(separator: ".")
-        guard let redirect = URL(string: "\(scheme):/oauthredirect") else { throw MailError("Invalid Google sign-in configuration.") }
-        let config = OIDServiceConfiguration(authorizationEndpoint: URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!,
-                                              tokenEndpoint: URL(string: "https://oauth2.googleapis.com/token")!)
-        var parameters = ["access_type": "offline", "prompt": "consent select_account"]
-        if let expected { parameters["login_hint"] = expected }
-        let request = OIDAuthorizationRequest(configuration: config, clientId: client, clientSecret: nil,
-                                              scopes: [Self.inboxScope], redirectURL: redirect,
-                                              responseType: OIDResponseTypeCode, additionalParameters: parameters)
-        authorizationInProgress = true
-        defer { flow = nil; authorizationInProgress = false }
-
-        let state: OIDAuthState = try await withCheckedThrowingContinuation { continuation in
-            flow = OIDAuthState.authState(byPresenting: request, presenting: presenter) { state, error in
-                if let state { continuation.resume(returning: state) }
-                else if (error as NSError?)?.code == OIDErrorCode.userCanceledAuthorizationFlow.rawValue {
-                    continuation.resume(throwing: MailError("Google sign-in was cancelled."))
-                } else { continuation.resume(throwing: MailError("Google sign-in could not be completed. Try again.")) }
-            }
-        }
-
+        let state = try await authorization(from: presenter, expected: expected, scopes: [Self.inboxScope], offline: true)
         guard let accessToken = state.lastTokenResponse?.accessToken, state.refreshToken != nil,
               (state.scope ?? "").split(separator: " ").contains(Substring(Self.inboxScope)) else {
             throw MailError("Allow SuiteMail to read and manage your Gmail to connect this account.")
@@ -64,6 +39,41 @@ final class GoogleMail {
             throw MailError("Could not save the Gmail authorization.")
         }
         return ["email": email]
+    }
+
+    func authorizePushIdentity(from presenter: UIViewController, email: String) async throws -> [String: String] {
+        let state = try await authorization(from: presenter, expected: email, scopes: ["openid", "email"], offline: false)
+        guard let token = state.lastTokenResponse?.idToken else { throw MailError("Google did not verify your email address.") }
+        return ["token": token, "kind": "id-token"]
+    }
+
+    private func authorization(from presenter: UIViewController, expected: String?, scopes: [String], offline: Bool) async throws -> OIDAuthState {
+        guard !authorizationInProgress else { throw MailError("Finish the current Google sign-in first.") }
+        guard let client = Bundle.main.object(forInfoDictionaryKey: "SuiteMailGoogleClientID") as? String,
+              client.hasSuffix(".apps.googleusercontent.com") else {
+            throw MailError("Google sign-in is unavailable in this build. Ask the beta organizer for a configured build.")
+        }
+        let scheme = client.split(separator: ".").reversed().joined(separator: ".")
+        guard let redirect = URL(string: "\(scheme):/oauthredirect") else { throw MailError("Invalid Google sign-in configuration.") }
+        let config = OIDServiceConfiguration(authorizationEndpoint: URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!,
+                                              tokenEndpoint: URL(string: "https://oauth2.googleapis.com/token")!)
+        var parameters = offline ? ["access_type": "offline", "prompt": "consent select_account"] : ["access_type": "online"]
+        if let expected { parameters["login_hint"] = expected }
+        let request = OIDAuthorizationRequest(configuration: config, clientId: client, clientSecret: nil,
+                                              scopes: scopes, redirectURL: redirect,
+                                              responseType: OIDResponseTypeCode, additionalParameters: parameters)
+        authorizationInProgress = true
+        defer { flow = nil; authorizationInProgress = false }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            flow = OIDAuthState.authState(byPresenting: request, presenting: presenter) { state, error in
+                if let state { continuation.resume(returning: state) }
+                else if (error as NSError?)?.code == OIDErrorCode.userCanceledAuthorizationFlow.rawValue {
+                    continuation.resume(throwing: MailError("Google sign-in was cancelled."))
+                } else { continuation.resume(throwing: MailError("Google sign-in could not be completed. Try again.")) }
+            }
+        }
+
     }
 
     private func save(_ state: OIDAuthState, _ key: String) throws {
@@ -130,7 +140,7 @@ final class GoogleMail {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

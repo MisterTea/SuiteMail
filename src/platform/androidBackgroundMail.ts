@@ -12,6 +12,7 @@ export interface NativeScheduledSendResult { sent: number; failed: number }
 export interface AndroidBackgroundMailPlugin {
   status(): Promise<BackgroundMailStatus>;
   configure(options: { enabled: boolean }): Promise<BackgroundMailStatus>;
+  pushToken(): Promise<{ token: string; platform: "android" }>;
   requestUnrestrictedBattery(): Promise<void>;
   pending(): Promise<{ entries: CachedBackgroundThread[] }>;
   acknowledge(entry: { accountId: string; threadId: string; version: string }): Promise<{ removed: boolean }>;

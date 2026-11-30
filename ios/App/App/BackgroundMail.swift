@@ -117,6 +117,23 @@ final class BackgroundMail {
         }
     }
 
+    func refreshFromPush(_ completion: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard !foreground, worker == nil else { completion(.noData); return }
+        worker = Task {
+            let result: UIBackgroundFetchResult
+            do {
+                let changed = try await fetch(deadline: Date().addingTimeInterval(22), pushOnly: true)
+                result = changed ? .newData : .noData
+            } catch is CancellationError {
+                result = .noData
+            } catch {
+                result = .failed
+            }
+            worker = nil
+            completion(result)
+        }
+    }
+
     private func runBackfill(_ processing: BGProcessingTask) {
         guard !foreground, backfillWorker == nil else { processing.setTaskCompleted(success: true); return }
         let completion = TaskCompletion(processing)
@@ -369,25 +386,32 @@ final class BackgroundMail {
         }
     }
 
-    private func fetch(deadline: Date) async throws {
+    @discardableResult
+    private func fetch(deadline: Date, pushOnly: Bool = false) async throws -> Bool {
         let accounts: [[String: String]] = try await withCheckedThrowingContinuation { continuation in
             MailCore.database.async {
                 do {
                     let rows = try MailCore.call("db_select", [
-                        "query": "SELECT id, email, history_id FROM accounts WHERE is_active = 1 AND provider = 'gmail_api' AND history_id IS NOT NULL ORDER BY id"
+                        "query": """
+                            SELECT id, email, history_id, COALESCE((SELECT value FROM settings WHERE key='gmail_push:' || accounts.id), '') AS push_registration
+                            FROM accounts WHERE is_active = 1 AND provider = 'gmail_api' AND history_id IS NOT NULL ORDER BY id
+                            """
                     ])
                     continuation.resume(returning: rows as? [[String: String]] ?? [])
                 } catch { continuation.resume(throwing: error) }
             }
         }
-        guard !accounts.isEmpty else { return }
-        let offset = UserDefaults.standard.integer(forKey: "gmail-refresh-offset") % accounts.count
-        for index in 0..<min(accounts.count, 3) {
+        let eligible = pushOnly ? accounts.filter { GmailPush.state($0["push_registration"] ?? "") != nil } : accounts
+        guard !eligible.isEmpty else { return false }
+        var changed = false
+        let offsetKey = pushOnly ? "gmail-push-offset" : "gmail-refresh-offset"
+        let offset = UserDefaults.standard.integer(forKey: offsetKey) % eligible.count
+        for index in 0..<(pushOnly ? eligible.count : min(eligible.count, 3)) {
             try Task.checkCancellation()
             guard Date().addingTimeInterval(5) < deadline else { break }
-            let position = (offset + index) % accounts.count
-            let account = accounts[position]
-            defer { UserDefaults.standard.set((position + 1) % accounts.count, forKey: "gmail-refresh-offset") }
+            let position = (offset + index) % eligible.count
+            let account = eligible[position]
+            defer { UserDefaults.standard.set((position + 1) % eligible.count, forKey: offsetKey) }
             guard let id = account["id"], let email = account["email"], let cursor = account["history_id"], !cursor.isEmpty,
                   let file = try? pageFile(id) else { continue }
             var url = URLComponents(string: GoogleMail.base + "/history")!
@@ -395,6 +419,12 @@ final class BackgroundMail {
                 ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"].map { URLQueryItem(name: "historyTypes", value: $0) }
             do {
                 let token = try await GoogleMail.shared.token(email)
+                if Date().addingTimeInterval(12) < deadline,
+                   let raw = account["push_registration"], let saved = GmailPush.state(raw),
+                   let updated = try? await GmailPush.shared.renew(saved, gmailToken: token.value) {
+                    _ = try? await Self.committed([("UPDATE settings SET value=$1 WHERE key=$2 AND value=$3",
+                        [updated, "gmail_push:\(id)", raw])])
+                }
                 let request = url.url!
                 let response = try await GoogleMail.request(request, headers: ["Authorization": "Bearer " + token.value], timeout: 5)
                 try Task.checkCancellation()
@@ -404,6 +434,7 @@ final class BackgroundMail {
                 // The regular delta sync owns thread downloads, pending-operation checks and the authoritative cursor.
                 let page = HistoryPage(request: request, saved: Date(), data: response.data)
                 try JSONEncoder().encode(page).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                changed = true
                 await notifyNewMessages(accountId: id, accountEmail: email, history: history, token: token.value)
             } catch {
                 try Task.checkCancellation()
@@ -411,6 +442,7 @@ final class BackgroundMail {
                 continue
             }
         }
+        return changed
     }
 
     private func alertOtherMail(id: String, provider: String, email: String, messages: [[String: Any]], deadline: Date) async {

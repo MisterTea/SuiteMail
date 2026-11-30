@@ -2,6 +2,8 @@
 
 Background Gmail sync is enabled by default and can be changed in **Settings → Accounts → Background Gmail sync**. Android WorkManager schedules one unique recurring job with a 15-minute interval, connected-network and battery-not-low constraints. Android can defer work for battery/Doze policies; this is not an exact 15-minute alarm. Ordinary task dismissal/process death does not require the app's interface to stay open. Explicit Android **Force stop** prevents scheduled work until the app is opened again.
 
+On a push-enabled Android build, **Settings → Accounts → Faster Gmail alerts** can opt Gmail mailboxes into a silent relay wake-up. The device downloads mail and applies its own alert rules. Regular background checks cover delayed or missed pushes. Turning off background sync also pauses push-triggered checks. [Relay deployment and credentials](../services/push-relay/README.md)
+
 The existing one-minute foreground checks still run while SuiteMail is active. They pause when the app becomes inactive and restart on resume. Historical initial backfill, mailbox rules, calendar sync and scheduled sending still run in the foreground. This implementation adds closed-app Gmail downloads, not background IMAP/EWS, instant push or background send scheduling.
 
 ## Implementation
@@ -24,7 +26,7 @@ On the API 36 ARM64 emulator:
 - With networking disabled, reopened SuiteMail: **six cached messages imported**, queue drained to zero, inbox rows visible. Original networking was restored afterward.
 - Tested the real Accounts checkbox with touch input: disable and enable persisted. Background checks were left enabled.
 
-The worker was exercised through an immediate debug dispatch rather than waiting for Android's discretionary 15-minute execution window. The recurring schedule was separately inspected in WorkManager's persisted database. Long-term battery/OEM behavior still needs physical-device testing. Notifications/push are not included.
+These results cover the original periodic worker. The worker was exercised through an immediate debug dispatch, and the recurring schedule was inspected in WorkManager's persisted database. Long-term battery and OEM behavior still need physical-device testing.
 
 ### Safe native testing
 

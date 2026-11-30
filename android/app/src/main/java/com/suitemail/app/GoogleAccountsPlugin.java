@@ -19,6 +19,7 @@ import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.json.JSONArray;
@@ -26,9 +27,10 @@ import org.json.JSONArray;
 /** Google Play services owns account credentials and token renewal. No account enumeration permission. */
 @CapacitorPlugin(name = "GoogleAccounts")
 public class GoogleAccountsPlugin extends Plugin {
+    private static final String EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
     static final List<String> SCOPES = Arrays.asList(
         "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/userinfo.email",
+        EMAIL_SCOPE,
         "https://www.googleapis.com/auth/userinfo.profile",
         "https://www.googleapis.com/auth/calendar.readonly",
         "https://www.googleapis.com/auth/calendar.events"
@@ -53,12 +55,22 @@ public class GoogleAccountsPlugin extends Plugin {
     }
 
     @PluginMethod public void authorize(PluginCall call) {
+        authorize(call, call.getBoolean("interactive", false));
+    }
+
+    @PluginMethod public void authorizePushIdentity(PluginCall call) {
+        if (call.getString("email", "").trim().isEmpty()) { call.reject("A Google account is required."); return; }
+        authorize(call, true);
+    }
+
+    private boolean pushIdentity(PluginCall call) { return "authorizePushIdentity".equals(call.getMethodName()); }
+
+    private void authorize(PluginCall call, boolean interactive) {
         getActivity().runOnUiThread(() -> {
             if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(getContext()) != ConnectionResult.SUCCESS) {
                 call.reject("Google Play services is unavailable. Update it or connect using IMAP / SMTP.", "GOOGLE_PLAY_SERVICES_UNAVAILABLE");
                 return;
             }
-            boolean interactive = call.getBoolean("interactive", false);
             String email = call.getString("email", "").trim();
             if (!interactive && email.isEmpty()) {
                 call.reject("A Google account is required for token renewal.", "GOOGLE_ACCOUNT_REQUIRED"); return;
@@ -78,8 +90,9 @@ public class GoogleAccountsPlugin extends Plugin {
     }
 
     private void request(PluginCall call, String email, boolean interactive) {
+        List<String> wanted = pushIdentity(call) ? Collections.singletonList(EMAIL_SCOPE) : SCOPES;
         AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
-            .setRequestedScopes(SCOPES.stream().map(Scope::new).collect(Collectors.toList()));
+            .setRequestedScopes(wanted.stream().map(Scope::new).collect(Collectors.toList()));
         // Always offer an account choice when adding: previously granted accounts must not hide other accounts.
         if (email.isEmpty()) builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
         else builder.setAccount(new Account(email, "com.google"));
@@ -99,6 +112,16 @@ public class GoogleAccountsPlugin extends Plugin {
 
     private void complete(PluginCall call, AuthorizationResult result) {
         String token = result.getAccessToken();
+        if (pushIdentity(call)) {
+            if (token == null || token.isEmpty() || !result.getGrantedScopes().contains(EMAIL_SCOPE)
+                || !result.getGrantedScopes().stream().allMatch(scope -> EMAIL_SCOPE.equals(scope) || "openid".equals(scope))) {
+                reject(call, "Google did not return an email-only credential for relay registration.", "GOOGLE_PERMISSION_REQUIRED");
+                return;
+            }
+            if (interactiveCall == call) interactiveCall = null;
+            call.resolve(new JSObject().put("token", token).put("kind", "email-token"));
+            return;
+        }
         if (token == null || token.isEmpty() || !result.getGrantedScopes().containsAll(Arrays.asList(SCOPES.get(0), SCOPES.get(3), SCOPES.get(4)))) {
             reject(call, "Mail and calendar access was not fully granted. Allow the requested access when reconnecting.", "GOOGLE_PERMISSION_REQUIRED"); return;
         }
@@ -119,7 +142,7 @@ public class GoogleAccountsPlugin extends Plugin {
 
     private void failure(PluginCall call, Exception error) {
         int status = error instanceof ApiException ? ((ApiException) error).getStatusCode() : -1;
-        if (!call.getBoolean("interactive", false) && (status == 4 || status == 6 || status == 16 || status == 12501))
+        if (!pushIdentity(call) && !call.getBoolean("interactive", false) && (status == 4 || status == 6 || status == 16 || status == 12501))
             reject(call, "Reconnect this Google account in Settings to grant access again.", "GOOGLE_REAUTH_REQUIRED");
         else if (status == 12501 || status == 16) reject(call, "Google account selection was cancelled.", "GOOGLE_CANCELLED");
         else if (status == 10 || status == 12500) reject(call,

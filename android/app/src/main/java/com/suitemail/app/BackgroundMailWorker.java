@@ -20,14 +20,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /** Runs with an application Context only: no Activity, WebView, password, or refresh token. */
 public class BackgroundMailWorker extends Worker {
+    private static final Set<String> syncingGmailAccounts = ConcurrentHashMap.newKeySet();
     private final Context context;
     private final SharedPreferences prefs;
     private final BackgroundMailStore store;
+    private final boolean pushOnly;
     private long nextRequest=0;
     private long deadline;
     private String currentAccount="";
@@ -43,6 +46,7 @@ public class BackgroundMailWorker extends Worker {
     }
     public BackgroundMailWorker(@NonNull Context context,@NonNull WorkerParameters parameters){
         super(context,parameters);this.context=context;this.prefs=BackgroundMailScheduler.prefs(context);this.store=new BackgroundMailStore(context);
+        pushOnly = getInputData().getBoolean(BackgroundMailScheduler.PUSH_ONLY, false);
     }
     private void check() throws Paused {
         if(isStopped() || BackgroundMailScheduler.foreground || !BackgroundMailScheduler.enabled(context))throw new Paused();
@@ -330,8 +334,24 @@ public class BackgroundMailWorker extends Worker {
         }
     }
 
-    private boolean syncAccount(String id,String accountEmail,String historyId) throws Exception {
+    private boolean syncAccount(String id, String accountEmail, String historyId, String pushRegistration) throws Exception {
+        if (pushOnly && !GmailPushRegistration.enabled(pushRegistration)) return true;
+        if (!syncingGmailAccounts.add(id)) return false;
+        try {
+            check();
+            return syncGmail(id, accountEmail, historyId, pushRegistration);
+        } finally {
+            syncingGmailAccounts.remove(id);
+        }
+    }
+
+    private boolean syncGmail(String id, String accountEmail, String historyId, String pushRegistration) throws Exception {
         currentAccount=id;email=accountEmail;authorize();
+        if (pushRegistration != null && !prefs.contains(DEBUG_ACCESS_TOKEN)) {
+            check();
+            try { GmailPushRegistration.renew(context, id, token, pushRegistration); }
+            catch (Exception ignored) { /* Check mail even if the optional push registration needs renewal. */ }
+        }
         String key="state:"+id;JSONObject state;
         try{state=new JSONObject(prefs.getString(key,"{}"));}catch(JSONException e){state=new JSONObject();}
         if(!state.has("cursor")){state=bootstrap(frontendCursor(id,historyId));save(key,state);}
@@ -763,7 +783,7 @@ public class BackgroundMailWorker extends Worker {
     @NonNull @Override public Result doWork(){
         if(!BackgroundMailScheduler.enabled(context) || BackgroundMailScheduler.foreground)return Result.success();
         deadline = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(2);
-        prefs.edit().putLong("last_attempt",System.currentTimeMillis()).commit();
+        if (!pushOnly) prefs.edit().putLong("last_attempt",System.currentTimeMillis()).commit();
         boolean retry=false;String failure="";
         File file=new File(context.getFilesDir(),"suitemail.db");
         if(!file.exists())return Result.success();
@@ -772,20 +792,23 @@ public class BackgroundMailWorker extends Worker {
             JSONArray accounts=AppDatabase.select(context,
                 "SELECT id,email,history_id,provider,imap_host,imap_port,imap_security,imap_username,imap_password,"
                 + "auth_method,oauth_provider,oauth_client_id,oauth_client_secret,oauth_tenant,access_token,refresh_token,"
-                + "token_expires_at,accept_invalid_certs FROM accounts "
-                + "WHERE is_active=1 AND provider IN ('gmail_api','imap','msgraph','ews') ORDER BY id");
-            byte[] deviceKey = loadDeviceKey();
+                + "token_expires_at,accept_invalid_certs,(SELECT value FROM settings WHERE key=$1 || accounts.id) AS push_registration FROM accounts "
+                + (pushOnly ? "WHERE is_active=1 AND provider='gmail_api' AND push_registration IS NOT NULL ORDER BY id"
+                    : "WHERE is_active=1 AND provider IN ('gmail_api','imap','msgraph','ews') ORDER BY id"), GmailPushRegistration.SETTINGS_PREFIX);
+            byte[] deviceKey = pushOnly ? null : loadDeviceKey();
             if (accounts.length() == 0) return Result.success();
-            int offset = prefs.getInt("account_offset", 0) % accounts.length();
+            String offsetKey = pushOnly ? "push_account_offset" : "account_offset";
+            int offset = prefs.getInt(offsetKey, 0) % accounts.length();
             for(int i=0;i<accounts.length();i++){
                 int position = (offset + i) % accounts.length();
                 JSONObject account=accounts.getJSONObject(position);
                 String provider = AppDatabase.string(account, "provider");
                 try{
                     check();
-                    prefs.edit().putInt("account_offset", (position + 1) % accounts.length()).apply();
+                    prefs.edit().putInt(offsetKey, (position + 1) % accounts.length()).apply();
                     if("gmail_api".equals(provider)){
-                        if(!syncAccount(AppDatabase.string(account,"id"),AppDatabase.string(account,"email"),AppDatabase.string(account,"history_id")))retry=true;
+                        if(!syncAccount(AppDatabase.string(account,"id"),AppDatabase.string(account,"email"),AppDatabase.string(account,"history_id"),
+                            AppDatabase.string(account,"push_registration")))retry=true;
                     } else if("imap".equals(provider)){
                         syncImapAccount(account, deviceKey);
                     } else if("msgraph".equals(provider) || "ews".equals(provider)){
@@ -803,8 +826,8 @@ public class BackgroundMailWorker extends Worker {
                     else {failure="network";retry=true;}
                 }
             }
-            prefs.edit().putString("last_error",failure).putLong("last_success",failure.isEmpty()?System.currentTimeMillis():prefs.getLong("last_success",0)).commit();
+            if (!pushOnly) prefs.edit().putString("last_error",failure).putLong("last_success",failure.isEmpty()?System.currentTimeMillis():prefs.getLong("last_success",0)).commit();
             return retry?Result.retry():Result.success();
-        }catch(Exception e){prefs.edit().putString("last_error","storage").commit();return Result.retry();}
+        }catch(Exception e){if (!pushOnly) prefs.edit().putString("last_error","storage").commit();return Result.retry();}
     }
 }
