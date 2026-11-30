@@ -39,6 +39,27 @@ npm run submodule:update
 npm run build:rust
 ```
 
+## macOS releases
+
+The macOS DMG and ZIP distributed on GitHub use a **Developer ID Application** certificate. For a local production build, install the certificate and its private key in your Keychain. Store notarization credentials in a Keychain profile using your Apple ID, Developer Team ID, and an app-specific password. Let `notarytool` prompt for the password.
+
+```bash
+xcrun notarytool store-credentials SuiteMail --apple-id YOUR_APPLE_ID --team-id YOUR_APPLE_TEAM_ID
+APPLE_KEYCHAIN_PROFILE=SuiteMail npm run package:mac
+```
+
+GitHub Actions uses the same packaging configuration for Apple Silicon and Intel. Set these repository Actions secrets before running the release workflow.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_BASE64` | Base64-encoded PKCS#12 export of the Developer ID Application certificate and private key |
+| `MACOS_CERTIFICATE_PASSWORD` | Password for the PKCS#12 export |
+| `APPLE_ID` | Apple Account email used for notarization |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that account |
+| `APPLE_TEAM_ID` | Paid Apple Developer Team ID |
+
+Run the release workflow manually to verify both architectures before publishing a tag. It checks the signature, Apple notarization ticket, and Gatekeeper assessment on the app extracted from both the DMG and ZIP.
+
 ## Testing
 
 - **Framework:** Vitest + jsdom

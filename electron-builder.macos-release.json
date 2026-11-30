@@ -1,0 +1,14 @@
+{
+  "extends": "./electron-builder.json",
+  "afterSign": "scripts/verify-macos-release.mjs",
+  "mac": {
+    "identity": "Developer ID Application",
+    "type": "distribution",
+    "hardenedRuntime": true,
+    "forceCodeSigning": true,
+    "notarize": true
+  },
+  "dmg": {
+    "sign": true
+  }
+}
