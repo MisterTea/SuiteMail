@@ -88,6 +88,12 @@ export class FakeGmail {
   private nextId = 1;
   /** Return 429 for every Nth sub-request inside batches (0 = never). Used to test partial failures. */
   batchRateLimitEvery = 0;
+  /** Fail the next N top-level HTTP responses, then succeed. Used for 503 retries. */
+  failNextResponses = 0;
+  failResponseStatus = 503;
+  /** Fail the next N batch sub-requests, then succeed. */
+  failNextSubrequests = 0;
+  failSubrequestStatus = 503;
   private batchSubRequests = 0;
 
   constructor(readonly email = "user@gmail.test") {}
@@ -353,10 +359,23 @@ export class FakeGmail {
       const blank = afterLine.findIndex((line) => line.trim() === "");
       const requestBody = blank >= 0 ? afterLine.slice(blank + 1).join("\n").trim() : "";
       this.batchSubRequests += 1;
-      const response = this.batchRateLimitEvery > 0 && this.batchSubRequests % this.batchRateLimitEvery === 0
-        ? json(429, { error: { code: 429, message: "Too many concurrent requests for user", errors: [{ reason: "rateLimitExceeded" }] } })
-        : this.call(method!, path!, requestBody, true);
-      const reason = response.status === 200 ? "OK" : response.status === 204 ? "No Content" : response.status === 404 ? "Not Found" : response.status === 429 ? "Too Many Requests" : "Error";
+      let response: FakeGmailResponse;
+      if (this.failNextSubrequests > 0) {
+        this.failNextSubrequests -= 1;
+        response = json(this.failSubrequestStatus, {
+          error: {
+            code: this.failSubrequestStatus,
+            message: "The service is currently unavailable.",
+            status: "UNAVAILABLE",
+            errors: [{ reason: "backendError", domain: "global", message: "The service is currently unavailable." }],
+          },
+        });
+      } else if (this.batchRateLimitEvery > 0 && this.batchSubRequests % this.batchRateLimitEvery === 0) {
+        response = json(429, { error: { code: 429, message: "Too many concurrent requests for user", errors: [{ reason: "rateLimitExceeded" }] } });
+      } else {
+        response = this.call(method!, path!, requestBody, true);
+      }
+      const reason = response.status === 200 ? "OK" : response.status === 204 ? "No Content" : response.status === 404 ? "Not Found" : response.status === 429 ? "Too Many Requests" : response.status === 503 ? "Service Unavailable" : "Error";
       output += `--${responseBoundary}\r\nContent-Type: application/http\r\nContent-ID: <response-${contentId}>\r\n\r\n`;
       output += `HTTP/1.1 ${response.status} ${reason}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${response.body}\r\n`;
     }
@@ -367,6 +386,17 @@ export class FakeGmail {
   /** Entry point for one HTTP request (either a REST call or a batch). */
   handle(method: string, url: string, headers: Record<string, string>, body = ""): FakeGmailResponse {
     this.httpRequests += 1;
+    if (this.failNextResponses > 0) {
+      this.failNextResponses -= 1;
+      return json(this.failResponseStatus, {
+        error: {
+          code: this.failResponseStatus,
+          message: "The service is currently unavailable.",
+          status: "UNAVAILABLE",
+          errors: [{ message: "The service is currently unavailable.", domain: "global", reason: "backendError" }],
+        },
+      });
+    }
     const parsed = new URL(url, "https://gmail.googleapis.com");
     if (parsed.pathname === "/batch/gmail/v1" && method === "POST") {
       const contentType = Object.entries(headers).find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? "";

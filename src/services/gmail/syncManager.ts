@@ -79,7 +79,7 @@ function reportSyncedMessages(accountId: string, count: number): void {
 /**
  * Run a sync for a single Gmail API account (initial or delta).
  */
-async function syncGmailAccount(accountId: string): Promise<boolean> {
+async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean; storedAny: boolean }> {
   const client = await getGmailClient(accountId);
   const account = await getAccount(accountId);
 
@@ -89,7 +89,12 @@ async function syncGmailAccount(accountId: string): Promise<boolean> {
 
   const syncDays = await getMailboxSyncPeriod(accountId);
   let messagesSynced = 0;
+  let storedAny = false;
+  const noteStored = (count: number) => {
+    if (count > 0) storedAny = true;
+  };
   const onMessagesStored = (count: number) => {
+    noteStored(count);
     messagesSynced += count;
     if (account.history_id) {
       reportSyncedMessages(accountId, messagesSynced);
@@ -103,7 +108,12 @@ async function syncGmailAccount(accountId: string): Promise<boolean> {
   const shouldStop = () => pendingAccountIds !== null || pendingMailboxChanges.size > 0;
   // Threads stored without client-side filtering are hidden from mail lists; filtering them is local-only,
   // so it goes before the network-bound backfill uses up the budget.
-  const filterStored = () => filterUnfilteredThreads(accountId, { deadline, shouldStop });
+  const filterStored = async () => {
+    const marked = await filterUnfilteredThreads(accountId, { deadline, shouldStop });
+    if (marked > 0) storedAny = true;
+    return marked;
+  };
+  // Historical backfill runs silently — don't mix older mail into the header's "X messages synced" counter.
   const backfill = async (reportProgress = false) => {
     await filterStored();
     await initialSync(client, accountId, syncDays, reportProgress ? (progress) => {
@@ -111,7 +121,7 @@ async function syncGmailAccount(accountId: string): Promise<boolean> {
         ...progress,
         phase: progress.phase === "messages" ? "threads" : progress.phase,
       });
-    } : undefined, { deadline, shouldStop });
+    } : undefined, { deadline, shouldStop, onMessagesStored: noteStored });
   };
 
   const started = Date.now();
@@ -147,8 +157,14 @@ async function syncGmailAccount(accountId: string): Promise<boolean> {
     await backfillBodies(client, accountId, { deadline, shouldStop, sinceMs: Date.now() - BODY_PREFETCH_DAYS * 86_400_000 });
     await backfillBodies(client, accountId, { deadline, shouldStop });
   }
-  console.info(`[sync] Gmail sync for ${accountId} finished in ${Math.round((Date.now() - started) / 100) / 10}s, ${messagesSynced} new messages`);
-  return listingComplete;
+  const hasCursor = listingComplete;
+  // console.log (not info) so this lands in the same diagnostic channel as "Syncing account".
+  // A cycle that returns without a cursor used to leave no completion line at all.
+  console.log(`[syncManager] Gmail sync cycle for ${accountId} ${hasCursor ? "finished" : "paused"} (has_sync_cursor=${hasCursor}, stored_mail=${storedAny}, new_messages=${messagesSynced}, ${Math.round((Date.now() - started) / 100) / 10}s)`);
+  if (!hasCursor) {
+    console.log(`[syncManager] Initial Gmail sync for ${accountId} has no sync cursor yet and will resume on the next cycle`);
+  }
+  return { hasCursor, storedAny };
 }
 
 /**
@@ -295,16 +311,17 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     }
 
     console.log(`[syncManager] Syncing account ${accountId} (provider=${account.provider}, has_sync_cursor=${Boolean(account.history_id)})`);
+    let gmailCycle: { hasCursor: boolean; storedAny: boolean } | undefined;
 
     if (account.provider === "sandbox") {
-      statusCallback?.(accountId, "done");
+      statusCallback?.(accountId, "done", { phase: "done", current: 0, total: 0 });
       return;
     }
 
     if (account.provider === "caldav") {
       // CalDAV-only accounts — skip email sync, only sync calendar
       await syncCalendarForAccount(accountId);
-      statusCallback?.(accountId, "done");
+      statusCallback?.(accountId, "done", { phase: "done", current: 0, total: 0 });
       return;
     }
 
@@ -332,7 +349,8 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     } else if (account.provider === "imap") {
       complete = await syncImapAccount(accountId);
     } else {
-      complete = await syncGmailAccount(accountId);
+      gmailCycle = await syncGmailAccount(accountId);
+      complete = gmailCycle.hasCursor;
     }
 
     if (account.provider === "imap" || account.provider === "ews" || account.provider === "msgraph") {
@@ -341,7 +359,11 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       });
     }
 
-    statusCallback?.(accountId, complete ? "done" : "waiting");
+    // "waiting" means the first sync is unfinished. Pass phase "done" only when this
+    // cycle saved mail, so the UI can drop the error without pretending the listing finished.
+    const savedMail = Boolean(gmailCycle?.storedAny);
+    if (savedMail) statusCallback?.(accountId, complete ? "done" : "waiting", { phase: "done", current: 0, total: 0 });
+    else statusCallback?.(accountId, complete ? "done" : "waiting");
 
     // Sync calendar alongside email (non-blocking — calendar errors don't affect email sync)
     syncCalendarForAccount(accountId).catch((err) => {
@@ -366,6 +388,9 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       }
     }
     console.error(`[syncManager] Sync failed for account ${accountId}:`, message);
+    if (type === "server" || type === "network" || type === "quota") {
+      console.log(`[syncManager] Sync for account ${accountId} will retry on the next cycle (${type})`);
+    }
     statusCallback?.(accountId, "error", undefined, message);
   }
 }

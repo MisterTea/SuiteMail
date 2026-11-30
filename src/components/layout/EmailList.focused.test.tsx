@@ -60,7 +60,7 @@ vi.mock("@/services/db/bundleRules", () => ({
 describe("EmailList focused and other empty states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUIStore.setState({ accountSyncProgress: {}, readFilter: "all" });
+    useUIStore.setState({ accountSyncProgress: {}, accountSyncError: {}, readFilter: "all" });
     useSmartFolderStore.setState({ folders: [] });
     useThreadStore.getState().setThreads([]);
     useAccountStore.setState({
@@ -79,6 +79,18 @@ describe("EmailList focused and other empty states", () => {
     });
     vi.mocked(useSelectedThreadId).mockReturnValue(null);
     vi.mocked(useActiveCategory).mockReturnValue("All");
+  });
+
+  it("explains an empty inbox when the last sync failed", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useAccountStore.setState({
+      accounts: [{ id: "acc1", email: "user@gmail.com", displayName: "User", avatarUrl: null, isActive: true, provider: "gmail_api" }],
+      activeAccountId: "acc1",
+    });
+    useUIStore.getState().setAccountSyncError("acc1", "Sync failed: Gmail is temporarily unavailable. Saved mail stays on this device, and sync will keep trying.");
+    render(<EmailList />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gmail is temporarily unavailable");
+    expect(screen.getByRole("button", { name: "Check for new mail" })).toBeEnabled();
   });
 
   it.each(["focused", "other"])("keeps the empty %s inbox quiet", async (label) => {

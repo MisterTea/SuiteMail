@@ -144,6 +144,7 @@ describe("syncManager", () => {
       expect(mockInitialSync).toHaveBeenCalledWith(expect.anything(), "a1", 365, expect.any(Function), {
         deadline: expect.any(Number),
         shouldStop: expect.any(Function),
+        onMessagesStored: expect.any(Function),
       });
       expect(mockDeltaSync).not.toHaveBeenCalled();
     });
@@ -420,6 +421,59 @@ describe("syncManager", () => {
     });
   });
 
+  describe("Gmail first-sync failures", () => {
+    it("logs a 503, keeps the account retryable, and resumes on the next cycle", async () => {
+      mockGetAccount.mockResolvedValue(makeGmailAccount("a1"));
+      mockInitialSync.mockRejectedValueOnce(new Error(
+        'Gmail API error: 503 {"error":{"code":503,"status":"UNAVAILABLE","message":"The service is currently unavailable."}}',
+      ));
+      const statuses: string[] = [];
+      const unsub = onSyncStatus((_id, status) => { statuses.push(status); });
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await syncAccount("a1");
+        expect(statuses).toEqual(["syncing", "syncing", "error"]);
+        expect(log.mock.calls.map((args) => String(args[0]))).toEqual(expect.arrayContaining([
+          expect.stringContaining("Syncing account a1"),
+          expect.stringContaining("will retry on the next cycle"),
+        ]));
+
+        mockInitialSync.mockResolvedValueOnce(undefined);
+        await syncAccount("a1");
+        expect(mockInitialSync).toHaveBeenCalledTimes(2);
+        expect(statuses).toEqual(["syncing", "syncing", "error", "syncing", "syncing", "waiting"]);
+        expect(log.mock.calls.map((args) => String(args[0]))).toEqual(expect.arrayContaining([
+          expect.stringContaining("has no sync cursor yet and will resume on the next cycle"),
+        ]));
+      } finally {
+        log.mockRestore();
+        unsub();
+      }
+    });
+
+    it("clears the failure signal once a later cycle stores mail", async () => {
+      mockGetAccount.mockResolvedValue(makeGmailAccount("a1"));
+      mockInitialSync.mockImplementation(async (_client, _accountId, _days, _progress, options) => {
+        options?.onMessagesStored?.(3);
+      });
+      const progress: Array<unknown> = [];
+      const unsub = onSyncStatus((_id, status, detail) => { progress.push([status, detail?.phase]); });
+      try {
+        await syncAccount("a1");
+        // Mail saved during an unfinished listing keeps the first sync in progress
+        // and tells the UI it can drop the error (phase "done") without claiming the cursor exists.
+        expect(progress).toEqual([
+          ["syncing", undefined],
+          ["syncing", "recent"],
+          ["syncing", "recent"],
+          ["waiting", "done"],
+        ]);
+      } finally {
+        unsub();
+      }
+    });
+  });
+
   describe("error coercion", () => {
     it("propagates plain string errors from Electron IPC (not 'Unknown error')", async () => {
       const account = makeGmailAccount("a1", "100");
@@ -502,7 +556,7 @@ describe("syncManager", () => {
         setAndroidSyncForeground(true);
         await syncAccount("a1");
         expect(mockDeltaSync).toHaveBeenCalledTimes(2);
-        expect(status).toHaveBeenLastCalledWith("a1", "done");
+        expect(status).toHaveBeenLastCalledWith("a1", "done", { phase: "done", current: 0, total: 0 });
       } finally {
         unsubscribe();
       }

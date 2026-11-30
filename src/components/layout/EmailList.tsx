@@ -1000,6 +1000,7 @@ function EmptyStateForContext({
   onRefresh?: () => void;
   refreshDisabled: boolean;
 }) {
+  const syncError = useUIStore((s) => (activeAccountId ? s.accountSyncError[activeAccountId] : undefined));
   if (searchQuery && searchQuery.trim().length > 0) {
     const query = searchQuery.trim();
     return (
@@ -1057,7 +1058,12 @@ function EmptyStateForContext({
     case "focused":
     case "other":
       return (
-        <div className="flex h-full items-center justify-center px-5 py-8">
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-5 py-8 text-center">
+          {syncError ? (
+            <p role="alert" className="max-w-sm text-sm text-danger">
+              {syncError}
+            </p>
+          ) : null}
           {refreshAction}
         </div>
       );

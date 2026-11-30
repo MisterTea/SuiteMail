@@ -90,6 +90,9 @@ export function formatSyncError(rawError: string): string {
   if (lower.includes("ratelimitexceeded") || lower.includes("rate_limit_exceeded") || lower.includes("quota exceeded")) {
     return "Gmail is temporarily limiting downloads. Saved mail is available; sync will retry automatically.";
   }
+  if (lower.includes("unavailable") || lower.includes("backenderror") || /\b50[0234]\b/.test(lower)) {
+    return "Gmail is temporarily unavailable. Saved mail stays on this device, and sync will keep trying.";
+  }
   if (AUTH_PATTERNS.some((p) => lower.includes(p))) {
     return "Authentication failed \u2014 check your password";
   }

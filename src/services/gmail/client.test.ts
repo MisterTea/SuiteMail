@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { GmailClient } from "./client";
+import { GmailClient, GMAIL_REQUEST_TIMEOUT_MS } from "./client";
 import { createMockFetchResponse } from "@/test/mocks";
+import { pauseGmailQuota } from "./quota";
 
 vi.mock("./quota", async (importOriginal) => ({
   ...await importOriginal<typeof import("./quota")>(),
@@ -57,6 +58,66 @@ describe("GmailClient.request", () => {
 
     const result = await client.request("/drafts");
     expect(result).toEqual(mockData);
+  });
+
+  it.each([500, 503])("retries HTTP %s and then succeeds without pausing the quota bucket", async (status) => {
+    vi.mocked(pauseGmailQuota).mockClear();
+    const unavailable = JSON.stringify({
+      error: { code: status, message: "The service is currently unavailable.", status: "UNAVAILABLE", errors: [{ reason: "backendError" }] },
+    });
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(createMockFetchResponse({ status, text: unavailable, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(createMockFetchResponse({ status: 200, data: { historyId: "100" } }));
+    vi.stubGlobal("fetch", mockFetch);
+
+    await expect(client.request("/profile")).resolves.toEqual({ historyId: "100" });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(pauseGmailQuota).not.toHaveBeenCalled();
+  });
+
+  it("backs off before retrying a 503 when Gmail sends no Retry-After", async () => {
+    vi.useFakeTimers();
+    try {
+      const mockFetch = vi.fn()
+        .mockResolvedValueOnce(createMockFetchResponse({ status: 503, text: "unavailable" }))
+        .mockResolvedValueOnce(createMockFetchResponse({ status: 200, data: { ok: true } }));
+      vi.stubGlobal("fetch", mockFetch);
+      const pending = client.request("/profile");
+      await vi.advanceTimersByTimeAsync(999);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toEqual({ ok: true });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("throws the 503 after the retry budget is spent", async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      createMockFetchResponse({ status: 503, text: "The service is currently unavailable.", headers: { "Retry-After": "0" } }),
+    );
+    vi.stubGlobal("fetch", mockFetch);
+    await expect(client.request("/profile")).rejects.toThrow(/Gmail API error: 503/);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a Gmail call that never returns instead of stalling the sync", async () => {
+    vi.useFakeTimers();
+    try {
+      const mockFetch = vi.fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValueOnce(createMockFetchResponse({ status: 200, data: { id: "after-timeout" } }));
+      vi.stubGlobal("fetch", mockFetch);
+      const pending = client.request("/profile");
+      await vi.advanceTimersByTimeAsync(GMAIL_REQUEST_TIMEOUT_MS);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(pending).resolves.toEqual({ id: "after-timeout" });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("should throw on non-ok responses", async () => {

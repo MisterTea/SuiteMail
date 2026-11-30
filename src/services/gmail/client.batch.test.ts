@@ -88,6 +88,31 @@ describe("Gmail batch requests", () => {
     expect(threads.get(first!)?.id).toBe(first);
   });
 
+  it("retries a batch when Gmail responds 503", async () => {
+    vi.useFakeTimers();
+    useFakeGmail(gmail);
+    gmail.failNextResponses = 1;
+    gmail.failResponseStatus = 503;
+    const ids = gmail.threadIds().slice(0, 2);
+    const pending = newClient().getThreads(ids, "minimal");
+    await vi.runAllTimersAsync();
+    const threads = await pending;
+    expect([...threads.keys()]).toEqual(ids);
+    expect(gmail.httpRequests).toBeGreaterThanOrEqual(2);
+  });
+
+  it("retries individual 503s inside a batch and keeps the rest", async () => {
+    vi.useFakeTimers();
+    useFakeGmail(gmail);
+    gmail.failNextSubrequests = 1;
+    const ids = gmail.threadIds().slice(0, 3);
+    const pending = newClient().getThreads(ids, "minimal");
+    await vi.runAllTimersAsync();
+    const threads = await pending;
+    expect([...threads.values()].every((thread) => thread?.id)).toBe(true);
+    expect([...threads.keys()]).toEqual(ids);
+  });
+
   it("retries only the calls rate-limited inside a batch", async () => {
     vi.useFakeTimers();
     const fetcher = useFakeGmail(gmail);

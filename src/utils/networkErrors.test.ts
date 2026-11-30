@@ -123,6 +123,13 @@ describe("classifyError", () => {
 });
 
 describe("formatSyncError", () => {
+  it("translates a Gmail 503 into a retry explanation", () => {
+    const raw = `Gmail API error: 503 {\n  "error": {\n    "code": 503,\n    "message": "The service is currently unavailable.",\n    "errors": [{ "reason": "backendError" }],\n    "status": "UNAVAILABLE"\n  }\n}`;
+    expect(formatSyncError(raw)).toBe(
+      "Gmail is temporarily unavailable. Saved mail stays on this device, and sync will keep trying.",
+    );
+  });
+
   it("translates timeout errors", () => {
     expect(formatSyncError("TCP connect timed out (os error 60)")).toBe(
       "Connection timed out \u2014 check your internet or server settings",
