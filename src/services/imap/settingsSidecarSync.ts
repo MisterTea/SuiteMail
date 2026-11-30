@@ -104,6 +104,10 @@ interface ImageAllowlistPayload {
 type SettingsType = "general" | "filters" | "rules" | "image-allowlist";
 type SettingsPayload = GeneralSettingsPayload | FiltersSettingsPayload | MailRulesPayload | ImageAllowlistPayload;
 
+function settingsSubject(type: SettingsType): string {
+  return `SuperMail-Settings: ${type}`;
+}
+
 function isRulesSettingsFolder(path: string): boolean {
   return /(?:^|[/.])\.?settings(?:[/.])rules$/i.test(path.trim());
 }
@@ -243,7 +247,7 @@ export function buildSettingsEmail(
   const lines = [
     `From: <${fromEmail}>`,
     `To: <${fromEmail}>`,
-    `Subject: SuperMail-Settings: ${type}`,
+    `Subject: ${settingsSubject(type)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <settings-${type}-${crypto.randomUUID()}@supermail.local>`,
     `X-SuperMail-Sidecar: true`,
@@ -649,6 +653,20 @@ interface RuleExchange<T extends Rule> {
   needsSave?: (revisions: Map<string, number>) => boolean;
 }
 
+async function fetchRuleMessages(config: ImapConfig, folder: string): Promise<ImapMessage[]> {
+  // Another device can replace the snapshot between SEARCH and FETCH.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const uids = (await imapSearchAllUids(config, folder)).sort((a, b) => a - b);
+    if (uids.length === 0) return [];
+    const result = await imapFetchMessages(config, folder, uids);
+    const byUid = new Map(result.messages.map((message) => [message.uid, message]));
+    if (uids.every((uid) => byUid.has(uid))) {
+      return uids.map((uid) => byUid.get(uid)!);
+    }
+  }
+  throw new Error("IMAP rules changed during download");
+}
+
 async function exchangeRuleSettings<T extends Rule>(
   config: ImapConfig,
   getEmail: () => Promise<string>,
@@ -657,15 +675,14 @@ async function exchangeRuleSettings<T extends Rule>(
   const folders = await imapListFolders(config);
   const folder = folders.find((f) => exchange.matchesFolder(f.path));
   const folderPath = folder && (folder.raw_path || folder.path);
-  const uids = folderPath ? (await imapSearchAllUids(config, folderPath)).sort((a, b) => a - b) : [];
   const snapshots: RuleSnapshot<T>[] = [];
-  if (folderPath && uids.length > 0) {
-    const result = await imapFetchMessages(config, folderPath, uids);
-    const messages = new Map(result.messages.map((message) => [message.uid, message]));
-    for (const uid of uids) {
-      const message = messages.get(uid);
-      if (!message) throw new Error("IMAP rules changed during download");
+  const replacedUids: number[] = [];
+  if (folderPath) {
+    const subject = settingsSubject(exchange.type);
+    for (const message of await fetchRuleMessages(config, folderPath)) {
+      if (message.subject?.trim() !== subject) continue;
       snapshots.push(await exchange.decode(message, folderPath));
+      replacedUids.push(message.uid);
     }
   }
 
@@ -677,8 +694,8 @@ async function exchangeRuleSettings<T extends Rule>(
   let changed = false;
   for (const id of new Set([...previous.keys(), ...local.keys()])) {
     const rule = local.get(id);
-    // A rule that has never synced is a local addition unless the server already deleted it.
-    if (!saved && revisions.has(id) && !rules.has(id)) continue;
+    // A server tombstone wins over a rule this device has never synced.
+    if (!previous.has(id) && revisions.has(id) && !rules.has(id)) continue;
     if (!previous.has(id) && rule && (rules.has(id) || revisions.has(id)) && exchange.isDefault?.(rule)) continue;
     if ((snapshots.length > 0 && sameRule(previous.get(id), rule)) || sameRule(rules.get(id), rule)) continue;
     if (rule) rules.set(id, rule);
@@ -692,7 +709,7 @@ async function exchangeRuleSettings<T extends Rule>(
     const fromEmail = await getEmail();
     const destination = folderPath ?? await ensureSettingsFolder(config, exchange.type);
     await appendSettingsReplacement(config, destination, fromEmail, exchange.type,
-      exchange.encode(entries, Object.fromEntries(revisions)), uids);
+      exchange.encode(entries, Object.fromEntries(revisions)), replacedUids);
   }
 
   if (!changed && snapshots.length === 0) return null;

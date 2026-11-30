@@ -353,6 +353,7 @@ describe("settingsSidecarSync", () => {
         messages: [
           {
             uid: 5,
+            subject: "SuperMail-Settings: filters",
             body_text: JSON.stringify({
               version: 1,
               updatedAt: 1715000000,
@@ -427,7 +428,7 @@ describe("settingsSidecarSync", () => {
       mockCommands.imapFetchMessages.mockImplementation(async (_config, _folder, uids) => ({
         messages: await Promise.all(uids.filter((uid: number) => mail.has(uid)).map(async (uid: number) => {
           const decoded = await PostalMime.parse(mail.get(uid)!);
-          return { uid, body_text: decoded.text, body_html: decoded.html };
+          return { uid, subject: decoded.subject, body_text: decoded.text, body_html: decoded.html };
         })),
       }));
       mockCommands.imapFetchRawMessage.mockImplementation(async (_config, _folder, uid) => mail.get(uid));
@@ -470,6 +471,35 @@ describe("settingsSidecarSync", () => {
       expect(await syncFilterSettings(phone, testConfig, { strict: true })).toEqual([rule]);
       expect(mockCommands.imapFetchRawMessage).toHaveBeenCalledWith(testConfig, folder, 1);
       expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
+    });
+
+    it("preserves unrelated mail while updating the hidden filter snapshot", async () => {
+      mockFiltersStore[laptop] = [localRule(laptop)];
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+      const unrelatedUid = nextUid++;
+      mail.set(unrelatedUid, "Subject: An unrelated message\r\n\r\nThis is ordinary mail.");
+
+      const updated = { ...rule, isEnabled: true };
+      mockFiltersStore[laptop] = [localRule(laptop, updated)];
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+
+      expect(await syncFilterSettings(phone, testConfig, { strict: true })).toEqual([updated]);
+      expect(mockCommands.imapDeleteMessages).toHaveBeenCalledExactlyOnceWith(testConfig, folder, [1]);
+      expect(mail.has(unrelatedUid)).toBe(true);
+    });
+
+    it("downloads the replacement if another device removes a UID during sync", async () => {
+      mockFiltersStore[laptop] = [localRule(laptop)];
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+      const previous = mail.get(1)!;
+      mockCommands.imapFetchMessages.mockImplementationOnce(async () => {
+        mail.delete(1);
+        mail.set(nextUid++, previous);
+        return { messages: [] };
+      });
+
+      expect(await syncFilterSettings(phone, testConfig, { strict: true })).toEqual([rule]);
+      expect(mockCommands.imapAppendMessage).toHaveBeenCalledTimes(1);
     });
 
     it("retries a failed offline deletion and applies both the deletion and a new rule across devices", async () => {
@@ -521,6 +551,23 @@ describe("settingsSidecarSync", () => {
       }
       expect(mockCommands.imapAppendMessage).toHaveBeenCalledTimes(2);
     });
+
+    it("keeps a rule deleted when a device with a sync baseline has an old untracked copy", async () => {
+      const extra = { ...rule, id: "other-rule", name: "Other rule" };
+      mockFiltersStore[laptop] = [localRule(laptop, extra)];
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+      await syncFilterSettings(phone, testConfig, { strict: true });
+
+      mockFiltersStore[laptop].push(localRule(laptop));
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+      mockFiltersStore[laptop] = [localRule(laptop, extra)];
+      await syncFilterSettings(laptop, testConfig, { strict: true });
+
+      mockFiltersStore[phone].push(localRule(phone));
+      expect(await syncFilterSettings(phone, testConfig, { strict: true })).toEqual([extra]);
+      expect(mockFiltersStore[phone]).toEqual([localRule(phone, extra)]);
+      expect(mockCommands.imapAppendMessage).toHaveBeenCalledTimes(3);
+    });
   });
 
   describe("settings exchange with two SQLite databases and one IMAP folder", () => {
@@ -568,7 +615,7 @@ describe("settingsSidecarSync", () => {
       mockCommands.imapFetchMessages.mockImplementation(async (_config, _folder, uids: number[]) => ({
         messages: await Promise.all(uids.map(async (uid) => {
           const decoded = await PostalMime.parse(messages.get(uid)!);
-          return { uid, body_text: decoded.text };
+          return { uid, subject: decoded.subject, body_text: decoded.text };
         })),
       }));
       mockCommands.imapAppendMessage.mockImplementation(async (_config, destination, wire) => {
@@ -739,6 +786,7 @@ describe("settingsSidecarSync", () => {
           messages: [
             {
               uid: 1,
+              subject: "SuperMail-Settings: filters",
               body_text: JSON.stringify({ version: 1, updatedAt: 100, filters: [] }),
             },
           ],
