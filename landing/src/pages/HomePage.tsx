@@ -289,14 +289,14 @@ export function HomePage() {
                 <p className="mt-3 text-sm sm:text-base text-ink-muted leading-relaxed">
                   Other modern email clients store your labels, snoozes, and metadata on their own
                   proprietary cloud. SuiteMail synchronizes CRDT metadata and labels directly
-                  through your existing mail server—<strong>no additional data in the cloud</strong>.
+                  through your existing mail server.
                 </p>
               </div>
 
               <ul className="mt-6 pt-5 border-t border-line space-y-2.5 text-sm text-ink">
                 <li className="flex items-start gap-2.5">
                   <Server className="w-4 h-4 text-pine shrink-0 mt-0.5" />
-                  <span>No SuiteMail backend servers, no subscription lock-in, no sync account</span>
+                  <span>Use your existing mail account for sync</span>
                 </li>
                 <li className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-pine shrink-0 mt-0.5" />
@@ -380,7 +380,7 @@ export function HomePage() {
               </span>
               <p className="text-xs text-pine-ink/80 mt-1.5 leading-relaxed">
                 IMAP/SMTP, Gmail API, Microsoft Graph, EWS &amp; Proton Bridge—plus CRDT metadata
-                &amp; label sync. <strong>Zero SuiteMail cloud servers.</strong>
+                &amp; label sync.
               </p>
             </div>
 

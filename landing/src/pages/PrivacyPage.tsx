@@ -27,7 +27,7 @@ export function PrivacyPage() {
             Privacy Policy
           </h1>
           <p className="mt-4 text-base sm:text-lg text-ink-muted max-w-2xl leading-relaxed">
-            Effective Date: November 25, 2026 · Applies to SuiteMail desktop, mobile, and this
+            Effective November 30, 2026. Applies to SuiteMail desktop, mobile, and this
             website.
           </p>
         </div>
@@ -121,11 +121,14 @@ export function PrivacyPage() {
               </p>
               <p className="mt-3">
                 <strong>Optional Gmail push on Android.</strong> When you enable Faster Gmail alerts,
-                the Cloudflare relay receives your Gmail address and a Google identity credential to verify
-                ownership. It stores a protected hash of the address, a device push token, and delivery status.
-                Google sends the relay mailbox-change events containing the address and a history ID. The relay
-                uses Firebase Cloud Messaging to wake SuiteMail so it can
-                check Gmail directly. Message contents and Gmail access credentials stay off the relay.
+                the Cloudflare relay receives your Gmail address and verifies it with an email-only
+                Google identity credential that it discards after verification. Google Cloud Pub/Sub
+                sends the relay your Gmail address and a mailbox history ID when your inbox changes.
+                The relay queues the keyed hash of the address and the history ID. It stores the
+                keyed address hash, your device push token, a hash of the registration key, the
+                registration expiry, and the last delivered history ID. Firebase Cloud Messaging
+                receives the device push token and a wake-up signal. The app then uses its on-device
+                Gmail credentials to check for new messages directly with Google.
               </p>
               <p className="mt-3">
                 This static website is hosted on GitHub Pages. Standard web server access logs
@@ -162,11 +165,12 @@ export function PrivacyPage() {
                 with zero network transmission.
               </p>
               <p className="mt-3">
-                <strong>Optional Cloud AI Providers:</strong> If you explicitly choose to enter
-                your own API key for a cloud provider (such as Anthropic Claude, OpenAI, or
-                Google Gemini), SuiteMail sends only the message context required to fulfill your
-                requested action—gated by explicit consent controls—directly from your device to
-                that provider under your own API account and their respective privacy policy.
+                <strong>Optional external AI services.</strong> If you configure a cloud provider
+                such as Anthropic, OpenAI, Google Gemini, or GitHub Models, your device can send
+                prompts and relevant email context, such as message text and headers, directly to
+                that provider under your API account. If you configure an Ollama-compatible server
+                on another machine, that server receives the prompts and context. Processing and
+                retention depend on the provider and the settings and terms for your account.
               </p>
             </section>
 
@@ -212,8 +216,8 @@ export function PrivacyPage() {
                 8. Google API Services &amp; Limited Use
               </h2>
               <p>
-                SuiteMail’s use and transfer of information received from Google APIs to any other
-                app adheres to the{' '}
+                SuiteMail’s use and transfer of raw and derived data received from Google Workspace
+                APIs adheres to the{' '}
                 <a
                   href="https://developers.google.com/terms/api-services-user-data-policy"
                   target="_blank"
@@ -225,11 +229,22 @@ export function PrivacyPage() {
                 , including the Limited Use requirements.
               </p>
               <p className="mt-3">
-                SuiteMail fetches Gmail messages and Google Calendar data directly from Google.
-                The optional mobile push relay processes only the routing and mailbox-change data
-                described above. SuiteMail does not sell or share Google user data for advertising,
-                and does not use data obtained through Google Workspace APIs to develop, improve,
-                or train generalized artificial intelligence (AI) or machine learning (ML) models.
+                Depending on the features available on your device, SuiteMail accesses your Google
+                account email address and profile, Gmail messages and attachments, message headers,
+                labels, drafts and mailbox history, and Google Calendar lists and event details.
+                SuiteMail uses this data to identify the linked account, display and search mail,
+                manage drafts and labels, send mail, and display or manage calendar events.
+                SuiteMail connects directly to Google over HTTPS and protects stored credentials as
+                described above. Optional Gmail alerts and external AI processing use the data
+                transfers described in sections 2 and 4.
+              </p>
+              <p className="mt-3">
+                SuiteMail uses Google Workspace data and data derived from it to provide user-facing
+                features. SuiteMail does not sell that data or use it for advertising, lending, or
+                generalized model training. For email from Google Workspace APIs, use on-device AI
+                or an external AI service configured to exclude your data from model training and
+                improvement. Google’s unpaid Gemini API terms may allow Google to use submitted
+                content to improve its models. SuiteMail cannot determine those terms from your key.
               </p>
             </section>
 
@@ -238,14 +253,18 @@ export function PrivacyPage() {
                 9. Data Retention &amp; Deletion
               </h2>
               <p>
-                Your mailbox data stays on your devices and your own mail servers. Removing an
-                account in SuiteMail or deleting the local SuiteMail application data directory
-                permanently removes all local copies, caches, embeddings, and encrypted tokens
-                from your device.
+                SuiteMail keeps synced mail and calendar data locally so you can access it while
+                your account is connected. To disconnect the account, remove it in SuiteMail’s
+                account settings. To clear remaining local app data, clear SuiteMail’s app storage
+                on your phone or delete its local application data directory on desktop. You can
+                revoke SuiteMail’s Google authorization in your Google Account’s third-party
+                connections settings and manage the original messages and events in Gmail and
+                Google Calendar.
               </p>
               <p className="mt-3">
                 Turning off Faster Gmail alerts removes the phone’s registration when it can reach
-                the relay. Registrations expire after 30 days without renewal.
+                the relay. Registrations expire after 30 days without renewal, and the relay deletes
+                expired records during its daily cleanup.
               </p>
             </section>
 

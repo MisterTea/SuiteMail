@@ -196,7 +196,7 @@ export function SiteLayout({ activePage, children }: SiteLayoutProps) {
               </p>
               <div className="inline-flex items-center gap-2 text-xs font-mono text-pine-ink bg-pine-soft px-3 py-1.5 rounded-full">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Apache-2.0 Open Source · Zero Cloud Middlemen
+                Apache-2.0 Open Source · Local-First Email
               </div>
             </div>
 
