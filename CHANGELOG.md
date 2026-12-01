@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.19 (2026-11-30)
+
+* Show the current mailbox as a read-only label in Mailbox settings.
+* Keep notification toggles, category filters, quiet hours, and Gmail push registrations local to each mailbox on the device.
+* Fix Android Gmail push setup for accounts that already granted Gmail and Calendar access.
+
 ## 0.1.18 (2026-11-30)
 
 * Sign the Apple Silicon and Intel macOS builds with Developer ID and notarize them with Apple.
