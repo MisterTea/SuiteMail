@@ -1,5 +1,49 @@
 import { getSetting, setSetting } from "../db/settings";
 
+const MAIL_NOTIFICATION_SCHEDULE_PREFIX = "mail_notification_schedule:";
+export const GMAIL_PUSH_SETTING_PREFIX = "gmail_push:";
+
+const mailboxNotificationSettingKeys = [
+  "notifications_enabled",
+  "smart_notifications",
+  "notify_categories",
+] as const;
+
+export type MailboxNotificationSetting = (typeof mailboxNotificationSettingKeys)[number];
+
+export function isDeviceNotificationSetting(key: string): boolean {
+  return key.startsWith(MAIL_NOTIFICATION_SCHEDULE_PREFIX)
+    || key.startsWith(GMAIL_PUSH_SETTING_PREFIX)
+    || mailboxNotificationSettingKeys.some((setting) => key === setting || key.startsWith(`${setting}:`));
+}
+
+async function getMailboxNotificationSetting(key: MailboxNotificationSetting, accountId?: string): Promise<string | null> {
+  if (accountId) {
+    const saved = await getSetting(`${key}:${accountId}`);
+    if (saved != null) return saved;
+  }
+  return getSetting(key);
+}
+
+export function setMailboxNotificationSetting(accountId: string, key: MailboxNotificationSetting, value: string): Promise<void> {
+  return setSetting(`${key}:${accountId}`, value);
+}
+
+export async function areMailboxNotificationsEnabled(accountId?: string): Promise<boolean> {
+  return (await getMailboxNotificationSetting("notifications_enabled", accountId)) !== "false";
+}
+
+export async function getMailboxNotificationFilters(accountId: string): Promise<{ smart: boolean; categories: Set<string> }> {
+  const [smart, categories] = await Promise.all([
+    getMailboxNotificationSetting("smart_notifications", accountId),
+    getMailboxNotificationSetting("notify_categories", accountId),
+  ]);
+  return {
+    smart: smart !== "false",
+    categories: new Set((categories ?? "Primary").split(",").map((category) => category.trim()).filter(Boolean)),
+  };
+}
+
 export interface AccountNotificationPreferences {
   enabled: boolean;
   quiet: boolean;
@@ -18,7 +62,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: AccountNotificationPreferences = 
   digest: true,
 };
 
-const preferenceKey = (accountId: string) => `mail_notification_schedule:${accountId}`;
+const preferenceKey = (accountId: string) => MAIL_NOTIFICATION_SCHEDULE_PREFIX + accountId;
 
 export async function getAccountNotificationPreferences(accountId: string): Promise<AccountNotificationPreferences> {
   const saved = await getSetting(preferenceKey(accountId));

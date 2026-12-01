@@ -1,3 +1,5 @@
+import { isDeviceNotificationSetting } from "../notifications/notificationPreferences";
+
 const DEVICE_SETTINGS = new Set([
   "theme",
   "color_theme",
@@ -13,13 +15,10 @@ const DEVICE_SETTINGS = new Set([
   "email_list_width",
   "read_filter",
   "calendar_view",
-  "notifications_enabled",
-  "smart_notifications",
-  "notify_categories",
 ]);
 
 export function isDeviceSetting(key: string): boolean {
-  return DEVICE_SETTINGS.has(key) || key.startsWith("mail_notification_schedule:");
+  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key);
 }
 
 export function syncableSettings(settings: Record<string, string>): Record<string, string> {

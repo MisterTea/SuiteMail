@@ -187,7 +187,11 @@ describe("settingsSidecarSync", () => {
         settings: {
           theme: "dark", reading_pane_position: "bottom", sidebar_nav_config: "[]",
           notifications_enabled: "false", smart_notifications: "true", notify_categories: "Primary",
+          "notifications_enabled:acc-id": "false",
+          "smart_notifications:acc-id": "true",
+          "notify_categories:acc-id": "Primary",
           "mail_notification_schedule:acc-id": "{}",
+          "gmail_push:acc-id": '{"enabled":true,"token":"device-token","key":"registration-key"}',
           undo_send_delay_seconds: "10",
         },
       };
@@ -293,9 +297,17 @@ describe("settingsSidecarSync", () => {
         [300]
       );
     });
-    it("saves a notification preference locally without touching IMAP", async () => {
-      await applyGeneralSettingChangeAndUpload(testConfig, testConfig.username, "notifications_enabled", "false");
-      expect(mockSettingsStore.notifications_enabled).toBe("false");
+    it.each([
+      ["notifications_enabled", "false"],
+      ["notifications_enabled:acc-id", "false"],
+      ["smart_notifications:acc-id", "true"],
+      ["notify_categories:acc-id", "Primary"],
+      ["mail_notification_schedule:acc-id", '{"quiet":true}'],
+      ["gmail_push:acc-id", '{"enabled":true,"token":"device-token","key":"registration-key"}'],
+    ])("saves %s locally without touching IMAP", async (key, value) => {
+      const result = await applyGeneralSettingChangeAndUpload(testConfig, testConfig.username, key, value);
+      expect(mockSettingsStore[key]).toBe(value);
+      expect(result.settings).not.toHaveProperty(key);
       expect(mockCommands.imapListFolders).not.toHaveBeenCalled();
       expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
     });
@@ -303,7 +315,13 @@ describe("settingsSidecarSync", () => {
 
   describe("syncGeneralSettings and syncFilterSettings", () => {
     it("imports general settings without overwriting local appearance or notifications", async () => {
-      Object.assign(mockSettingsStore, { theme: "dark", notifications_enabled: "true" });
+      const localSettings = {
+        theme: "dark",
+        notifications_enabled: "true",
+        "notifications_enabled:acc-id": "true",
+        "gmail_push:acc-id": '{"enabled":true,"token":"this-device","key":"this-registration"}',
+      };
+      Object.assign(mockSettingsStore, localSettings);
       mockCommands.imapListFolders.mockResolvedValue([
         { path: ".settings/general", name: "general", raw_path: ".settings/general" },
       ]);
@@ -319,7 +337,11 @@ describe("settingsSidecarSync", () => {
                 theme: "rose",
                 reading_pane_position: "bottom",
                 notifications_enabled: "false",
+                "notifications_enabled:acc-id": "false",
+                "smart_notifications:acc-id": "false",
+                "notify_categories:acc-id": "Promotions",
                 "mail_notification_schedule:acc-id": "{}",
+                "gmail_push:acc-id": '{"enabled":false,"token":"other-device","key":"other-registration"}',
                 undo_send_delay_seconds: "10",
               },
             }),
@@ -334,7 +356,7 @@ describe("settingsSidecarSync", () => {
       const synced = await syncGeneralSettings("acc-1", testConfig);
       expect(synced).toEqual({ undo_send_delay_seconds: "10" });
       expect(mockSettingsStore).toEqual({
-        theme: "dark", notifications_enabled: "true", undo_send_delay_seconds: "10",
+        ...localSettings, undo_send_delay_seconds: "10",
       });
       // Old UID 1 was deleted
       expect(mockCommands.imapDeleteMessages).toHaveBeenCalledWith(

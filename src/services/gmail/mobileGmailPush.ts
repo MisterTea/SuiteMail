@@ -5,13 +5,13 @@ import { getAccount } from "../db/accounts";
 import { getDb } from "../db/connection";
 import { getSetting, setSetting } from "../db/settings";
 import { requestMailNotificationPermission } from "../notifications/notificationManager";
+import { GMAIL_PUSH_SETTING_PREFIX } from "../notifications/notificationPreferences";
 import { authorizeAndroidPushIdentity } from "./androidGoogleAuth";
 import { GmailApiError } from "./client";
 import { getGmailClient } from "./tokenManager";
 
 const relay = "https://suitemail-push-relay.jgmath2000.workers.dev";
 const topic = "projects/suiteleaf/topics/suitemail-mailbox-changes";
-const prefix = "gmail_push:";
 const oneDay = 24 * 60 * 60 * 1000;
 const busy = new Set<string>();
 let lastMaintenance = 0;
@@ -71,7 +71,7 @@ async function watch(accountId: string): Promise<number> {
 }
 
 async function removeRegistration(accountId: string, state: Registration) {
-  const key = prefix + accountId;
+  const key = GMAIL_PUSH_SETTING_PREFIX + accountId;
   // Persist the opt-out before contacting the relay so an offline device stops acting on pushes immediately.
   const disabled = JSON.stringify({ ...state, enabled: false });
   await setSetting(key, disabled);
@@ -84,7 +84,7 @@ async function removeRegistration(accountId: string, state: Registration) {
 }
 
 export async function gmailPushEnabled(accountId: string): Promise<boolean> {
-  return decodeRegistration(await getSetting(prefix + accountId))?.enabled ?? false;
+  return decodeRegistration(await getSetting(GMAIL_PUSH_SETTING_PREFIX + accountId))?.enabled ?? false;
 }
 
 export async function setGmailPushEnabled(accountId: string, enabled: boolean): Promise<void> {
@@ -93,7 +93,8 @@ export async function setGmailPushEnabled(accountId: string, enabled: boolean): 
   if (busy.has(accountId)) throw new Error("Push setup is already running for this account.");
   busy.add(accountId);
   try {
-    const previous = decodeRegistration(await getSetting(prefix + accountId));
+    const key = GMAIL_PUSH_SETTING_PREFIX + accountId;
+    const previous = decodeRegistration(await getSetting(key));
     if (!enabled) {
       if (previous) await removeRegistration(accountId, previous);
       return;
@@ -115,7 +116,7 @@ export async function setGmailPushEnabled(accountId: string, enabled: boolean): 
     if (!capabilities.platforms.includes(device.platform)) throw new Error("Push is not configured for this build.");
     const proof = platform === "android" ? await authorizeAndroidPushIdentity(account.email) : await iosNative.authorizePushIdentity({ email: account.email });
     const state: Registration = { enabled: false, key: previous?.key ?? randomKey(), token: device.token, expiration: 0 };
-    await setSetting(prefix + accountId, JSON.stringify(state));
+    await setSetting(key, JSON.stringify(state));
     try {
       const response = await request("/v1/registrations", {
         method: "POST", headers: { Authorization: `Bearer ${proof.token}`, "Content-Type": "application/json" },
@@ -128,7 +129,7 @@ export async function setGmailPushEnabled(accountId: string, enabled: boolean): 
       if (!stillActive?.is_active || stillActive.provider !== "gmail_api" || stillActive.email !== account.email) {
         throw new Error("The Gmail account changed during push setup.");
       }
-      await setSetting(prefix + accountId, JSON.stringify({ ...state, enabled: true, expiration }));
+      await setSetting(key, JSON.stringify({ ...state, enabled: true, expiration }));
     } catch (failure) {
       await removeRegistration(accountId, state).catch(() => {});
       throw failure;
@@ -144,14 +145,15 @@ export async function maintainMobileGmailPush(): Promise<void> {
   lastMaintenance = Date.now();
   const db = await getDb();
   const rows = await db.select<{ id: string; value: string; active: number }[]>(`
-    SELECT substr(s.key, 12) AS id, s.value, COALESCE(a.is_active, 0) AS active
-    FROM settings s LEFT JOIN accounts a ON s.key='gmail_push:' || a.id AND a.provider='gmail_api'
-    WHERE substr(s.key, 1, 11)='gmail_push:'
-  `);
+    SELECT substr(s.key, length($1) + 1) AS id, s.value, COALESCE(a.is_active, 0) AS active
+    FROM settings s LEFT JOIN accounts a ON s.key=$1 || a.id AND a.provider='gmail_api'
+    WHERE substr(s.key, 1, length($1))=$1
+  `, [GMAIL_PUSH_SETTING_PREFIX]);
   let device: Awaited<ReturnType<typeof pushToken>> | undefined;
   for (const row of rows) {
     const state = decodeRegistration(row.value);
     if (!state || busy.has(row.id)) continue;
+    const key = GMAIL_PUSH_SETTING_PREFIX + row.id;
     busy.add(row.id);
     try {
       if (!row.active || !state.enabled) {
@@ -163,13 +165,13 @@ export async function maintainMobileGmailPush(): Promise<void> {
       if (!due && state.token === device.token) continue;
       const response = await changeRegistration("PUT", state.key, device.token);
       if (response.status === 404) {
-        await db.execute("DELETE FROM settings WHERE key=$1 AND value=$2", [prefix + row.id, row.value]);
+        await db.execute("DELETE FROM settings WHERE key=$1 AND value=$2", [key, row.value]);
         continue;
       }
       if (!response.ok) continue;
       const expiration = due ? await watch(row.id) : state.expiration;
       const updated = JSON.stringify({ ...state, token: device.token, expiration });
-      await db.execute("UPDATE settings SET value=$1 WHERE key=$2 AND value=$3", [updated, prefix + row.id, row.value]);
+      await db.execute("UPDATE settings SET value=$1 WHERE key=$2 AND value=$3", [updated, key, row.value]);
     } catch { /* The foreground and native background checks can retry independently. */ }
     finally { busy.delete(row.id); }
   }

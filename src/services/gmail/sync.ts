@@ -7,6 +7,7 @@ import { upsertAttachment } from "../db/attachments";
 import { updateAccountSyncState } from "../db/accounts";
 import { deleteEmbeddingsForMessages } from "../db/embeddings";
 import { shouldNotifyForMessage, queueNewEmailNotification } from "../notifications/notificationManager";
+import { getMailboxNotificationFilters } from "../notifications/notificationPreferences";
 import { applyFiltersToMessages, isEmailFiltered, markEmailFiltered } from "../filters/filterEngine";
 import { getSetting, setSetting } from "../db/settings";
 import { getMailboxAutoArchiveCategories } from "../ai/mailboxAiSettings";
@@ -517,10 +518,7 @@ export async function deltaSync(
     // Load settings once for the whole sync cycle
     const autoArchiveCategories = await loadAutoArchiveCategories(accountId);
     const mutedThreadIds = await getMutedThreadIds(accountId);
-    const smartNotifications = (await getSetting("smart_notifications")) !== "false";
-    const notifyCategories = new Set(
-      ((await getSetting("notify_categories")) ?? "Primary").split(",").map((s) => s.trim()).filter(Boolean),
-    );
+    const { smart: smartNotifications, categories: notifyCategories } = await getMailboxNotificationFilters(accountId);
     const vipSenders = smartNotifications ? await getVipSenders(accountId) : new Set<string>();
 
     // 1. Plan each affected thread from local state (newest activity first).

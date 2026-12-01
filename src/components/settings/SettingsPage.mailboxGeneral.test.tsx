@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   tab: "mailbox-general" as string,
@@ -76,6 +76,8 @@ vi.mock("@/services/db/imageAllowlist", () => ({
   addToAllowlist: vi.fn(async () => {}),
   removeFromAllowlist: vi.fn(async () => {}),
 }));
+
+vi.mock("@/services/db/notificationVips", () => ({ getAllVipSenders: vi.fn(async () => []) }));
 
 vi.mock("@/services/db/sendAsAliases", () => ({
   getAliasesForAccount: mocks.getAliasesForAccount,
@@ -199,11 +201,13 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     });
   });
 
-  it("shows account actions, trusted image senders, send-as aliases, and CalDAV scoped to the selected mailbox in Mailbox > General", async () => {
+  it("displays the active mailbox as read-only and scopes General settings to it", async () => {
     mocks.tab = "mailbox-general";
     render(<SettingsPage />);
 
     expect(screen.getByRole("heading", { name: "Mailbox settings" })).toBeInTheDocument();
+    expect(screen.getByRole("definition")).toHaveTextContent("work@example.com");
+    expect(screen.queryByRole("combobox", { name: "Mailbox account" })).not.toBeInTheDocument();
     expect(await screen.findByText("trusted@work.com")).toBeInTheDocument();
     expect(await screen.findByText("Work Alias <alias@work.com>")).toBeInTheDocument();
     expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
@@ -214,9 +218,36 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     fireEvent.click(screen.getByRole("button", { name: "Re-authorize" }));
     await waitFor(() => expect(mocks.reauthorizeAccount).toHaveBeenCalledWith("acc-1", "work@example.com"));
 
-    // Switch to IMAP account (acc-2)
-    fireEvent.change(screen.getByLabelText("Mailbox account"), { target: { value: "acc-2" } });
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(screen.getByRole("definition")).toHaveTextContent("personal@example.com");
     expect(await screen.findByText("trusted@personal.com")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Calendar (CalDAV)", level: 3 })).toBeInTheDocument();
+  });
+
+  it("keeps notification toggles and category filters independent across mailboxes", async () => {
+    mocks.tab = "notifications";
+    mocks.settings.notifications_enabled = "true";
+    render(<SettingsPage />);
+
+    const toggle = (name: string) => screen.findByRole("switch", { name });
+    fireEvent.click(await screen.findByRole("button", { name: "Updates" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Updates" })).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(await toggle("Smart notifications"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Smart notifications" })).not.toBeChecked());
+    fireEvent.click(await toggle("Enable notifications"));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Enable notifications" })).not.toBeChecked());
+
+    expect(mocks.settings).toMatchObject({
+      notifications_enabled: "true",
+      "notifications_enabled:acc-1": "false",
+      "smart_notifications:acc-1": "false",
+      "notify_categories:acc-1": "Primary,Updates",
+    });
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(screen.getByRole("definition")).toHaveTextContent("personal@example.com");
+    expect(await toggle("Enable notifications")).toBeChecked();
+    expect(await toggle("Smart notifications")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Updates" })).toHaveAttribute("aria-pressed", "false");
   });
 });

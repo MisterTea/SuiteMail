@@ -90,13 +90,7 @@ public class GoogleAccountsPlugin extends Plugin {
     }
 
     private void request(PluginCall call, String email, boolean interactive) {
-        List<String> wanted = pushIdentity(call) ? Collections.singletonList(EMAIL_SCOPE) : SCOPES;
-        AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
-            .setRequestedScopes(wanted.stream().map(Scope::new).collect(Collectors.toList()));
-        // Always offer an account choice when adding: previously granted accounts must not hide other accounts.
-        if (email.isEmpty()) builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
-        else builder.setAccount(new Account(email, "com.google"));
-        Identity.getAuthorizationClient(getActivity()).authorize(builder.build())
+        Identity.getAuthorizationClient(getActivity()).authorize(buildAuthorizationRequest(email, pushIdentity(call)))
             .addOnSuccessListener(result -> {
                 if (result.hasResolution()) {
                     if (!interactive) {
@@ -110,11 +104,23 @@ public class GoogleAccountsPlugin extends Plugin {
             .addOnFailureListener(e -> failure(call, e));
     }
 
+    static AuthorizationRequest buildAuthorizationRequest(String email, boolean pushIdentity) {
+        List<String> wanted = pushIdentity ? Collections.singletonList(EMAIL_SCOPE) : SCOPES;
+        AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
+            .setRequestedScopes(wanted.stream().map(Scope::new).collect(Collectors.toList()));
+        // Relay credentials must exclude the mailbox's existing Gmail and Calendar grants.
+        if (pushIdentity) builder.setOptOutIncludingGrantedScopes(true);
+        // Always offer an account choice when adding a mailbox.
+        if (email.isEmpty()) builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+        else builder.setAccount(new Account(email, "com.google"));
+        return builder.build();
+    }
+
     private void complete(PluginCall call, AuthorizationResult result) {
         String token = result.getAccessToken();
         if (pushIdentity(call)) {
-            if (token == null || token.isEmpty() || !result.getGrantedScopes().contains(EMAIL_SCOPE)
-                || !result.getGrantedScopes().stream().allMatch(scope -> EMAIL_SCOPE.equals(scope) || "openid".equals(scope))) {
+            List<String> scopes = result.getGrantedScopes();
+            if (token == null || token.isEmpty() || !isEmailOnlyGrant(scopes)) {
                 reject(call, "Google did not return an email-only credential for relay registration.", "GOOGLE_PERMISSION_REQUIRED");
                 return;
             }
@@ -133,6 +139,11 @@ public class GoogleAccountsPlugin extends Plugin {
         data.put("expiresIn", 600);
         if (interactiveCall == call) interactiveCall = null;
         call.resolve(data);
+    }
+
+    static boolean isEmailOnlyGrant(List<String> scopes) {
+        return (scopes.contains(EMAIL_SCOPE) || scopes.contains("email"))
+            && scopes.stream().allMatch(scope -> EMAIL_SCOPE.equals(scope) || "email".equals(scope) || "openid".equals(scope));
     }
 
     private void reject(PluginCall call, String message, String code) {

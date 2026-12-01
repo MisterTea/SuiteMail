@@ -1,4 +1,3 @@
-import { addSettingChangeListener, getSetting } from "../db/settings";
 import { useComposerStore } from "../../stores/composerStore";
 import { navigateToLabel } from "../../router/navigate";
 import { Capacitor } from "@capacitor/core";
@@ -10,7 +9,7 @@ import { getThreadById } from "../db/threads";
 import { getVipSenders } from "../db/notificationVips";
 import { useAccountStore } from "@/stores/accountStore";
 import { useToastStore } from "@/stores/toastStore";
-import { getAccountNotificationPreferences, isDuringQuietHours } from "./notificationPreferences";
+import { areMailboxNotificationsEnabled, getAccountNotificationPreferences, isDuringQuietHours } from "./notificationPreferences";
 import { createBackgroundChecker } from "../backgroundCheckers";
 import { normalizeEmail } from "@/utils/emailUtils";
 import { isNoReplyAddress } from "@/utils/noReply";
@@ -215,7 +214,6 @@ async function notifyPlatform(
   snippet?: string,
   timestamp?: number | string | Date,
 ): Promise<void> {
-  if (!notificationsEnabled) return;
   const when = normalizeNotificationTimestamp(timestamp);
   const accountId = context?.accountId;
   const group = accountId ? `mailbox:${accountId}` : undefined;
@@ -223,12 +221,13 @@ async function notifyPlatform(
     ? useAccountStore.getState().accounts.find((account) => account.id === accountId)?.email
     : undefined;
   try {
+    if (!(await areMailboxNotificationsEnabled(accountId))) return;
     const platform = Capacitor.getPlatform();
     if (platform === "android" || platform === "ios") {
       if ((await LocalNotifications.checkPermissions()).display !== "granted") return;
       const preview = snippet === undefined ? "" : await getNotificationPreview(snippet, context);
       const smartReplies = platform === "android" && snippet !== undefined ? await getNotificationSmartReplies(context) : [];
-      if (!notificationsEnabled) return;
+      if (!(await areMailboxNotificationsEnabled(accountId))) return;
       const formattedBody = preview ? `${body} — ${preview}` : body;
       const largeBody = preview ? `${body}\n${preview}` : undefined;
       if (platform === "android") {
@@ -279,7 +278,6 @@ async function notifyPlatform(
 }
 
 let initialized = false;
-let notificationsEnabled = true;
 
 interface NotificationContext {
   threadId?: string;
@@ -308,10 +306,6 @@ export async function initNotifications(): Promise<void> {
   if (initialized) return;
   initialized = true;
 
-  notificationsEnabled = (await getSetting("notifications_enabled")) !== "false";
-  addSettingChangeListener(({ key, value }) => {
-    if (key === "notifications_enabled") notificationsEnabled = value !== "false";
-  });
   const platform = Capacitor.getPlatform();
   if (platform === "android" || platform === "ios") {
     const { plugin: nativeNotifications } = await getNativeMailNotifications();
@@ -359,7 +353,11 @@ export async function initNotifications(): Promise<void> {
       openNotification(context as NotificationContext);
     });
   }
-  if (notificationsEnabled) {
+  const accounts = useAccountStore.getState().accounts.filter((account) => account.isActive && account.provider !== "caldav");
+  const enabled = accounts.length
+    ? (await Promise.all(accounts.map((account) => areMailboxNotificationsEnabled(account.id)))).some(Boolean)
+    : await areMailboxNotificationsEnabled();
+  if (enabled) {
     void requestMailNotificationPermission().catch(() => {});
   }
   digestChecker.start();
@@ -371,8 +369,6 @@ export async function sendEmailNotification(
   context?: NotificationContext,
   timestamp?: number | string | Date,
 ): Promise<void> {
-  if (!notificationsEnabled) return;
-
   if (context) {
     lastNotificationContext = context;
     if (context.threadId) {
@@ -455,13 +451,12 @@ export function queueNewEmailNotification(
   timestamp?: number | string | Date,
   gmailMessageId?: string,
 ): void {
-  if (!notificationsEnabled) return;
-
   // Serialize preference checks + batch updates per account so concurrent
   // sync arrivals cannot each open their own batch.
   const previous = notifyChains.get(accountId) ?? Promise.resolve();
   const next = previous
     .then(async () => {
+      if (!(await areMailboxNotificationsEnabled(accountId))) return;
       if (accountId) {
         const preferences = await getAccountNotificationPreferences(accountId);
         if (!preferences.enabled) return;
@@ -478,8 +473,6 @@ export function queueNewEmailNotification(
           }
         }
       }
-      if (!notificationsEnabled) return;
-
       if (accountId && gmailMessageId) {
         const android = getAndroidMailNotifications();
         if (android && !(await android.claimGmailArrival({ accountId, messageId: gmailMessageId })).claimed) return;
@@ -540,7 +533,6 @@ export function notifyFollowUpDue(
   threadId?: string,
   accountId?: string,
 ): void {
-  if (!notificationsEnabled) return;
   const ctx = { threadId, accountId, subject };
   lastNotificationContext = ctx;
   if (threadId) recentContexts.set(threadId, ctx);
@@ -551,8 +543,7 @@ export function notifyFollowUpDue(
  * Show a notification for a snoozed email returning.
  */
 export function notifySnoozeReturn(subject: string): void {
-  if (!notificationsEnabled) return;
-  notifyPlatform("Snoozed email returned", subject || "(No subject)");
+  void notifyPlatform("Snoozed email returned", subject || "(No subject)");
 }
 
 /**
@@ -588,7 +579,7 @@ export async function openNotification(context?: NotificationContext): Promise<v
 
 let flushingDigest = false;
 const digestChecker = createBackgroundChecker("QuietMailDigest", async () => {
-  if (flushingDigest || !notificationsEnabled) return;
+  if (flushingDigest) return;
   flushingDigest = true;
   try {
     const db = await getDb();
@@ -596,6 +587,7 @@ const digestChecker = createBackgroundChecker("QuietMailDigest", async () => {
       "SELECT d.account_id, d.count, a.email FROM quiet_mail_digest d JOIN accounts a ON a.id = d.account_id",
     );
     for (const row of rows) {
+      if (!(await areMailboxNotificationsEnabled(row.account_id))) continue;
       const preferences = await getAccountNotificationPreferences(row.account_id);
       if (preferences.enabled && preferences.digest && isDuringQuietHours(preferences)) continue;
       if (preferences.enabled && preferences.digest) {
@@ -815,12 +807,4 @@ export function handleNotificationAction(actionId: string, threadId?: string): v
       }
       break;
   }
-}
-
-export function isNotificationsEnabled(): boolean {
-  return notificationsEnabled;
-}
-
-export function setNotificationsEnabled(enabled: boolean): void {
-  notificationsEnabled = enabled;
 }

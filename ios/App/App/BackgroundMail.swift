@@ -556,8 +556,11 @@ final class BackgroundMail {
 
     private func shouldNotifyForAccount(accountId: String, fromAddress: String) async -> Bool {
         do {
-            let globalRows = try await Self.select("SELECT value FROM settings WHERE key = $1", ["notifications_enabled"])
-            if let value = globalRows.first?["value"] as? String, value == "false" { return false }
+            let enabledRows = try await Self.select(
+                "SELECT value FROM settings WHERE key IN ($1, $2) ORDER BY CASE WHEN key = $1 THEN 0 ELSE 1 END LIMIT 1",
+                ["notifications_enabled:" + accountId, "notifications_enabled"]
+            )
+            if let value = enabledRows.first?["value"] as? String, value == "false" { return false }
             let prefRows = try await Self.select("SELECT value FROM settings WHERE key = $1", ["mail_notification_schedule:" + accountId])
             if let raw = prefRows.first?["value"] as? String,
                let data = raw.data(using: .utf8),

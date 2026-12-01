@@ -132,6 +132,24 @@ describe("Android new mail notifications", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("suppresses a pending notification only for the mailbox switched off before delivery", async () => {
+    const settings: Record<string, string> = { notifications_enabled: "false", "notifications_enabled:account-1": "true", "notifications_enabled:account-2": "true" };
+    mocks.getSetting.mockImplementation(async (key: string) => settings[key] ?? null);
+    const { queueNewEmailNotification } = await import("./notificationManager");
+
+    queueNewEmailNotification("Alice", "Muted mailbox", "thread-1", "account-1");
+    queueNewEmailNotification("Bob", "Enabled mailbox", "thread-2", "account-2");
+    queueNewEmailNotification("Carol", "Legacy disabled mailbox", "thread-3", "account-3");
+    await vi.advanceTimersByTimeAsync(1000);
+    settings["notifications_enabled:account-1"] = "false";
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      body: "Enabled mailbox",
+      group: "mailbox:account-2",
+    }));
+  });
+
   it("excludes Gmail arrivals already claimed by the background worker from the foreground batch", async () => {
     const claimedIds = new Set(["background-message"]);
     mocks.claimGmailArrival.mockImplementation(async ({ messageId }: { messageId: string }) => {

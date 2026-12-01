@@ -1,7 +1,7 @@
 import { getDb, withTransaction } from "../db/connection";
-import { getSetting } from "../db/settings";
 import { getVipSenders } from "../db/notificationVips";
 import { queueNewEmailNotification, shouldNotifyForMessage } from "./notificationManager";
+import { getMailboxNotificationFilters } from "./notificationPreferences";
 
 interface Arrival {
   thread_id: string;
@@ -21,12 +21,10 @@ export async function notifyNewlySyncedMail(accountId: string, previousSync: num
     return;
   }
 
-  const [smart, categories, vipSenders] = await Promise.all([
-    getSetting("smart_notifications"),
-    getSetting("notify_categories"),
+  const [{ smart, categories }, vipSenders] = await Promise.all([
+    getMailboxNotificationFilters(accountId),
     getVipSenders(accountId),
   ]);
-  const allowed = new Set((categories ?? "Primary").split(","));
   let fresh: Arrival[] = [];
   await withTransaction(async (db) => {
     fresh = await db.select<Arrival[]>(
@@ -56,7 +54,7 @@ export async function notifyNewlySyncedMail(accountId: string, previousSync: num
   });
   for (const message of fresh) {
     const address = message.from_address ?? undefined;
-    if (shouldNotifyForMessage(smart !== "false", allowed, vipSenders, message.category, address)) {
+    if (shouldNotifyForMessage(smart, categories, vipSenders, message.category, address)) {
       queueNewEmailNotification(
         message.from_name ?? address ?? "New mail",
         message.subject ?? "",

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { type Account } from "@/stores/accountStore";
 import { addVipSender, getAllVipSenders, removeVipSender, type NotificationVip } from "@/services/db/notificationVips";
 import {
   getAccountNotificationPreferences,
@@ -8,10 +7,7 @@ import {
 } from "@/services/notifications/notificationPreferences";
 import { Button } from "../ui/Button";
 
-export function AccountNotificationSettings({ accounts, activeAccountId }: { accounts: Account[]; activeAccountId: string | null }) {
-  const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
-  const [selection, setSelection] = useState<string | null>(null);
-  const accountId = mailAccounts.find((account) => account.id === (selection ?? activeAccountId))?.id ?? mailAccounts[0]?.id;
+export function AccountNotificationSettings({ accountId }: { accountId: string }) {
   const [loaded, setLoaded] = useState<{ accountId: string; value: AccountNotificationPreferences } | null>(null);
   const [senders, setSenders] = useState<NotificationVip[]>([]);
   const [email, setEmail] = useState("");
@@ -20,7 +16,6 @@ export function AccountNotificationSettings({ accounts, activeAccountId }: { acc
   const preferences = loaded?.accountId === accountId ? loaded?.value : null;
 
   useEffect(() => {
-    if (!accountId) return;
     let active = true;
     setError("");
     setEmail("");
@@ -35,7 +30,6 @@ export function AccountNotificationSettings({ accounts, activeAccountId }: { acc
     return () => { active = false; };
   }, [accountId]);
 
-  if (!accountId) return null;
   const save = async (change: Partial<AccountNotificationPreferences>) => {
     if (!preferences || saving) return;
     setError("");
@@ -67,12 +61,6 @@ export function AccountNotificationSettings({ accounts, activeAccountId }: { acc
 
   return (
     <div className="space-y-4 text-sm">
-      <label className="flex flex-wrap items-center justify-between gap-2">
-        Account
-        <select value={accountId} disabled={saving} onChange={(event) => setSelection(event.target.value)} className="rounded-md bg-bg-tertiary border border-border-primary p-2">
-          {mailAccounts.map((account) => <option key={account.id} value={account.id}>{account.email}</option>)}
-        </select>
-      </label>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {preferences && (
         <>

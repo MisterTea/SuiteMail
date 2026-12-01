@@ -2,6 +2,12 @@ import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import { ImageAllowlistSettings } from "./ImageAllowlistSettings";
 import { isElectron, platformInvoke, platformOpenUrl } from "@/platform";
 import { requestMailNotificationPermission } from "@/services/notifications/notificationManager";
+import {
+  areMailboxNotificationsEnabled,
+  getMailboxNotificationFilters,
+  setMailboxNotificationSetting,
+  type MailboxNotificationSetting,
+} from "@/services/notifications/notificationPreferences";
 import { SEND_CHECKS } from "../composer/SendChecks";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@/services/ai/androidHostAi";
 import { SandboxAccountSettings } from "./SandboxAccountSettings";
@@ -16,7 +22,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "@tanstack/react-router";
 import { useUIStore } from "@/stores/uiStore";
 import { navigateToLabel, navigateToSettings } from "@/router/navigate";
-import { useAccountStore } from "@/stores/accountStore";
+import { useAccountStore, type Account } from "@/stores/accountStore";
 import { getSetting, setSetting, getSecureSetting, setSecureSetting } from "@/services/db/settings";
 import {
   loadMailboxAiSettings,
@@ -151,8 +157,6 @@ export function SettingsPage() {
     window.addEventListener("suitemail-sync-done", refresh);
     return () => { revision++; window.removeEventListener("suitemail-sync-done", refresh); };
   }, [ios, activeTab, accounts]);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [notificationPermissionMessage, setNotificationPermissionMessage] = useState("");
   const activeAccountId = useAccountStore((state) => state.activeAccountId);
   const [sendChecks, setSendChecks] = useState<Record<string, boolean>>({});
   const [undoSendDelay, setUndoSendDelay] = useState("5");
@@ -199,16 +203,12 @@ export function SettingsPage() {
   const [reauthStatus, setReauthStatus] = useState<Record<string, "idle" | "authorizing" | "done" | "error">>({});
   const [resyncStatus, setResyncStatus] = useState<Record<string, "idle" | "syncing" | "done" | "error">>({});
   const [exportStatus, setExportStatus] = useState<Record<string, "idle" | "exporting" | "done" | "error">>({});
-  const [smartNotifications, setSmartNotifications] = useState(true);
-  const [notifyCategories, setNotifyCategories] = useState<Set<string>>(() => new Set(["Primary"]));
   const [pgpIdentity, setPgpIdentity] = useState<{ publicKey: string; fingerprint: string } | null>(null);
   const [pgpCopied, setPgpCopied] = useState(false);
 
   // Load settings from DB
   useEffect(() => {
     async function load() {
-      const notif = await getSetting("notifications_enabled");
-      setNotificationsEnabled(notif !== "false");
       const delay = await getSetting("undo_send_delay_seconds");
       setUndoSendDelay(delay ?? "5");
       let envCredentials: { clientId: string; clientSecret: string } | undefined;
@@ -277,13 +277,6 @@ export function SettingsPage() {
       const copilotModelVal = await getSetting("copilot_model");
       if (copilotModelVal) setCopilotModel(copilotModelVal);
 
-      // Load smart notification settings
-      const smartNotif = await getSetting("smart_notifications");
-      setSmartNotifications(smartNotif !== "false");
-      const notifCats = await getSetting("notify_categories");
-      if (notifCats !== null) {
-        setNotifyCategories(new Set(notifCats.split(",").map((s) => s.trim()).filter(Boolean)));
-      }
       const checks = await Promise.all(SEND_CHECKS.map(async (check) => {
         const saved = await getSetting(check.key);
         return [check.key, saved == null ? check.defaultOn : saved === "true"] as const;
@@ -317,13 +310,6 @@ export function SettingsPage() {
     }
     load();
   }, []);
-
-  const handleNotificationsToggle = useCallback(async () => {
-    const newVal = !notificationsEnabled;
-    setNotificationsEnabled(newVal);
-    await setSetting("notifications_enabled", newVal ? "true" : "false");
-    if (newVal) await requestMailNotificationPermission().catch(() => false);
-  }, [notificationsEnabled]);
 
   const handleUndoDelayChange = useCallback(async (value: string) => {
     setUndoSendDelay(value);
@@ -841,69 +827,7 @@ export function SettingsPage() {
               )}
 
               {activeTab === "notifications" && (
-                <>
-                  <Section title="Notifications">
-                    <ToggleRow
-                      label="Enable notifications"
-                      checked={notificationsEnabled}
-                      onToggle={handleNotificationsToggle}
-                    />
-                    <ToggleRow
-                      label="Smart notifications"
-                      description="Only notify for selected categories and VIP senders"
-                      checked={smartNotifications}
-                      onToggle={async () => {
-                        const newVal = !smartNotifications;
-                        setSmartNotifications(newVal);
-                        await setSetting("smart_notifications", newVal ? "true" : "false");
-                      }}
-                    />
-                    {notificationsEnabled && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="secondary" onClick={async () => {
-                          const allowed = await requestMailNotificationPermission().catch(() => false);
-                          setNotificationPermissionMessage(allowed ? "Notifications are allowed on this device." : "Allow SuiteMail notifications in your device settings.");
-                        }}>Check notification permission</Button>
-                        {notificationPermissionMessage && <p role="status" className="text-xs text-text-tertiary">{notificationPermissionMessage}</p>}
-                      </div>
-                    )}
-                  </Section>
-
-                  {notificationsEnabled && smartNotifications && (
-                    <Section title="Category Filters">
-                        <div>
-                          <span className="text-sm text-text-secondary">Notify for categories</span>
-                          <div className="flex flex-wrap gap-2 mt-2">
-                            {(["Primary", "Updates", "Promotions", "Social", "Newsletters"] as const).map((cat) => (
-                              <button
-                                key={cat}
-                                aria-pressed={notifyCategories.has(cat)}
-                                onClick={async () => {
-                                  const next = new Set(notifyCategories);
-                                  if (next.has(cat)) next.delete(cat);
-                                  else next.add(cat);
-                                  setNotifyCategories(next);
-                                  await setSetting("notify_categories", [...next].join(","));
-                                }}
-                                className={`px-2.5 py-1 text-xs rounded-full transition-colors border ${
-                                  notifyCategories.has(cat)
-                                    ? "bg-accent/15 text-accent border-accent/30"
-                                    : "bg-bg-tertiary text-text-tertiary border-border-primary hover:text-text-primary"
-                                }`}
-                              >
-                                {cat}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                    </Section>
-                  )}
-                  {notificationsEnabled && (
-                    <Section title="Account notifications">
-                      <AccountNotificationSettings accounts={accounts} activeAccountId={activeAccountId} />
-                    </Section>
-                  )}
-                </>
+                <MailboxNotificationsTab accounts={accounts} activeAccountId={activeAccountId} />
               )}
 
               {activeTab === "composing" && (
@@ -1589,8 +1513,7 @@ function MailboxGeneralSettings({
   onRemove: (accountId: string) => void;
 }) {
   const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-  const account = mailAccounts.find((a) => a.id === (selectedAccountId ?? activeAccountId)) ?? mailAccounts[0] ?? null;
+  const account = mailAccounts.find((a) => a.id === activeAccountId) ?? mailAccounts[0] ?? null;
 
   if (!account) {
     return (
@@ -1605,20 +1528,10 @@ function MailboxGeneralSettings({
   return (
     <>
       <Section title="Mailbox">
-        <SettingRow label="Account">
-          <select
-            aria-label="Mailbox account"
-            value={account.id}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
-            className="w-64 max-w-full bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-          >
-            {mailAccounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.email}
-              </option>
-            ))}
-          </select>
-        </SettingRow>
+        <dl className="flex items-baseline justify-between gap-3 text-sm">
+          <dt className="text-text-secondary">Account</dt>
+          <dd className="min-w-0 text-right text-text-primary [overflow-wrap:anywhere]">{account.email}</dd>
+        </dl>
       </Section>
 
       <Section title="Account">
@@ -2441,6 +2354,124 @@ function SettingRow({
   );
 }
 
+function MailboxNotificationsTab({ accounts, activeAccountId }: { accounts: Account[]; activeAccountId: string | null }) {
+  const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
+  const account = mailAccounts.find((account) => account.id === activeAccountId) ?? mailAccounts[0];
+  if (!account) return <p className="text-sm text-text-tertiary">No mail accounts connected</p>;
+
+  return <MailboxNotificationSettings key={account.id} account={account} />;
+}
+
+function MailboxNotificationSettings({ account }: { account: Account }) {
+  const [preferences, setPreferences] = useState<{ enabled: boolean; smart: boolean; categories: Set<string> } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [permissionMessage, setPermissionMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([areMailboxNotificationsEnabled(account.id), getMailboxNotificationFilters(account.id)])
+      .then(([enabled, filters]) => {
+        if (active) setPreferences({ enabled, ...filters });
+      })
+      .catch(() => { if (active) setError("Couldn’t load notification settings."); });
+    return () => { active = false; };
+  }, [account.id]);
+
+  const save = async (
+    key: MailboxNotificationSetting,
+    value: string,
+    next: NonNullable<typeof preferences>,
+  ) => {
+    setSaving(true);
+    setError("");
+    try {
+      await setMailboxNotificationSetting(account.id, key, value);
+      setPreferences(next);
+      if (key === "notifications_enabled" && next.enabled) {
+        void requestMailNotificationPermission().catch(() => false);
+      }
+    } catch {
+      setError("Couldn’t save notification settings.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Section title="Notifications">
+        <dl className="flex items-baseline justify-between gap-3 text-sm">
+          <dt className="text-text-secondary">Account</dt>
+          <dd className="min-w-0 text-right text-text-primary [overflow-wrap:anywhere]">{account.email}</dd>
+        </dl>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {preferences && (
+          <>
+            <ToggleRow
+              label="Enable notifications"
+              checked={preferences.enabled}
+              disabled={saving}
+              onToggle={() => void save("notifications_enabled", String(!preferences.enabled), { ...preferences, enabled: !preferences.enabled })}
+            />
+            <ToggleRow
+              label="Smart notifications"
+              description="Only notify for selected categories and VIP senders"
+              checked={preferences.smart}
+              disabled={saving}
+              onToggle={() => void save("smart_notifications", String(!preferences.smart), { ...preferences, smart: !preferences.smart })}
+            />
+            {preferences.enabled && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={async () => {
+                  const allowed = await requestMailNotificationPermission().catch(() => false);
+                  setPermissionMessage(allowed ? "Notifications are allowed on this device." : "Allow SuiteMail notifications in your device settings.");
+                }}>Check notification permission</Button>
+                {permissionMessage && <p role="status" className="text-xs text-text-tertiary">{permissionMessage}</p>}
+              </div>
+            )}
+          </>
+        )}
+      </Section>
+
+      {preferences?.enabled && preferences.smart && (
+        <Section title="Category Filters">
+          <div>
+            <span className="text-sm text-text-secondary">Notify for categories</span>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {(["Primary", "Updates", "Promotions", "Social", "Newsletters"] as const).map((category) => (
+                <button
+                  key={category}
+                  aria-pressed={preferences.categories.has(category)}
+                  disabled={saving}
+                  onClick={() => {
+                    const categories = new Set(preferences.categories);
+                    if (categories.has(category)) categories.delete(category);
+                    else categories.add(category);
+                    void save("notify_categories", [...categories].join(","), { ...preferences, categories });
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-full transition-colors border ${
+                    preferences.categories.has(category)
+                      ? "bg-accent/15 text-accent border-accent/30"
+                      : "bg-bg-tertiary text-text-tertiary border-border-primary hover:text-text-primary"
+                  }`}
+                >
+                  {category}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Section>
+      )}
+      {preferences?.enabled && (
+        <Section title="Account notifications">
+          <AccountNotificationSettings accountId={account.id} />
+        </Section>
+      )}
+    </>
+  );
+}
+
 function MailboxAiSettings({
   accounts,
   activeAccountId,
@@ -2744,11 +2775,13 @@ function ToggleRow({
   label,
   description,
   checked,
+  disabled,
   onToggle,
 }: {
   label: string;
   description?: string;
   checked: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }) {
   return (
@@ -2761,6 +2794,7 @@ function ToggleRow({
       </div>
       <button
         onClick={onToggle}
+        disabled={disabled}
         role="switch"
         aria-checked={checked}
         aria-label={label}

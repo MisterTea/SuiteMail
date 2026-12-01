@@ -243,8 +243,10 @@ public class BackgroundMailWorker extends Worker {
     private boolean shouldNotifyForAccount(String accountId,String fromAddress){
         if(!MailNotifications.canPost(context))return false;
         try{
-            JSONArray globalRows=AppDatabase.select(context,"SELECT value FROM settings WHERE key=$1","notifications_enabled");
-            if(globalRows.length()>0 && "false".equals(AppDatabase.string(globalRows.getJSONObject(0),"value")))return false;
+            JSONArray enabledRows=AppDatabase.select(context,
+                "SELECT value FROM settings WHERE key IN ($1, $2) ORDER BY CASE WHEN key=$1 THEN 0 ELSE 1 END LIMIT 1",
+                "notifications_enabled:"+accountId,"notifications_enabled");
+            if(enabledRows.length()>0 && "false".equals(AppDatabase.string(enabledRows.getJSONObject(0),"value")))return false;
             JSONArray prefRows=AppDatabase.select(context,"SELECT value FROM settings WHERE key=$1","mail_notification_schedule:"+accountId);
             if(prefRows.length()>0){
                 String raw=AppDatabase.string(prefRows.getJSONObject(0),"value");
