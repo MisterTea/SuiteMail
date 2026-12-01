@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.18 (2026-11-30)
+
+* Sign the Apple Silicon and Intel macOS builds with Developer ID and notarize them with Apple.
+* Add optional Gmail push notifications on Android and iOS, deduplicate Android Gmail alerts, and improve notification previews and thread opening.
+* Improve IMAP smart-filter sync and mark threads as read when opened.
+* Improve inbox and reading-pane navigation, open links from email in the system browser, and let users remove the screenshot from a feedback report.
+* Add a signed iOS IPA export for TestFlight and App Store Connect.
+
 ## 0.1.17 (2026-11-29)
 
 * Use IMAP IDLE for near-real-time Inbox updates while SuiteMail is running, including desktop Proton Bridge accounts.
