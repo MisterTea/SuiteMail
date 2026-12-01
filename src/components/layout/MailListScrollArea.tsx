@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from "react";
-import { triggerSync } from "@/services/gmail/syncManager";
+import { refreshMail } from "@/services/gmail/refreshMail";
 import { useAccountStore } from "@/stores/accountStore";
 
 const DRAG_SLOP = 8;
@@ -76,7 +76,7 @@ export function MailListScrollArea({ scrollRef, unified = false, className = "",
       if (!accountIds.length) return;
       refreshing.current = true;
       setIsRefreshing(true);
-      void triggerSync(accountIds)
+      void refreshMail(accountIds)
         .catch((error) => console.error("Manual sync failed:", error))
         .finally(() => {
           refreshing.current = false;

@@ -11,10 +11,11 @@ import {
 
 export interface FeedbackDialogProps {
   screenshot: string;
+  onRemoveScreenshot: () => void;
   onClose: () => void;
 }
 
-export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
+export function FeedbackDialog({ screenshot, onRemoveScreenshot, onClose }: FeedbackDialogProps) {
   const [type, setType] = useState<"bug" | "feature">("bug");
   const [text, setText] = useState("");
   const [includeLogs, setIncludeLogs] = useState(true);
@@ -148,7 +149,21 @@ export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
         ) : (
           <>
             <div className="feedback-thumbnail-wrapper">
-              <label>Screenshot Preview</label>
+              <div className="feedback-thumbnail-header">
+                <span>Screenshot Preview</span>
+                {screenshot ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      onRemoveScreenshot();
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    Remove screenshot
+                  </button>
+                ) : null}
+              </div>
               <div className="feedback-thumbnail-container">
                 {screenshot ? (
                   <img
@@ -158,7 +173,7 @@ export function FeedbackDialog({ screenshot, onClose }: FeedbackDialogProps) {
                   />
                 ) : (
                   <div className="feedback-no-screenshot">
-                    No screenshot captured
+                    No screenshot attached
                   </div>
                 )}
               </div>

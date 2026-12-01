@@ -3,7 +3,9 @@ package com.suitemail.app;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import static org.junit.Assert.*;
 
 public class BackgroundMailWorkerTest {
@@ -89,6 +91,31 @@ public class BackgroundMailWorkerTest {
         assertNull(BackgroundMailWorker.extractNotifiableMessage(
             BackgroundMailWorker.singleMessageThread(msg), "me@example.com"
         ));
+    }
+
+    @Test public void summarizesTheGmailBodyBeforeShowingAnIndividualNotification() throws Exception {
+        String update = "The Lakeway planning board approved the factory expansion on Tuesday.";
+        String body = "Good morning, Lake Travis & Westlake!\n" + update
+            + "\nOn Monday, Pat wrote:\n> The planning board has rejected the Lakeway factory expansion.";
+        JSONObject payload = new JSONObject().put("mimeType", "multipart/alternative")
+            .put("headers", new JSONArray().put(new JSONObject().put("name", "Subject").put("value", "Lakeway development")))
+            .put("parts", new JSONArray().put(new JSONObject().put("mimeType", "text/plain")
+                .put("body", new JSONObject().put("data", Base64.getUrlEncoder().encodeToString(body.getBytes(StandardCharsets.UTF_8))))));
+        JSONObject message = new JSONObject().put("id", "m1").put("threadId", "t1")
+            .put("labelIds", new JSONArray().put("INBOX").put("UNREAD"))
+            .put("snippet", "Good morning, Lake Travis!").put("payload", payload);
+        BackgroundMailWorker.NotifiableMessage note = BackgroundMailWorker.extractNotifiableMessage(message, "me@example.com");
+
+        assertEquals(update, note.preview(true));
+        assertEquals("Good morning, Lake Travis!", note.preview(false));
+    }
+
+    @Test public void fallsBackToTheProviderPreviewWhenTheBodyHasOnlyAGreeting() throws Exception {
+        JSONObject message = new JSONObject().put("id", "g1").put("subject", "Inbox update")
+            .put("bodyPreview", "Hello, team!").put("bodyContent", "Hello, team!").put("bodyContentType", "text");
+        BackgroundMailWorker.NotifiableMessage note =
+            BackgroundMailWorker.extractGraphNotifiableMessage(message, "me@example.com", null);
+        assertEquals("Hello, team!", note.preview(true));
     }
 
     @Test public void encryptsAndDecryptsCredentialsWithAesGcm() throws Exception {

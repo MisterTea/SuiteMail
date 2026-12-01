@@ -20,7 +20,7 @@ import {
 import { getAccount, type DbAccount } from "../db/accounts";
 import { findSpecialFolder } from "../imap/messageHelper";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
-import { upsertMessage } from "../db/messages";
+import { getMessageIdsForThreads, upsertMessage } from "../db/messages";
 import { upsertThread, setThreadLabels, getThreadLabelIds } from "../db/threads";
 import { markEmailFiltered } from "../filters/filterEngine";
 import { syncConversationLabelsToRemote } from "../imap/metadataSidecarSync";
@@ -329,12 +329,15 @@ export class ImapSmtpProvider implements EmailProvider {
   }
 
   async markRead(
-    _threadId: string,
-    _messageIds: string[],
+    threadId: string,
+    messageIds: string[],
     read: boolean,
   ): Promise<void> {
+    const ids = messageIds.length > 0
+      ? messageIds
+      : (await getMessageIdsForThreads(this.accountId, [threadId])).get(threadId) ?? [];
     const config = await this.getImapConfig();
-    const grouped = this.groupByFolder(_messageIds);
+    const grouped = this.groupByFolder(ids);
 
     for (const [folder, uids] of grouped) {
       await imapSetFlags(config, folder, uids, ["Seen"], read);

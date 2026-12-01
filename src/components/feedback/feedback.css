@@ -63,10 +63,25 @@
   gap: 6px;
 }
 
-.feedback-thumbnail-wrapper label {
+.feedback-thumbnail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   font-weight: 500;
   color: var(--color-text-secondary, #5f6368);
+}
+
+.feedback-thumbnail-header button {
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--color-text-primary, inherit);
+  cursor: pointer;
+}
+
+.feedback-thumbnail-header button:hover:not(:disabled) {
+  background: var(--color-bg-hover, #f1f3f4);
 }
 
 .feedback-thumbnail-container {

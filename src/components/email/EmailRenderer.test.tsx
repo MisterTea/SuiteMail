@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { EmailRenderer } from "./EmailRenderer";
 import type { DbAttachment } from "@/services/db/attachments";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
+import { platformOpenUrl } from "@/platform";
 
 const themeState = vi.hoisted(() => ({ theme: "light" }));
 
 // Mock dependencies
 vi.mock("@/platform", () => ({
-  platformOpenUrl: vi.fn(),
+  platformOpenUrl: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/utils/sanitize", () => ({
@@ -121,6 +122,18 @@ describe("EmailRenderer", () => {
       <EmailRenderer html="<p>Hello</p>" text={null} />,
     );
     expect(container.querySelector("iframe")).toBeTruthy();
+  });
+
+  it.each([
+    '<a href="https://example.com/article" target="_self"><span id="link-text">Read more</span></a>',
+    '<svg><a href="https://example.com/article"><text id="link-text">Read more</text></a></svg>',
+  ])("opens links through the platform without navigating the message frame (%s)", (html) => {
+    const { container } = render(<EmailRenderer html={`<p>Message body</p>${html}`} text={null} />);
+    const doc = container.querySelector("iframe")!.contentDocument!;
+
+    expect(fireEvent.click(doc.querySelector("#link-text")!)).toBe(false);
+    expect(platformOpenUrl).toHaveBeenCalledExactlyOnceWith("https://example.com/article");
+    expect(doc.querySelector("p")).toHaveTextContent("Message body");
   });
 
   it("saves trust from a message and applies a later revocation", async () => {

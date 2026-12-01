@@ -27,7 +27,8 @@ import { isAppReady, whenAppReady } from "../appReady";
 import { rememberThreadHint } from "./openHints";
 
 let nextNotificationId = Date.now() % 1_000_000_000;
-const SUMMARY_TIMEOUT_MS = 5_000;
+const SUMMARY_TIMEOUT_MS = 20_000;
+const SMART_REPLIES_TIMEOUT_MS = 5_000;
 
 export type MailNotificationActionType = "archive" | "mark_read" | "reply";
 export type NotificationActionToastOutcome = "success" | "queued" | "failed";
@@ -194,7 +195,7 @@ async function getNotificationSmartReplies(context?: NotificationContext): Promi
         : [];
     };
     const timeout = new Promise<string[]>((resolve) => {
-      timer = setTimeout(() => resolve([]), SUMMARY_TIMEOUT_MS);
+      timer = setTimeout(() => resolve([]), SMART_REPLIES_TIMEOUT_MS);
     });
     return await Promise.race([
       fetchReplies().catch(() => []),

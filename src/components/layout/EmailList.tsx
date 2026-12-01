@@ -3,7 +3,7 @@ import { IOSDrafts, useIOSDrafts } from "./IOSDrafts";
 import { openThreadDraft } from "@/services/draft/openThreadDraft";
 import { mapDbThread } from "@/services/db/mapThread";
 import { useToastStore } from "@/stores/toastStore";
-import { useEffect, useCallback, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from "react";
 import { CSSTransition } from "react-transition-group";
 import { ThreadCard } from "../email/ThreadCard";
 import { MailListScrollArea } from "./MailListScrollArea";
@@ -16,7 +16,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useActiveLabel, useSelectedThreadId, useActiveCategory } from "@/hooks/useRouteNavigation";
 import { navigateToThread, navigateToLabel } from "@/router/navigate";
-import { getThreadsForAccount, getThreadsForCategory, getThreadsForLabels, getThreadsForOtherInbox } from "@/services/db/threads";
+import { getThreadById, getThreadsForAccount, getThreadsForCategory, getThreadsForLabels, getThreadsForOtherInbox } from "@/services/db/threads";
 import { gmailNavSpec, gmailViewLabelIds } from "@/constants/gmailSidebar";
 import { getCategoriesForThreads, getCategoryUnreadCounts } from "@/services/db/threadCategories";
 import { getActiveFollowUpThreadIds } from "@/services/db/followUpReminders";
@@ -25,11 +25,12 @@ import { useLabelStore } from "@/stores/labelStore";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useComposerStore } from "@/stores/composerStore";
+import { parseSearchQuery } from "@/services/search/searchParser";
 import { getSmartFolderSearchQuery, mapSmartFolderRows, type SmartFolderRow } from "@/services/search/smartFolderQuery";
 import { getDb } from "@/services/db/connection";
 import { addSettingChangeListener } from "@/services/db/settings";
 import { AICORE_READY_EVENT } from "@/services/ai/providers/aicoreProvider";
-import { triggerSync } from "@/services/gmail/syncManager";
+import { MANUAL_MAIL_REFRESH_EVENT, refreshMail } from "@/services/gmail/refreshMail";
 import { archiveThread, trashThread, permanentDeleteThread, spamThread, markThreadRead, starThread } from "@/services/emailActions";
 import { BatchActionBar } from "../email/BatchActionBar";
 import { MoveToFolderDialog } from "../email/MoveToFolderDialog";
@@ -87,7 +88,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     if (!activeAccountId || isAccountSyncing || isCheckingForMail) return;
     setIsCheckingForMail(true);
     try {
-      await triggerSync([activeAccountId]);
+      await refreshMail([activeAccountId]);
     } catch (error) {
       console.error("Manual sync failed:", error);
     } finally {
@@ -150,6 +151,21 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
   // In split mode, use the router's category; in unified mode, always use "All"
   const activeCategory = inboxViewMode === "split" ? routerCategory : "All";
+  const isUnreadFolder = smartFolderId === "sf-unread"
+    && parseSearchQuery(activeSmartFolder?.query ?? "").isUnread === true;
+  const openedUnreadIds = useMemo(
+    () => new Set<string>(),
+    [activeAccountId, activeLabel, activeCategory, readFilter, activeSmartFolder?.query],
+  );
+  const selectedThread = useThreadStore((s) => selectedThreadId ? s.threadMap.get(selectedThreadId) : undefined);
+  // Capture selection before the reading pane can mark the thread as read.
+  useLayoutEffect(() => {
+    if ((isUnreadFolder || readFilter === "unread") && selectedThread
+        && selectedThread.accountId === activeAccountId && !selectedThread.isRead) {
+      openedUnreadIds.add(selectedThread.id);
+    }
+  }, [activeAccountId, isUnreadFolder, readFilter, selectedThread, openedUnreadIds]);
+
   const setActiveCategory = inboxViewMode === "split"
     ? (cat: string) => navigateToLabel("inbox", { category: cat })
     : () => {};
@@ -278,7 +294,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       filtered = filtered.filter((t) => searchThreadIds.has(t.id));
     }
     // Apply read filter
-    if (readFilter === "unread") filtered = filtered.filter((t) => !t.isRead);
+    if (readFilter === "unread") filtered = filtered.filter((t) => !t.isRead || openedUnreadIds.has(t.id));
     else if (readFilter === "read") filtered = filtered.filter((t) => t.isRead);
     // Dock pinned threads cleanly at the top of the list, preserving recency within pinned and unpinned groups
     return [...filtered].sort((a, b) => {
@@ -287,7 +303,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       if (aPinned !== bPinned) return bPinned - aPinned;
       return b.lastMessageAt - a.lastMessageAt;
     });
-  }, [threads, readFilter, searchThreadIds]);
+  }, [threads, readFilter, searchThreadIds, openedUnreadIds]);
 
   // Pre-compute bundled category Set for O(1) lookups in filter
   const bundledCategorySet = useMemo(
@@ -335,9 +351,12 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     }
   }, [activeAccountId, activeLabel]);
 
+  const threadLoadRequest = useRef(0);
   const loadThreads = useCallback(async () => {
+    const request = ++threadLoadRequest.current;
     if (!activeAccountId) {
       setThreads([]);
+      setLoading(false);
       return;
     }
 
@@ -354,6 +373,19 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         const db = await getDb();
         const rows = await db.select<SmartFolderRow[]>(sql, params);
         const mapped = await mapSmartFolderRows(rows);
+        if (isUnreadFolder && openedUnreadIds.size > 0) {
+          const listedIds = new Set(mapped.map((thread) => thread.id));
+          const currentThreads = useThreadStore.getState().threadMap;
+          const retainedRows = await Promise.all(
+            [...openedUnreadIds]
+              .filter((id) => !listedIds.has(id) && currentThreads.get(id)?.accountId === activeAccountId)
+              .map((id) => getThreadById(activeAccountId, id)),
+          );
+          const retained = await mapDbThreads(retainedRows.filter((row) => row !== undefined));
+          const latestThreads = useThreadStore.getState().threadMap;
+          mapped.push(...retained.filter((thread) => latestThreads.get(thread.id)?.accountId === activeAccountId));
+        }
+        if (request !== threadLoadRequest.current) return;
         setThreads(mapped);
         setHasMore(false); // Smart folders load all at once
       } else {
@@ -379,19 +411,21 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         }
 
         const mapped = await mapDbThreads(dbThreads);
+        if (request !== threadLoadRequest.current) return;
         setThreads(mapped);
         setHasMore(dbThreads.length === PAGE_SIZE);
       }
     } catch (err) {
       console.error("Failed to load threads:", err);
     } finally {
-      setLoading(false);
+      if (request === threadLoadRequest.current) setLoading(false);
     }
-  }, [activeAccountId, activeLabel, activeCategory, isSmartFolder, activeSmartFolder, setThreads, setLoading, mapDbThreads]);
+  }, [activeAccountId, activeLabel, activeCategory, isSmartFolder, activeSmartFolder, isUnreadFolder, openedUnreadIds, setThreads, setLoading, mapDbThreads]);
 
   const loadMore = useCallback(async () => {
     if (!activeAccountId || loadingMore || !hasMore) return;
 
+    const request = threadLoadRequest.current;
     setLoadingMore(true);
     try {
       const offset = threads.length;
@@ -416,8 +450,9 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       }
 
       const mapped = await mapDbThreads(dbThreads);
+      if (request !== threadLoadRequest.current) return;
       if (mapped.length > 0) {
-        setThreads([...threads, ...mapped]);
+        setThreads([...useThreadStore.getState().threads, ...mapped]);
       }
       setHasMore(dbThreads.length === PAGE_SIZE);
     } catch (err) {
@@ -428,7 +463,8 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   }, [activeAccountId, activeLabel, activeCategory, threads, loadingMore, hasMore, setThreads, mapDbThreads]);
 
   useEffect(() => {
-    loadThreads();
+    void loadThreads();
+    return () => { threadLoadRequest.current++; };
   }, [loadThreads]);
 
   // Stable thread ID key — only changes when the actual set of thread IDs changes, not on every array reference
@@ -549,14 +585,23 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => loadThreads(), 500);
     };
+    const handleManualRefresh = (event: Event) => {
+      const accountIds = (event as CustomEvent<string[]>).detail;
+      if (!activeAccountId || !accountIds.includes(activeAccountId) || !openedUnreadIds.size) return;
+      openedUnreadIds.clear();
+      if (timer) clearTimeout(timer);
+      void loadThreads();
+    };
     window.addEventListener("suitemail-sync-done", handler);
     window.addEventListener("suitemail-sync-progress", handler);
+    window.addEventListener(MANUAL_MAIL_REFRESH_EVENT, handleManualRefresh);
     return () => {
       window.removeEventListener("suitemail-sync-done", handler);
       window.removeEventListener("suitemail-sync-progress", handler);
+      window.removeEventListener(MANUAL_MAIL_REFRESH_EVENT, handleManualRefresh);
       if (timer) clearTimeout(timer);
     };
-  }, [loadThreads, activeAccountId, activeLabel]);
+  }, [loadThreads, activeAccountId, openedUnreadIds]);
 
   // Infinite scroll: load more when near bottom
   useEffect(() => {
@@ -580,9 +625,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       className={`relative flex flex-col bg-bg-secondary/50 glass-panel overflow-hidden flex-1 ${
         readingPanePosition === "right"
           ? "w-full md:w-[var(--email-list-width,320px)] min-w-0 md:min-w-[240px] shrink-0"
-          : readingPanePosition === "bottom"
-            ? "w-full border-b border-border-primary h-[40%] min-h-[200px]"
-            : "w-full flex-1"
+          : "w-full"
       }`}
       style={
         readingPanePosition === "right" && width

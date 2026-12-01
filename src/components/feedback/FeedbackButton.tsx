@@ -37,6 +37,7 @@ export function FeedbackButton({ floating = false }: { floating?: boolean }) {
       {open ? (
         <FeedbackDialog
           screenshot={screenshot}
+          onRemoveScreenshot={() => setScreenshot("")}
           onClose={() => {
             setOpen(false);
             setScreenshot("");

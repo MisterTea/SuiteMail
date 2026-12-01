@@ -26,14 +26,14 @@ done
 
 PREDICATE='subsystem == "com.suitemail.app"'
 [[ -n "$CATEGORY" ]] && PREDICATE="$PREDICATE AND category == \"$CATEGORY\""
-BUNDLE_IDS=("${IOS_MAC_BUNDLE_ID:-com.suitemail.app}" com.suitemail.app.mac)
 
 log_file() {
   if [[ "$TARGET" == sim ]]; then
-    for id in "${BUNDLE_IDS[@]}"; do
-      dir=$(xcrun simctl get_app_container booted "$id" data 2>/dev/null) || continue
-      echo "$dir/Library/Logs/suitemail.log"; return 0
-    done
+    local dir
+    if dir=$(xcrun simctl get_app_container booted com.suitemail.app data 2>/dev/null); then
+      echo "$dir/Library/Logs/suitemail.log"
+      return 0
+    fi
     echo "SuiteMail is not installed on the booted Simulator." >&2; return 1
   fi
   # Designed-for-iPad apps live in a UUID-named container. macOS protects other apps' containers, so the

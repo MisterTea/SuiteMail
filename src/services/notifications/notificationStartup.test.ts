@@ -154,14 +154,19 @@ describe("Android new mail notifications", () => {
     }));
   });
 
-  it("includes the inbox summary, email timestamp, and thread context", async () => {
-    mocks.summarizeInboxThread.mockResolvedValue("Christian asks to meet on Tuesday.");
+  it("waits for the inbox summary before posting with the email timestamp and thread context", async () => {
+    mocks.summarizeInboxThread.mockImplementation(() => new Promise((resolve) => {
+      setTimeout(() => resolve("Christian asks to meet on Tuesday."), 8_000);
+    }));
     const { queueNewEmailNotification } = await import("./notificationManager");
     const emailTime = 1704067200000;
 
     queueNewEmailNotification("Christian", "Quick question", "thread-1", "account-1", "sender@example.com", "Hi, are you free Tuesday?", emailTime);
     await vi.advanceTimersByTimeAsync(2000);
     await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       title: "Christian",
@@ -182,7 +187,7 @@ describe("Android new mail notifications", () => {
     await vi.dynamicImportSettled();
     expect(mocks.summarizeInboxThread).toHaveBeenCalledOnce();
     expect(mocks.showNotification).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(20_000);
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       largeBody: "Quick question\nHi, are you free Tuesday?",

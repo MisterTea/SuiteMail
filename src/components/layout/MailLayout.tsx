@@ -4,12 +4,12 @@ import { UnifiedMailbox } from "./UnifiedMailbox";
 import { ReadingPane } from "./ReadingPane";
 import { useUIStore } from "@/stores/uiStore";
 import { useActiveLabel, useSelectedThreadId } from "@/hooks/useRouteNavigation";
+import { navigateBack } from "@/router/navigate";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 
-function ResizableEmailLayout() {
+function ResizableEmailLayout({ showThread }: { showThread: boolean }) {
   const emailListWidth = useUIStore((s) => s.emailListWidth);
   const setEmailListWidth = useUIStore((s) => s.setEmailListWidth);
-  const selectedThreadId = useSelectedThreadId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -44,7 +44,7 @@ function ResizableEmailLayout() {
     <div data-mail-layout ref={containerRef} className="flex flex-1 min-w-0 flex-row pb-14 md:pb-0">
       <div
         className={`flex flex-col min-w-0 ${
-          selectedThreadId ? "hidden md:flex" : "flex flex-1 md:flex-initial w-full md:w-auto"
+          showThread ? "hidden md:flex" : "flex flex-1 md:flex-initial w-full md:w-auto"
         }`}
       >
         <EmailList width={emailListWidth} listRef={listRef} />
@@ -55,7 +55,7 @@ function ResizableEmailLayout() {
       />
       <div
         className={`flex flex-col min-w-0 flex-1 ${
-          selectedThreadId ? "flex w-full" : "hidden md:flex"
+          showThread ? "flex w-full" : "hidden md:flex"
         }`}
       >
         <ReadingPane />
@@ -67,25 +67,40 @@ function ResizableEmailLayout() {
 export function MailLayout() {
   const readingPanePosition = useUIStore((s) => s.readingPanePosition);
   const label = useActiveLabel();
+  const showThread = Boolean(useSelectedThreadId());
   if (label === "unified") return <UnifiedMailbox />;
 
   if (readingPanePosition === "right") {
     return (
       <ErrorBoundary name="EmailLayout">
-        <ResizableEmailLayout />
+        <ResizableEmailLayout showThread={showThread} />
       </ErrorBoundary>
     );
   }
 
+  const splitOnDesktop = readingPanePosition === "bottom";
+  const listDisplay = showThread ? (splitOnDesktop ? "hidden md:flex" : "hidden") : "flex";
+  const listSize = splitOnDesktop
+    ? "flex-1 md:flex-none md:h-[40%] md:min-h-[200px] md:border-b md:border-border-primary"
+    : "flex-1";
   return (
-    <div data-mail-layout className={`flex flex-1 min-w-0 pb-14 md:pb-0 ${readingPanePosition === "bottom" ? "flex-col" : "flex-row"}`}>
-      <ErrorBoundary name="EmailList">
-        <EmailList />
-      </ErrorBoundary>
-      {readingPanePosition !== "hidden" && (
-        <ErrorBoundary name="ReadingPane">
-          <ReadingPane />
+    <div data-mail-layout className="flex flex-1 min-w-0 min-h-0 flex-col pb-14 md:pb-0">
+      <div className={`min-w-0 min-h-0 flex-col ${listDisplay} ${listSize}`}>
+        <ErrorBoundary name="EmailList">
+          <EmailList />
         </ErrorBoundary>
+      </div>
+      {(showThread || splitOnDesktop) && (
+        <div className={`flex-1 min-w-0 min-h-0 flex-col ${showThread ? "flex" : "hidden md:flex"}`}>
+          {!splitOnDesktop && (
+            <button type="button" onClick={navigateBack} className="hidden md:block shrink-0 self-start px-4 py-2 text-sm text-accent">
+              Back to list
+            </button>
+          )}
+          <ErrorBoundary name="ReadingPane">
+            <ReadingPane />
+          </ErrorBoundary>
+        </div>
       )}
     </div>
   );

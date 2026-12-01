@@ -22,6 +22,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** Runs with an application Context only: no Activity, WebView, password, or refresh token. */
@@ -153,9 +154,23 @@ public class BackgroundMailWorker extends Worker {
         final String subject;
         final String snippet;
         final long timestampMs;
-        NotifiableMessage(String messageId,String threadId,String fromName,String fromAddress,String subject,String snippet,long timestampMs){
+        private final Supplier<String> body;
+
+        NotifiableMessage(String messageId,String threadId,String fromName,String fromAddress,String subject,String snippet,long timestampMs,Supplier<String> body){
             this.messageId=messageId;this.threadId=threadId;this.fromName=fromName;this.fromAddress=fromAddress;
-            this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;
+            this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;this.body=body;
+        }
+
+        String preview(boolean summarize) {
+            if (summarize) {
+                try {
+                    String summary = MailNotificationPreview.summarize(subject, body.get());
+                    if (!summary.isEmpty()) return summary;
+                } catch (RuntimeException malformedBody) {
+                    // Preserve delivery if a provider sends a body the preview cannot parse.
+                }
+            }
+            return snippet;
         }
     }
     private static final int MAX_INDIVIDUAL_NOTIFICATIONS=3;
@@ -220,7 +235,9 @@ public class BackgroundMailWorker extends Worker {
         String snippet=message.optString("snippet","").replaceAll("\\s+"," ").trim();
         long timestampMs=-1L;
         try{timestampMs=Long.parseLong(message.optString("internalDate","-1"));}catch(NumberFormatException ignored){}
-        return new NotifiableMessage(messageId,threadId,sender[0],sender[1],subject.isEmpty()?"(No subject)":subject,snippet,timestampMs);
+        JSONObject payload = message.optJSONObject("payload");
+        return new NotifiableMessage(messageId,threadId,sender[0],sender[1],subject.isEmpty()?"(No subject)":subject,
+            MailNotificationPreview.gmailSnippet(snippet),timestampMs,() -> MailNotificationPreview.gmailBody(payload));
     }
 
     private boolean shouldNotifyForAccount(String accountId,String fromAddress){
@@ -251,6 +268,21 @@ public class BackgroundMailWorker extends Worker {
         return true;
     }
 
+    private boolean shouldSummarize(String accountId) {
+        try {
+            JSONArray rows = AppDatabase.select(context,
+                "SELECT COALESCE((SELECT value FROM settings WHERE key=$1), "
+                    + "(SELECT value FROM settings WHERE key='ai_enabled'), 'true') AS enabled, "
+                    + "COALESCE((SELECT value FROM settings WHERE key=$2), "
+                    + "(SELECT value FROM settings WHERE key='ai_auto_summarize'), 'true') AS summarize",
+                "ai_enabled:" + accountId, "ai_auto_summarize:" + accountId);
+            JSONObject settings = rows.getJSONObject(0);
+            return !"false".equals(settings.getString("enabled")) && !"false".equals(settings.getString("summarize"));
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
     private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals,String provider){
         if(arrivals.isEmpty() || !MailNotifications.canPost(context))return;
         List<NotifiableMessage> fresh=new ArrayList<>();
@@ -265,9 +297,11 @@ public class BackgroundMailWorker extends Worker {
         if(fresh.isEmpty())return;
         String group="mailbox:"+accountId;
         if(fresh.size()<=MAX_INDIVIDUAL_NOTIFICATIONS){
+            boolean summarize = shouldSummarize(accountId);
             for(NotifiableMessage item:fresh){
-                String body=item.snippet.isEmpty()?item.subject:item.subject+" \u2014 "+item.snippet;
-                String largeBody=item.snippet.isEmpty()?null:item.subject+"\n"+item.snippet;
+                String preview = item.preview(summarize);
+                String body=preview.isEmpty()?item.subject:item.subject+" \u2014 "+preview;
+                String largeBody=preview.isEmpty()?null:item.subject+"\n"+preview;
                 JSObject extra=new JSObject();
                 extra.put("accountId",accountId);
                 extra.put("threadId",item.threadId);
@@ -485,7 +519,10 @@ public class BackgroundMailWorker extends Worker {
         long ts = msg.optLong("date", -1L);
         if (ts > 0 && ts < 1_000_000_000_000L) ts *= 1000L;
         String id = "imap:" + folder + ":" + uid;
-        return new NotifiableMessage(id, id, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts);
+        return new NotifiableMessage(id, id, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, () -> {
+            String plain = msg.optString("body_text", "");
+            return plain.trim().isEmpty() ? MailNotificationPreview.htmlBody(msg.optString("body_html", "")) : plain;
+        });
     }
 
     static NotifiableMessage extractGraphNotifiableMessage(JSONObject msg, String accountEmail, String inboxFolderId) {
@@ -506,7 +543,10 @@ public class BackgroundMailWorker extends Worker {
         String subject = msg.optString("subject", "").trim();
         String snippet = msg.optString("bodyPreview", "").replaceAll("\\s+", " ").trim();
         long ts = parseIsoTimestamp(msg.optString("receivedDateTime", ""));
-        return new NotifiableMessage(messageId, threadId, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts);
+        return new NotifiableMessage(messageId, threadId, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, () -> {
+            String content = msg.optString("bodyContent", "");
+            return "html".equalsIgnoreCase(msg.optString("bodyContentType")) ? MailNotificationPreview.htmlBody(content) : content;
+        });
     }
 
     private static long parseIsoTimestamp(String iso) {

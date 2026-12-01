@@ -37,7 +37,7 @@ Run the iOS app on your Mac as "Designed for iPad" to exercise iOS code without 
 npm run run:ios-mac
 ```
 
-The script builds for `My Mac (Designed for iPad)`, wraps the signed app in the layout macOS needs, and opens it. Opening the raw `Debug-iphoneos/App.app` fails with "incorrect executable format". It builds as `com.suitemail.app.mac` because LaunchServices will not start a second app while the desktop build (`com.suitemail.app`) is running. Set `IOS_MAC_BUNDLE_ID=com.suitemail.app` to use the real ID after quitting the desktop app. In Xcode, choose the App scheme and the "My Mac (Designed for iPad)" destination.
+The script builds for `My Mac (Designed for iPad)`, wraps the signed app in the layout macOS needs, and opens it. Opening the raw `Debug-iphoneos/App.app` fails with "incorrect executable format". Quit the Electron desktop app before launching the wrapper because both use `com.suitemail.app`. To build in Xcode, choose the **App** scheme and the **My Mac (Designed for iPad)** destination.
 
 ## Configure Google and signing
 
@@ -95,8 +95,18 @@ open -n ios/DerivedData/Build/Products/MacWrapper/SuiteMail-iOS.app --args \
 npm run logs:ios-mac -- --last 1m --category notifications
 ```
 
+## App Store Connect export
+
+Sign in under Xcode → Settings → Accounts and set `DEVELOPMENT_TEAM` in `ios/Signing.local.xcconfig` to the paid Apple Developer team that owns `com.suitemail.app`. Xcode uses automatic signing to provision the Release archive and sign the exported IPA for App Store Connect. Register the explicit bundle ID and create the matching iOS app record in App Store Connect before uploading.
+
+```bash
+IOS_BUILD_NUMBER=1 npm run package:ios
+```
+
+Use a build number greater than the last uploaded build number. The marketing version comes from `package.json`. The archive and signed IPA go into a new directory under `ios/App/output/`. Upload the IPA using Transporter, or open the archive in Xcode Organizer to distribute it from Xcode.
+
 ## Device and TestFlight verification
 
 Install a signed build on an iPad with iPadOS 26 or later. Exercise Gmail sign-in and reconnect, outgoing IMAP/SMTP, account isolation and removal, Files and sharing, VoiceOver, and the background launch and expiration paths. Open and lock the device between sync attempts. Repeat the core flows with two Gmail accounts and a password-based IMAP account.
 
-Archive the **App** scheme with the Apple Developer team and upload to the existing or newly registered App Store Connect record for `com.suitemail.app`. Check the archive’s privacy report, complete the encryption export answers, and add beta review information and a dedicated demo account. Start with internal testers. After beta approval, have an external tester verify a signed build on an iPhone before opening more invitations.
+Check the archive’s privacy report, complete the encryption export answers, and add beta review information and a dedicated demo account. Start with internal testers. After beta approval, have an external tester verify a signed build on an iPhone before opening more invitations.

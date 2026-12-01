@@ -295,21 +295,30 @@ export function EmailRenderer({
     resizeObserver.observe(doc.body);
     observerRef.current = resizeObserver;
 
-    // Open links in external browser via Electron opener
+    // Route link activations through the app before they can navigate the message frame.
     const handleClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const anchor = target.closest("a");
-      if (anchor?.href) {
-        e.preventDefault();
-        openUrl(anchor.href).catch((err) => {
-          console.error("Failed to open link:", err);
-        });
+      const target = e.target as Element | null;
+      const link = target?.closest?.("a[href], area[href]");
+      if (!link) return;
+      e.preventDefault();
+      const href = link.getAttribute("href")?.trim();
+      if (!href) return;
+      let url: URL;
+      try {
+        url = new URL(href, doc.baseURI);
+      } catch {
+        return;
       }
+      if (!["https:", "http:", "mailto:", "tel:"].includes(url.protocol)) return;
+      void openUrl(url.href).catch((err) => {
+        console.error("Failed to open link:", err);
+        useToastStore.getState().showToast({ message: "Couldn’t open the link." });
+      });
     };
-    doc.addEventListener("click", handleClick);
+    doc.addEventListener("click", handleClick, true);
 
     return () => {
-      doc.removeEventListener("click", handleClick);
+      doc.removeEventListener("click", handleClick, true);
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };

@@ -54,7 +54,7 @@ import {
 } from "lucide-react";
 import { useTaskStore } from "@/stores/taskStore";
 import { getDraftCountForAccount, getSnoozedCount, getStarredCount, getUnreadInboxCountForAccount, getUnreadInboxCountsForLabels, getUnreadFocusedInboxCount, getUnreadOtherInboxCount } from "@/services/db/threads";
-import { triggerSync } from "@/services/gmail/syncManager";
+import { refreshMail } from "@/services/gmail/refreshMail";
 import { GMAIL_NAV_SPECS, gmailNavSpec, insertGmailNavIds, isGmailProvider } from "@/constants/gmailSidebar";
 
 interface SidebarProps {
@@ -542,7 +542,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
       const accountIds = activeLabel === "unified"
         ? useAccountStore.getState().accounts.filter((account) => account.isActive && account.provider !== "caldav").map((account) => account.id)
         : [activeAccountId];
-      await triggerSync(accountIds);
+      await refreshMail(accountIds);
     } catch (err) {
       console.error("Manual sync failed:", err);
     } finally {

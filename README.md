@@ -89,7 +89,9 @@ npm run dev:desktop
 | --- | --- |
 | `npm run dev:desktop` | Build Rust core and start Electron desktop app with Vite HMR |
 | `npm run package` | Build release Rust core, frontend bundle, and desktop installers |
+| `npm run package:mac` | Build signed and notarized macOS installers ([setup](docs/development.md#macos-releases)) |
 | `npm run dev:ios` | Build SuiteMail for iPhone and open the Xcode project |
+| `npm run package:ios` | Export a signed App Store Connect IPA ([setup](docs/ios.md#app-store-connect-export)) |
 | `npm run build:android` | Build Android bundle and sync Capacitor project |
 | `npm run dev:landing` | Preview the SuiteMail website (`landing/`) locally |
 | `npm run test` | Run unit & component tests (Vitest) |

@@ -41,6 +41,7 @@ vi.mock("../imap/messageHelper", () => ({
 }));
 
 vi.mock("../db/messages", () => ({
+  getMessageIdsForThreads: vi.fn(),
   upsertMessage: vi.fn(),
 }));
 
@@ -68,7 +69,7 @@ import {
   smtpTestConnection,
 } from "../imap/electronCommands";
 import { findSpecialFolder } from "../imap/messageHelper";
-import { upsertMessage } from "../db/messages";
+import { getMessageIdsForThreads, upsertMessage } from "../db/messages";
 import { upsertThread, setThreadLabels, getThreadLabelIds } from "../db/threads";
 import { syncConversationLabelsToRemote } from "../imap/metadataSidecarSync";
 
@@ -287,6 +288,17 @@ describe("ImapSmtpProvider", () => {
   });
 
   describe("markRead", () => {
+    it("marks the thread's messages as read when opening it without explicit message IDs", async () => {
+      vi.mocked(getMessageIdsForThreads).mockResolvedValue(
+        new Map([["thread-1", ["imap-acc-1-INBOX-100"]]]),
+      );
+
+      await provider.markRead("thread-1", [], true);
+
+      expect(getMessageIdsForThreads).toHaveBeenCalledWith("acc-1", ["thread-1"]);
+      expect(imapSetFlags).toHaveBeenCalledWith(mockImapConfig, "INBOX", [100], ["Seen"], true);
+    });
+
     it("sets Seen flag when read=true", async () => {
       vi.mocked(imapSetFlags).mockResolvedValue(undefined);
 

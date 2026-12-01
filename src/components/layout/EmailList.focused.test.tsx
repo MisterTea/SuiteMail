@@ -5,7 +5,11 @@ import { EmailList } from "./EmailList";
 import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useUIStore } from "@/stores/uiStore";
+import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useActiveLabel, useSelectedThreadId, useActiveCategory } from "@/hooks/useRouteNavigation";
+import { getDb } from "@/services/db/connection";
+import { getThreadById, getThreadsForAccount, type DbThread } from "@/services/db/threads";
+import { refreshMail } from "@/services/gmail/refreshMail";
 import { triggerSync } from "@/services/gmail/syncManager";
 
 vi.mock("@/services/gmail/syncManager", () => ({
@@ -23,7 +27,13 @@ vi.mock("@/router/navigate", () => ({
   navigateToLabel: vi.fn(),
 }));
 
+vi.mock("@/services/db/connection", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/services/db/connection")>(),
+  getDb: vi.fn(),
+}));
+
 vi.mock("@/services/db/threads", () => ({
+  getThreadById: vi.fn(),
   getThreadsForAccount: vi.fn().mockResolvedValue([]),
   getThreadsForCategory: vi.fn().mockResolvedValue([]),
   getThreadsForLabels: vi.fn().mockResolvedValue([]),
@@ -50,7 +60,9 @@ vi.mock("@/services/db/bundleRules", () => ({
 describe("EmailList focused and other empty states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUIStore.setState({ accountSyncProgress: {} });
+    useUIStore.setState({ accountSyncProgress: {}, readFilter: "all" });
+    useSmartFolderStore.setState({ folders: [] });
+    useThreadStore.getState().setThreads([]);
     useAccountStore.setState({
       accounts: [{ id: "acc1", email: "user@domain.com", displayName: "User", avatarUrl: null, isActive: true, provider: "ews" }],
       activeAccountId: "acc1",
@@ -156,5 +168,55 @@ describe("EmailList focused and other empty states", () => {
     act(() => useThreadStore.getState().setSearch("Roadmap", new Set()));
     expect(screen.getByTestId("search-results-badge")).toHaveTextContent("0 results");
     expect(screen.getByText("0 matching conversations")).toBeInTheDocument();
+  });
+
+  it.each(["smart folder", "list filter"])("keeps opened read mail in the Unread %s until a manual refresh", async (view) => {
+    const isSmartFolder = view === "smart folder";
+    const row: DbThread = {
+      id: "t1", account_id: "acc1", subject: "Roadmap", snippet: null,
+      last_message_at: 100, message_count: 1, is_read: 0, is_starred: 0,
+      is_important: 0, has_attachments: 0, is_snoozed: 0, snooze_until: null,
+      is_pinned: 0, is_muted: 0, from_name: "Taylor", from_address: null, is_filtered: 1,
+    };
+    const select = vi.fn(async () => row.is_read ? [] : [{
+      message_id: "m1", account_id: row.account_id, thread_id: row.id,
+      subject: row.subject, from_name: row.from_name, from_address: row.from_address,
+      snippet: row.snippet, date: row.last_message_at,
+    }]);
+    vi.mocked(getDb).mockResolvedValue({ select } as unknown as Awaited<ReturnType<typeof getDb>>);
+    vi.mocked(getThreadById).mockImplementation(async () => row);
+    vi.mocked(getThreadsForAccount).mockImplementation(async () => [row]);
+    vi.mocked(useActiveLabel).mockReturnValue(isSmartFolder ? "smart-folder:sf-unread" : "all");
+    useSmartFolderStore.setState({
+      folders: [{
+        id: "sf-unread", accountId: null, name: "Unread", query: "is:unread",
+        icon: "MailOpen", color: null, isDefault: true, sortOrder: 0,
+      }],
+    });
+    if (!isSmartFolder) useUIStore.setState({ readFilter: "unread" });
+
+    const { rerender, container } = render(<EmailList />);
+    expect(await screen.findByRole("button", { name: "Unread email from Taylor: Roadmap" })).toBeInTheDocument();
+    const cardRow = container.querySelector<HTMLElement>('[data-thread-id="t1"]');
+    if (cardRow) cardRow.scrollIntoView = vi.fn();
+    vi.mocked(useSelectedThreadId).mockReturnValue("t1");
+    rerender(<EmailList />);
+
+    row.is_read = 1;
+    act(() => useThreadStore.getState().updateThread("t1", { isRead: true }));
+    vi.mocked(useSelectedThreadId).mockReturnValue(null);
+    rerender(<EmailList />);
+    expect(screen.getByRole("button", { name: "Taylor: Roadmap" })).toBeInTheDocument();
+
+    const query = isSmartFolder ? select : getThreadsForAccount;
+    act(() => window.dispatchEvent(new Event("suitemail-sync-done")));
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(useThreadStore.getState().isLoading).toBe(false));
+    expect(screen.getByRole("button", { name: "Taylor: Roadmap" })).toBeInTheDocument();
+
+    await act(() => refreshMail(["acc1"]));
+    expect(await screen.findByText("0 conversations")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Taylor: Roadmap" })).not.toBeInTheDocument();
+    vi.mocked(getThreadsForAccount).mockResolvedValue([]);
   });
 });

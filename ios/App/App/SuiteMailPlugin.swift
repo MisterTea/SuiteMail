@@ -6,9 +6,9 @@ import QuickLook
 import Security
 import SuiteMailCore
 import UIKit
+import WebKit
 #if DEBUG
 import Network
-import WebKit
 #endif
 
 final class SuiteMailViewController: CAPBridgeViewController {
@@ -304,9 +304,25 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         }
     }
 
+    private static func isExternalLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return ["https", "http", "mailto", "tel"].contains(scheme)
+    }
+
+    override func shouldOverrideLoad(_ navigationAction: WKNavigationAction) -> NSNumber? {
+        // Capacitor otherwise permits links to navigate within a message's iframe.
+        guard navigationAction.navigationType == .linkActivated,
+              !navigationAction.sourceFrame.isMainFrame,
+              let url = navigationAction.request.url,
+              Self.isExternalLink(url) else { return nil }
+        DispatchQueue.main.async {
+            UIApplication.shared.open(url)
+        }
+        return true
+    }
+
     @objc func openUrl(_ call: CAPPluginCall) {
-        guard let raw = call.getString("url"), let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(), ["https", "http", "mailto", "tel"].contains(scheme) else {
+        guard let raw = call.getString("url"), let url = URL(string: raw), Self.isExternalLink(url) else {
             call.reject("Unsupported link."); return
         }
         DispatchQueue.main.async {

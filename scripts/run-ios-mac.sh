@@ -20,17 +20,11 @@
 #   The inner app must be a development-signed copy whose provisioning profile
 #   includes this Mac.
 #
-# Bundle ID: the desktop (Electron) build and the installed SuiteMail.app use
-#   com.suitemail.app. While one of them is running, LaunchServices will not start a
-#   second app with the same ID (open silently does nothing, or fails with -10670).
-#   So this script builds with com.suitemail.app.mac by default. Override with
-#   IOS_MAC_BUNDLE_ID=com.suitemail.app if you want the real ID (quit the desktop
-#   app first). Google sign-in is tied to the real ID, so it may not work with the
-#   .mac ID; IMAP/SMTP and the sandbox account work either way.
+# The App scheme uses com.suitemail.app, which is also the Electron bundle ID.
+# Quit the desktop app first so LaunchServices can start the iOS wrapper.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BUNDLE_ID="${IOS_MAC_BUNDLE_ID:-com.suitemail.app.mac}"
 DERIVED="${DERIVED_DATA_PATH:-$PWD/ios/DerivedData}"
 DEST="${IOS_MAC_DESTINATION:-platform=macOS,arch=arm64,variant=Designed for iPad}"
 
@@ -47,7 +41,6 @@ xcodebuild \
   -configuration Debug \
   -derivedDataPath "$DERIVED" \
   -allowProvisioningUpdates \
-  PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
   build || {
     echo "Build or signing failed. Check Xcode > Settings > Accounts is signed in and" >&2
     echo "DEVELOPMENT_TEAM is set in ios/Signing.local.xcconfig." >&2
@@ -72,4 +65,4 @@ ditto "$APP" "$WRAPPER/Wrapper/App.app"   # must be a copy, not a symlink
 ln -s Wrapper/App.app "$WRAPPER/WrappedBundle"
 
 open -n "$WRAPPER"
-echo "Launched $WRAPPER (bundle id $BUNDLE_ID)"
+echo "Launched $WRAPPER"

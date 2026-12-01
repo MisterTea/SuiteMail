@@ -35,6 +35,7 @@
     "test:android": "playwright test --config=playwright.android.config.ts",
     "dev:android": "node scripts/dev-android.mjs",
     "build:ios": "tsc && vite build --mode ios && cap sync ios && node scripts/fix-ios-spm-platform.mjs --check && bash scripts/build-ios-core.sh",
+    "package:ios": "bash scripts/package-ios.sh",
     "capacitor:update:after": "node scripts/fix-ios-spm-platform.mjs",
     "capacitor:sync:after": "node scripts/fix-ios-spm-platform.mjs",
     "ios:test-bg": "bash scripts/ios-test-bg.sh",
