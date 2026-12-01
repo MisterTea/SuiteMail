@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.20 (2026-12-01)
+
+* Show setup and import progress in the inbox while a new mailbox syncs.
+* Give each mailbox separate composing preferences, templates, and editable copies of the built-in smart folders.
+* Show the active mailbox in AI settings. Move audit history and Android Gmail push controls into Mailbox settings, and move shared address-book sync into General settings.
+* Use the selected AI provider to suggest and validate email filters, with a preview before saving the rule.
+* Improve thread loading when opening mail from a notification.
+
 ## 0.1.19 (2026-11-30)
 
 * Show the current mailbox as a read-only label in Mailbox settings.
