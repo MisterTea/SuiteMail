@@ -12,20 +12,20 @@ export interface DbTemplate {
 }
 
 /**
- * Get all templates for an account (includes global templates where account_id IS NULL).
+ * Get the templates belonging to this mailbox.
  */
 export async function getTemplatesForAccount(
   accountId: string,
 ): Promise<DbTemplate[]> {
   const db = await getDb();
   return db.select<DbTemplate[]>(
-    "SELECT * FROM templates WHERE account_id = $1 OR account_id IS NULL ORDER BY sort_order, created_at",
+    "SELECT * FROM templates WHERE account_id = $1 ORDER BY sort_order, created_at",
     [accountId],
   );
 }
 
 export async function insertTemplate(tmpl: {
-  accountId: string | null;
+  accountId: string;
   name: string;
   subject: string | null;
   bodyHtml: string;

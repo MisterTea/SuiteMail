@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   tab: "ai" as string,
@@ -166,7 +166,7 @@ describe("SettingsPage AI sections", () => {
 
     const toggle = await screen.findByRole("switch", { name: "Enable AI features" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
-    fireEvent.change(screen.getByLabelText("Mailbox account"), { target: { value: "acc-2" } });
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: "Enable AI features" })).toHaveAttribute("aria-checked", "false");
     });
@@ -177,6 +177,8 @@ describe("SettingsPage AI sections", () => {
     render(<SettingsPage />);
 
     expect(screen.getByRole("heading", { name: "Mailbox settings" })).toBeInTheDocument();
+    expect(screen.getByRole("definition")).toHaveTextContent("work@example.com");
+    expect(screen.queryByRole("combobox", { name: "Mailbox account" })).not.toBeInTheDocument();
     const navButtons = screen.getByRole("navigation", { name: "Settings categories" }).querySelectorAll("button");
     expect([...navButtons].map((b) => b.textContent)).toEqual(["General", "Notifications", "Composing", "Mail Rules", "People", "AI"]);
 
@@ -200,8 +202,8 @@ describe("SettingsPage AI sections", () => {
     expect(mocks.settings["ai_enabled:acc-1"]).toBe("false");
 
     // Switch mailbox to personal@example.com (acc-2): AI features should still be enabled
-    const accountSelect = screen.getByLabelText("Mailbox account");
-    fireEvent.change(accountSelect, { target: { value: "acc-2" } });
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(screen.getByRole("definition")).toHaveTextContent("personal@example.com");
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: "Enable AI features" })).toHaveAttribute("aria-checked", "true");
     });

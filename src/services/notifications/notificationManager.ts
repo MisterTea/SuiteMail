@@ -560,20 +560,22 @@ export async function openNotification(context?: NotificationContext): Promise<v
   await whenAppReady();
   if (!context?.accountId && !context?.threadId) return;
   console.info(`[notifications] Opening notification thread=${context.threadId ?? "-"} account=${context.accountId ?? "-"} (app ${ready ? "already running" : `started up, waited ${Date.now() - tappedAt}ms`})`);
-  const accounts = useAccountStore.getState();
+  const { accounts, activeAccountId, setActiveAccount } = useAccountStore.getState();
+  const account = accounts.find((item) => item.id === (context.accountId ?? activeAccountId));
   if (context.accountId) {
-    if (!accounts.accounts.some((account) => account.id === context.accountId)) {
+    if (!account) {
       // The account was removed since the notification was posted.
       navigateToLabel("inbox");
       return;
     }
-    accounts.setActiveAccount(context.accountId);
+    setActiveAccount(context.accountId);
   }
+  const inboxLabel = account?.provider === "ews" ? "focused" : "inbox";
   if (context.threadId) {
     if (context.accountId) rememberThreadHint(context.accountId, context.threadId, context);
-    navigateToLabel("all", { threadId: context.threadId });
+    navigateToLabel(inboxLabel, { threadId: context.threadId });
   } else {
-    navigateToLabel("inbox");
+    navigateToLabel(inboxLabel);
   }
 }
 

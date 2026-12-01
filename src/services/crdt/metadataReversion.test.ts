@@ -231,6 +231,7 @@ describe("metadataReversion", () => {
       },
     ];
 
+    expect(await reverseMetadataChange("c-single", "acc-2")).toBe(false);
     const success = await reverseMetadataChange("c-single", "acc-1");
     expect(success).toBe(true);
     expect(mockDbState.isFiltered["t-single"]).toBe(false);

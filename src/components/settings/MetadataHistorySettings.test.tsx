@@ -4,7 +4,6 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MetadataHistorySettings } from "./MetadataHistorySettings";
 import * as metadataHistory from "@/services/db/metadataHistory";
 import * as metadataReversion from "@/services/crdt/metadataReversion";
-import { useAccountStore } from "@/stores/accountStore";
 import { useToastStore } from "@/stores/toastStore";
 
 vi.mock("@/services/db/metadataHistory", () => ({
@@ -20,14 +19,13 @@ vi.mock("@/services/crdt/metadataReversion", () => ({
 describe("MetadataHistorySettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useAccountStore.setState({ activeAccountId: "acc-1" } as any);
   });
 
   it("renders empty state when no history exists", async () => {
     vi.mocked(metadataHistory.getMetadataHistory).mockResolvedValue([]);
     vi.mocked(metadataHistory.getMetadataChangesPastHour).mockResolvedValue([]);
 
-    render(<MetadataHistorySettings />);
+    render(<MetadataHistorySettings accountId="acc-1" />);
 
     expect(screen.getByText("Metadata Audit Ledger & Reversibility")).toBeInTheDocument();
     await waitFor(() => {
@@ -75,7 +73,7 @@ describe("MetadataHistorySettings", () => {
 
     const toastSpy = vi.spyOn(useToastStore.getState(), "showToast");
 
-    render(<MetadataHistorySettings />);
+    render(<MetadataHistorySettings accountId="acc-1" />);
 
     await waitFor(() => {
       expect(screen.getByText(/1 metadata change recorded in the past hour/i)).toBeInTheDocument();
@@ -119,7 +117,7 @@ describe("MetadataHistorySettings", () => {
     vi.mocked(metadataHistory.getMetadataChangesPastHour).mockResolvedValue(mockRecords);
     vi.mocked(metadataReversion.reverseMetadataChange).mockResolvedValue(true);
 
-    render(<MetadataHistorySettings />);
+    render(<MetadataHistorySettings accountId="acc-1" />);
 
     await waitFor(() => {
       expect(screen.getByText("Set category to Promotions")).toBeInTheDocument();

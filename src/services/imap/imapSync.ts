@@ -498,6 +498,7 @@ export async function imapInitialSync(
   for (const folder of syncableFolders) {
     totalEstimate += folder.exists;
   }
+  onProgress?.({ phase: "messages", current: 0, total: totalEstimate });
 
   let totalMessagesFound = 0;
   let storedCount = 0;
@@ -538,6 +539,7 @@ export async function imapInitialSync(
       const sinceDate = computeSinceDate(daysBack);
       const searchResult = await imapSearchFolder(config, folder.raw_path, sinceDate);
       const uidsToFetch = searchResult.uids;
+      totalEstimate += uidsToFetch.length - folder.exists;
 
       // Reset circuit breaker on success
       consecutiveFailures = 0;

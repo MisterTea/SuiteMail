@@ -9,7 +9,6 @@ import {
   Bell,
   Filter,
 } from "lucide-react";
-import { useAccountStore } from "@/stores/accountStore";
 import { useToastStore } from "@/stores/toastStore";
 import { Button } from "@/components/ui/Button";
 import {
@@ -48,8 +47,7 @@ function formatRelativeTime(timestamp: number): string {
   return `${diffDays}d ago`;
 }
 
-export function MetadataHistorySettings() {
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+export function MetadataHistorySettings({ accountId }: { accountId: string }) {
   const showToast = useToastStore((s) => s.showToast);
 
   const [history, setHistory] = useState<MetadataHistoryRecord[]>([]);
@@ -58,12 +56,11 @@ export function MetadataHistorySettings() {
   const [reversing, setReversing] = useState<boolean>(false);
 
   const loadData = useCallback(async () => {
-    if (!activeAccountId) return;
     setLoading(true);
     try {
       const [hist, pastHour] = await Promise.all([
-        getMetadataHistory(activeAccountId, { limit: 50 }),
-        getMetadataChangesPastHour(activeAccountId),
+        getMetadataHistory(accountId, { limit: 50 }),
+        getMetadataChangesPastHour(accountId),
       ]);
       setHistory(hist);
       setPastHourCount(pastHour.length);
@@ -72,17 +69,17 @@ export function MetadataHistorySettings() {
     } finally {
       setLoading(false);
     }
-  }, [activeAccountId]);
+  }, [accountId]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleReversePastHour = async () => {
-    if (!activeAccountId || reversing) return;
+    if (reversing) return;
     setReversing(true);
     try {
-      const result = await reverseMetadataChangesPastHour(activeAccountId);
+      const result = await reverseMetadataChangesPastHour(accountId);
       if (result.reversedCount > 0) {
         showToast({
           message: `Reversed ${result.reversedCount} metadata change${result.reversedCount === 1 ? "" : "s"} from the past hour`,
@@ -107,9 +104,8 @@ export function MetadataHistorySettings() {
   };
 
   const handleReverseSingle = async (changeId: string) => {
-    if (!activeAccountId) return;
     try {
-      const success = await reverseMetadataChange(changeId, activeAccountId);
+      const success = await reverseMetadataChange(changeId, accountId);
       if (success) {
         showToast({
           message: "Reversed metadata change",

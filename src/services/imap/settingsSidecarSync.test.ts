@@ -604,7 +604,7 @@ describe("settingsSidecarSync", () => {
 
     function database(accountId: string) {
       const db = new DatabaseSync(":memory:");
-      for (const migration of MIGRATIONS.filter(({ version }) => [1, 4, 8, 12, 22, 36, 37].includes(version))) {
+      for (const migration of MIGRATIONS.filter(({ version }) => [1, 4, 8, 12, 14, 22, 36, 37, 40].includes(version))) {
         db.exec(migration.sql);
       }
       db.prepare("INSERT INTO accounts (id, email) VALUES (?, ?)").run(accountId, testConfig.username);
@@ -657,7 +657,7 @@ describe("settingsSidecarSync", () => {
       });
       const savedSearch = await insertSmartFolder({ accountId: laptop, name: "Orders", query: "subject:orders" });
       const globalSearch = await insertSmartFolder({ name: "Everywhere", query: "has:attachment" });
-      await updateSmartFolder("sf-unread", { name: "My unread" });
+      await updateSmartFolder(`${laptop}:sf-unread`, { name: "My unread" });
       await insertSmartFolder({ accountId: otherAccount, name: "Other mailbox", query: "subject:private" });
       const step = await insertQuickStep({
         accountId: laptop, name: "Triage", actions: [{ type: "archive" }, { type: "star" }], shortcut: "Ctrl+8",
@@ -678,9 +678,10 @@ describe("settingsSidecarSync", () => {
       expect(await getSmartFolders(phone)).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: savedSearch, account_id: phone, query: "subject:orders" }),
         expect.objectContaining({ id: globalSearch, account_id: null }),
-        expect.objectContaining({ id: "sf-unread", name: "My unread", is_default: 1 }),
+        expect.objectContaining({ id: `${phone}:sf-unread`, account_id: phone, name: "My unread", is_default: 1 }),
       ]));
       expect((await getSmartFolders(phone)).some((entry) => entry.name === "Other mailbox")).toBe(false);
+      expect((await getSmartFolders(otherAccount)).find(({ id }) => id === `${otherAccount}:sf-unread`)?.name).toBe("Unread");
       expect(await getQuickStepsForAccount(phone)).toMatchObject([{ id: step, account_id: phone, shortcut: "Ctrl+8" }]);
       expect(mockCommands.imapAppendMessage).toHaveBeenCalledTimes(1);
 

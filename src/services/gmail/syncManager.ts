@@ -56,7 +56,7 @@ function isAndroidSyncPaused(): boolean {
 
 export type SyncStatusCallback = (
   accountId: string,
-  status: "syncing" | "done" | "interrupted" | "error",
+  status: "syncing" | "done" | "waiting" | "interrupted" | "error",
   progress?: SyncProgress,
   error?: string,
 ) => void;
@@ -77,7 +77,7 @@ function reportSyncedMessages(accountId: string, count: number): void {
 /**
  * Run a sync for a single Gmail API account (initial or delta).
  */
-async function syncGmailAccount(accountId: string): Promise<void> {
+async function syncGmailAccount(accountId: string): Promise<boolean> {
   const client = await getGmailClient(accountId);
   const account = await getAccount(accountId);
 
@@ -90,7 +90,11 @@ async function syncGmailAccount(accountId: string): Promise<void> {
   let messagesSynced = 0;
   const onMessagesStored = (count: number) => {
     messagesSynced += count;
-    reportSyncedMessages(accountId, messagesSynced);
+    if (account.history_id) {
+      reportSyncedMessages(accountId, messagesSynced);
+    } else {
+      statusCallback?.(accountId, "syncing", { phase: "recent", current: messagesSynced, total: 0 });
+    }
   };
   // Backfill until this account's share of the cycle budget is used, then resume next cycle.
   const deadline = Date.now() + accountBudgetMs;
@@ -99,10 +103,14 @@ async function syncGmailAccount(accountId: string): Promise<void> {
   // Threads stored without client-side filtering are hidden from mail lists; filtering them is local-only,
   // so it goes before the network-bound backfill uses up the budget.
   const filterStored = () => filterUnfilteredThreads(accountId, { deadline, shouldStop });
-  // Historical backfill runs silently — don't mix older mail into the header's "X messages synced" counter.
-  const backfill = async () => {
+  const backfill = async (reportProgress = false) => {
     await filterStored();
-    await initialSync(client, accountId, syncDays, undefined, { deadline, shouldStop });
+    await initialSync(client, accountId, syncDays, reportProgress ? (progress) => {
+      statusCallback?.(accountId, "syncing", {
+        ...progress,
+        phase: progress.phase === "messages" ? "threads" : progress.phase,
+      });
+    } : undefined, { deadline, shouldStop });
   };
 
   const started = Date.now();
@@ -125,24 +133,27 @@ async function syncGmailAccount(accountId: string): Promise<void> {
     }
   } else {
     // New mail gets priority; a bounded backfill must not hold the queue for hours.
+    statusCallback?.(accountId, "syncing", { phase: "recent", current: 0, total: 0 });
     await syncInitialChanges(client, accountId, onMessagesStored);
-    await backfill();
+    await backfill(true);
   }
 
   await filterStored();
 
   // Low priority: bodies for mail stored from metadata, recent mail first. Only once the listing is done.
-  if (Date.now() < deadline && (await getAccount(accountId))?.history_id) {
+  const listingComplete = Boolean((await getAccount(accountId))?.history_id);
+  if (Date.now() < deadline && listingComplete) {
     await backfillBodies(client, accountId, { deadline, shouldStop, sinceMs: Date.now() - BODY_PREFETCH_DAYS * 86_400_000 });
     await backfillBodies(client, accountId, { deadline, shouldStop });
   }
   console.info(`[sync] Gmail sync for ${accountId} finished in ${Math.round((Date.now() - started) / 100) / 10}s, ${messagesSynced} new messages`);
+  return listingComplete;
 }
 
 /**
  * Run a sync for a single IMAP account (initial or delta).
  */
-async function syncImapAccount(accountId: string): Promise<void> {
+async function syncImapAccount(accountId: string): Promise<boolean> {
   const account = await getAccount(accountId);
 
   if (!account) {
@@ -164,15 +175,25 @@ async function syncImapAccount(accountId: string): Promise<void> {
     // Recovery: if delta sync found nothing new but the DB has no threads,
     // the previous initial sync likely failed or stored data incorrectly.
     // Force a full re-sync to recover.
-    if (result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) return;
+    if (result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) return true;
     console.warn(`[syncManager] IMAP delta sync returned 0 new messages and DB has 0 threads for ${accountId} — forcing full re-sync`);
     await clearAccountHistoryId(accountId);
     await clearAllFolderSyncStates(accountId);
   }
 
   await imapInitialSync(accountId, syncDays, (progress) => {
-    if (progress.phase === "messages") reportSyncedMessages(accountId, progress.current);
+    if (account.history_id) {
+      if (progress.phase === "messages") reportSyncedMessages(accountId, progress.current);
+      return;
+    }
+    const phase = progress.phase === "folders" ? "labels"
+      : progress.phase === "threading" || progress.phase === "storing_threads" ? "organizing"
+      : progress.phase;
+    if (phase !== "done") {
+      statusCallback?.(accountId, "syncing", { phase, current: progress.current, total: progress.total });
+    }
   });
+  return Boolean((await getAccount(accountId))?.history_id);
 }
 
 /**
@@ -267,7 +288,11 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     if (account.is_active === 0) return;
     if (!canCheckMail(accountId)) return;
 
-    statusCallback?.(accountId, "syncing");
+    if (!account.history_id && account.provider !== "sandbox" && account.provider !== "caldav") {
+      statusCallback?.(accountId, "syncing", { phase: "connecting", current: 0, total: 0 });
+    } else {
+      statusCallback?.(accountId, "syncing");
+    }
 
     console.log(`[syncManager] Syncing account ${accountId} (provider=${account.provider}, has_sync_cursor=${Boolean(account.history_id)})`);
 
@@ -283,8 +308,9 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       return;
     }
 
+    let complete = true;
     if (account.provider === "ews") {
-      await syncEwsAccount(accountId, (phase, current, total) => {
+      complete = await syncEwsAccount(accountId, (phase, current, total) => {
         statusCallback?.(accountId, "syncing", {
           phase: phase === "folders" ? "labels" : phase === "done" ? "done" : "messages",
           current,
@@ -292,7 +318,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
         });
       });
     } else if (account.provider === "msgraph") {
-      await syncGraphAccount(accountId, (phase, current, total) => {
+      const result = await syncGraphAccount(accountId, (phase, current, total) => {
         statusCallback?.(accountId, "syncing", {
           phase: phase === "folders" ? "labels" : phase === "done" ? "done" : "messages",
           current,
@@ -302,10 +328,11 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
         skipDelta: hasRecentDelta(accountId),
         shouldYield: () => pendingMailboxChanges.size > 0,
       });
+      complete = result?.complete ?? true;
     } else if (account.provider === "imap") {
-      await syncImapAccount(accountId);
+      complete = await syncImapAccount(accountId);
     } else {
-      await syncGmailAccount(accountId);
+      complete = await syncGmailAccount(accountId);
     }
 
     if (account.provider === "imap" || account.provider === "ews" || account.provider === "msgraph") {
@@ -314,10 +341,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       });
     }
 
-    // Always emit "done" when an initial sync completes (clears the bar).
-    // Also emit for delta syncs that fell back to initial (recovery re-sync)
-    // since those emit progress via statusCallback inside syncImapAccount.
-    statusCallback?.(accountId, "done");
+    statusCallback?.(accountId, complete ? "done" : "waiting");
 
     // Sync calendar alongside email (non-blocking — calendar errors don't affect email sync)
     syncCalendarForAccount(accountId).catch((err) => {
@@ -392,7 +416,7 @@ async function drainMailboxChanges(): Promise<void> {
       if (account.provider === "imap" || account.provider === "msgraph") {
         await notifyNewlySyncedMail(id, account.last_sync_at, true);
       }
-      statusCallback?.(id, "done");
+      statusCallback?.(id, complete ? "done" : "waiting");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes("HISTORY_EXPIRED") || message.includes("DELTA_EXPIRED")) {

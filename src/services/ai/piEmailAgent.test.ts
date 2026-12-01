@@ -19,14 +19,20 @@ vi.mock("./piEmailTools", async () => {
 });
 
 import { executePiEmailTool } from "./piEmailTools";
+import { getSetting } from "@/services/db/settings";
+import { ensureLlamaServer } from "./llamaServer";
 
 // Mock settings
 vi.mock("@/services/db/settings", () => ({
   getSetting: vi.fn((key: string) => {
+    if (key === "ai_provider") return Promise.resolve("pi");
     if (key === "pi_server_url") return Promise.resolve("http://localhost:3000");
     if (key === "pi_model") return Promise.resolve("gemma-4-e4b");
+    if (key === "openai_model") return Promise.resolve("configured-openai-model");
+    if (key === "ollama_model") return Promise.resolve("configured-ollama-model");
     return Promise.resolve(null);
   }),
+  getSecureSetting: vi.fn(async () => "test-key"),
 }));
 
 vi.mock("./llamaServer", () => ({
@@ -286,12 +292,72 @@ describe("piEmailAgent", () => {
       expect(mockCreateChatCompletion).toHaveBeenCalledTimes(3);
     });
 
-    it("uses the configured remote Pi runtime on Android", async () => {
+    const mockMailboxSearch = () => vi.mocked(executePiEmailTool).mockResolvedValueOnce({
+      text: "Found an automated workflow notification",
+      sourceMessages: [{
+        message_id: "message-1", account_id: "acc-1", thread_id: "thread-1", subject: "workflow run completed",
+        from_name: "GitHub", from_address: "notifications@github.com", snippet: "Automated CI", date: 0, rank: 0,
+      }],
+    });
+    const searchCall = { tool: "search_emails", parameters: { query: "GitHub" } };
+    const proposeCall = { tool: "suggest_filter", parameters: filter };
+
+    it("uses AiCore to inspect and verify a filter without contacting a model server", async () => {
+      vi.mocked(getSetting).mockResolvedValueOnce("aicore");
+      mockMailboxSearch();
+      mockAiCoreComplete.mockReset()
+        .mockResolvedValueOnce(JSON.stringify(searchCall))
+        .mockResolvedValueOnce(JSON.stringify(proposeCall))
+        .mockResolvedValueOnce(JSON.stringify(proposeCall));
+
+      const result = await suggestFilterWithPiAgent({ prompt: "Only automated notifications", accountId: "acc-1" });
+
+      expect(result.filter).toEqual(filter);
+      expect(result.toolCallsExecuted.map((call) => call.tool)).toEqual(["search_emails", "suggest_filter", "suggest_filter"]);
+      expect(mockAiCoreComplete).toHaveBeenCalledTimes(3);
+      expect(mockAiCoreComplete.mock.calls[2][0].userContent).toContain("workflow run completed");
+      expect(ensureLlamaServer).not.toHaveBeenCalled();
+      expect(mockCreateChatCompletion).not.toHaveBeenCalled();
+    });
+
+    it.each(["openai", "ollama"])("uses the configured %s model to inspect and verify a filter", async (provider) => {
+      vi.mocked(getSetting).mockResolvedValueOnce(provider);
+      mockMailboxSearch();
+      for (const call of [searchCall, proposeCall, proposeCall]) {
+        mockCreateChatCompletion.mockResolvedValueOnce({
+          choices: [{ message: { content: JSON.stringify(call) } }],
+        });
+      }
+
+      const result = await suggestFilterWithPiAgent({ prompt: "Only automated notifications", accountId: "acc-1" });
+
+      expect(result.filter).toEqual(filter);
+      expect(mockCreateChatCompletion).toHaveBeenCalledTimes(3);
+      for (const [request] of mockCreateChatCompletion.mock.calls) {
+        expect(request.model).toBe(`configured-${provider}-model`);
+      }
+      expect(mockCreateChatCompletion.mock.calls[2][0].messages[1].content).toContain("workflow run completed");
+      expect(ensureLlamaServer).not.toHaveBeenCalled();
+      expect(mockAiCoreComplete).not.toHaveBeenCalled();
+    });
+
+    it("reports AiCore generation errors without falling back to a model server", async () => {
+      vi.mocked(getSetting).mockResolvedValueOnce("aicore");
+      mockAiCoreComplete.mockReset().mockRejectedValueOnce(new Error("AiCore FULL is unavailable"));
+
+      await expect(suggestFilterWithPiAgent({ prompt: "Archive all press releases", accountId: "acc-1" }))
+        .rejects.toThrow("AiCore FULL is unavailable");
+      expect(ensureLlamaServer).not.toHaveBeenCalled();
+    });
+
+    it("still uses an explicit remote Pi server on Android", async () => {
       const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
       search(); propose(); propose();
       try {
-        const result = await suggestFilterWithPiAgent({ prompt: "Only automated notifications", accountId: "acc-1" });
+        const serverUrl = "http://10.0.2.2:18420";
+        const result = await suggestFilterWithPiAgent({ prompt: "Only automated notifications", accountId: "acc-1", serverUrl });
         expect(result.filter).toEqual(filter);
+        expect(ensureLlamaServer).toHaveBeenCalledWith(serverUrl);
         expect(mockCreateChatCompletion).toHaveBeenCalledTimes(3);
         expect(mockAiCoreComplete).not.toHaveBeenCalled();
       } finally { userAgent.mockRestore(); }

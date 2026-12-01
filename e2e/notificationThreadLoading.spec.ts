@@ -11,7 +11,7 @@ import { getElectronBridgeScript } from "./electronBridge";
  * state (not an empty "Select an email" pane) and swap to the thread when sync stores it.
  * The thread-fetch itself is covered against FakeGmail in src/services/gmail/notificationThreadFetch.sim.test.ts.
  */
-test("a deep-linked thread that isn't stored yet shows a loading state, then swaps to the thread", async ({ page }, testInfo) => {
+test("a notification thread loads when sync stores it and trash returns to Inbox", async ({ page }, testInfo) => {
   const server = new FakeServer(3334);
   await server.start();
   try {
@@ -25,7 +25,7 @@ test("a deep-linked thread that isn't stored yet shows a loading state, then swa
         };
       })();
     `);
-    await page.goto("http://localhost:1420/#/mail/all/thread/t-from-notification");
+    await page.goto("http://localhost:1420/#/mail/inbox/thread/t-from-notification");
 
     const loading = page.getByTestId("thread-loading");
     await expect(loading).toBeVisible();
@@ -46,6 +46,9 @@ test("a deep-linked thread that isn't stored yet shows a loading state, then swa
 
     await expect(page.getByTestId("thread-loading")).toHaveCount(0);
     await expect(page.locator("[data-thread-messages]")).toContainText("friend@example.com");
+
+    await page.getByRole("button", { name: /^(Delete|Trash)$/ }).click();
+    await expect(page).toHaveURL(/#\/mail\/inbox$/);
   } finally {
     await server.stop();
   }
@@ -56,7 +59,7 @@ test("a deep-linked thread that never shows up ends in a friendly state with a w
   await server.start();
   try {
     await page.addInitScript(getElectronBridgeScript(3334));
-    await page.goto("http://localhost:1420/#/mail/all/thread/t-deleted-remotely");
+    await page.goto("http://localhost:1420/#/mail/inbox/thread/t-deleted-remotely");
 
     const ended = page.locator("[data-testid=thread-gone], [data-testid=thread-load-failed]");
     await expect(ended).toBeVisible({ timeout: 30_000 });

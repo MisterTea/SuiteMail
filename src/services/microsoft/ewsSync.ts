@@ -50,7 +50,7 @@ async function followPages(
   startCheckpoint: string | null,
   receivedAfter: string | null,
   onProgress?: (phase: string, current: number, total: number) => void,
-): Promise<void> {
+): Promise<boolean> {
   let checkpoint = startCheckpoint;
   let count = 0;
   const folderLabelById = await syncEwsFolders(accountId);
@@ -74,15 +74,16 @@ async function followPages(
     checkpoint = page.checkpoint;
     await updateAccountSyncState(accountId, checkpoint);
     window.dispatchEvent(new Event("suitemail-sync-progress"));
-    if (page.caughtUp) break;
+    if (page.caughtUp) return true;
   }
+  return false;
 }
 
 export async function syncEwsAccount(
   accountId: string,
   onProgress?: (phase: string, current: number, total: number) => void,
   daysBack?: number,
-): Promise<void> {
+): Promise<boolean> {
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found");
   const syncPeriod = daysBack ?? (parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365);
@@ -95,14 +96,16 @@ export async function syncEwsAccount(
     onProgress,
   );
 
+  let complete;
   try {
-    await run(savedCheckpoint(account.history_id));
+    complete = await run(savedCheckpoint(account.history_id));
   } catch (err) {
     if (!isEwsSyncReset(err)) throw err;
     await clearAccountHistoryId(accountId);
-    await run(null);
+    complete = await run(null);
   }
-  onProgress?.("done", 0, 0);
+  if (complete) onProgress?.("done", 0, 0);
+  return complete;
 }
 
 export async function ewsFolderIdForLabel(

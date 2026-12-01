@@ -3,12 +3,16 @@ import { act, render, screen, waitFor, fireEvent } from "@testing-library/react"
 
 const mocks = vi.hoisted(() => ({
   tab: "mailbox-general" as string,
+  platform: "web",
   settings: {} as Record<string, string>,
   navigateToSettings: vi.fn(),
   forceFullSync: vi.fn(async () => {}),
   resyncAccount: vi.fn(async () => {}),
   reauthorizeAccount: vi.fn(async () => {}),
   deleteAccount: vi.fn(async () => {}),
+  getMetadataHistory: vi.fn(async (_accountId: string) => []),
+  gmailPushEnabled: vi.fn(async (_accountId: string) => false),
+  setGmailPushEnabled: vi.fn(async (_accountId: string, _enabled: boolean) => {}),
   getAccount: vi.fn(async (id: string) => ({
     id,
     email: id === "acc-2" ? "personal@example.com" : "work@example.com",
@@ -34,7 +38,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { getPlatform: () => "web" },
+  Capacitor: { getPlatform: () => mocks.platform },
   registerPlugin: vi.fn(() => ({})),
 }));
 
@@ -78,6 +82,16 @@ vi.mock("@/services/db/imageAllowlist", () => ({
 }));
 
 vi.mock("@/services/db/notificationVips", () => ({ getAllVipSenders: vi.fn(async () => []) }));
+vi.mock("@/services/db/metadataHistory", () => ({
+  getMetadataHistory: mocks.getMetadataHistory,
+  getMetadataChangesPastHour: vi.fn(async () => []),
+}));
+vi.mock("@/services/gmail/mobileGmailPush", () => ({
+  gmailPushEnabled: mocks.gmailPushEnabled,
+  setGmailPushEnabled: mocks.setGmailPushEnabled,
+}));
+vi.mock("@/services/db/signatures", () => ({ getSignaturesForAccount: vi.fn(async () => []) }));
+vi.mock("@/services/db/templates", () => ({ getTemplatesForAccount: vi.fn(async () => []) }));
 
 vi.mock("@/services/db/sendAsAliases", () => ({
   getAliasesForAccount: mocks.getAliasesForAccount,
@@ -164,6 +178,7 @@ import { getSettingsGroup, SETTINGS_GROUPS } from "@/constants/settingsGroups";
 describe("Mailbox General and Accounts settings reorganization", () => {
   beforeEach(() => {
     mocks.settings = {};
+    mocks.platform = "web";
     vi.clearAllMocks();
     useAccountStore.setState({
       accounts: [
@@ -184,6 +199,7 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     render(<SettingsPage />);
     expect(screen.getByRole("heading", { name: "General settings" })).toBeInTheDocument();
     expect(screen.queryByText(/Trusted image senders/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Metadata & Audit History")).not.toBeInTheDocument();
   });
 
   it("removes Mail Accounts, Send-As Aliases, and Calendar from General > Accounts and updates Full resync", async () => {
@@ -194,6 +210,8 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.queryByText("Send-As Aliases")).not.toBeInTheDocument();
     expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
     expect(screen.getByText("Re-sync all mailboxes from scratch")).toBeInTheDocument();
+    expect(screen.getByText("Address Book Sync (Google & CardDAV)")).toBeInTheDocument();
+    expect(screen.getByText(/syncs contacts from all connected mailboxes/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Full resync" }));
     await waitFor(() => {
@@ -210,6 +228,8 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.queryByRole("combobox", { name: "Mailbox account" })).not.toBeInTheDocument();
     expect(await screen.findByText("trusted@work.com")).toBeInTheDocument();
     expect(await screen.findByText("Work Alias <alias@work.com>")).toBeInTheDocument();
+    expect(screen.getByText("Metadata & Audit History")).toBeInTheDocument();
+    expect(mocks.getMetadataHistory).toHaveBeenCalledWith("acc-1", { limit: 50 });
     expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
 
     // Trigger Resync and Re-authorize for acc-1
@@ -222,6 +242,55 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.getByRole("definition")).toHaveTextContent("personal@example.com");
     expect(await screen.findByText("trusted@personal.com")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Calendar (CalDAV)", level: 3 })).toBeInTheDocument();
+    expect(mocks.getMetadataHistory).toHaveBeenCalledWith("acc-2", { limit: 50 });
+  });
+
+  it("saves all composing preferences for the current mailbox and preserves legacy defaults for others", async () => {
+    mocks.tab = "composing";
+    mocks.settings.undo_send_delay_seconds = "10";
+    render(<SettingsPage />);
+
+    const undo = screen.getByRole("combobox", { name: "Undo send delay" });
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(undo).toHaveValue("10");
+    fireEvent.change(undo, { target: { value: "30" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Default reply action" }), { target: { value: "replyAll" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Mark as read" }), { target: { value: "manual" } });
+    for (const name of ["Send and archive", "Missing attachment", "External recipients", "Large Reply All"]) {
+      fireEvent.click(screen.getByRole("switch", { name }));
+    }
+
+    await waitFor(() => expect(mocks.settings).toMatchObject({
+      undo_send_delay_seconds: "10",
+      "undo_send_delay_seconds:acc-1": "30",
+      "default_reply_mode:acc-1": "replyAll",
+      "mark_as_read_behavior:acc-1": "manual",
+      "send_and_archive:acc-1": "true",
+      "send_check_attachment:acc-1": "false",
+      "send_check_external:acc-1": "true",
+      "send_check_reply_all:acc-1": "false",
+    }));
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Undo send delay" })).toHaveValue("10"));
+    expect(screen.getByRole("combobox", { name: "Default reply action" })).toHaveValue("reply");
+    expect(screen.getByRole("combobox", { name: "Mark as read" })).toHaveValue("instant");
+    expect(screen.getByRole("switch", { name: "Send and archive" })).not.toBeChecked();
+  });
+
+  it("shows faster alerts in Mailbox notifications only for the current Gmail account on Android", async () => {
+    mocks.tab = "notifications";
+    mocks.platform = "android";
+    render(<SettingsPage />);
+
+    const checkbox = screen.getByRole("checkbox", { name: "Enable faster alerts" });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    fireEvent.click(checkbox);
+    expect(mocks.setGmailPushEnabled).toHaveBeenCalledExactlyOnceWith("acc-1", true);
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(screen.queryByRole("checkbox", { name: "Enable faster alerts" })).not.toBeInTheDocument();
+    expect(mocks.gmailPushEnabled).toHaveBeenCalledExactlyOnceWith("acc-1");
   });
 
   it("keeps notification toggles and category filters independent across mailboxes", async () => {

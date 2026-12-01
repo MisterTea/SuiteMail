@@ -56,10 +56,10 @@ export async function reverseMetadataChange(
   options?: { config?: ImapConfig },
 ): Promise<boolean> {
   const record = await getMetadataChangeById(changeId);
-  if (!record || record.reverted === 1 || record.action === "revert") {
+  if (!record || (accountId != null && record.account_id !== accountId) || record.reverted === 1 || record.action === "revert") {
     return false;
   }
-  const effectiveAccountId = accountId || record.account_id;
+  const effectiveAccountId = record.account_id;
   const oldValue = parseJsonSafe(record.old_value);
   const now = Date.now();
   const reversalId = `rev-${record.id}-${now}`;

@@ -4,12 +4,16 @@ import type { ColorThemeId } from "@/constants/themes";
 import type { CalendarView } from "@/components/calendar/CalendarToolbar";
 import type { SyncProgress } from "@/services/gmail/sync";
 
+type AccountSyncProgress = SyncProgress & { paused?: true };
+
+export function isSyncInProgress(progress: AccountSyncProgress | null | undefined): boolean {
+  return progress !== undefined && !progress?.paused;
+}
+
 type Theme = "light" | "dark" | "system";
 type ReadingPanePosition = "right" | "bottom" | "hidden";
 type ReadFilter = "all" | "read" | "unread";
 export type EmailDensity = "compact" | "default" | "spacious";
-export type DefaultReplyMode = "reply" | "replyAll";
-export type MarkAsReadBehavior = "instant" | "2s" | "manual";
 export type FontScale = "small" | "default" | "large" | "xlarge";
 export type InboxViewMode = "unified" | "split";
 
@@ -26,11 +30,8 @@ interface UIState {
   readFilter: ReadFilter;
   emailListWidth: number;
   emailDensity: EmailDensity;
-  defaultReplyMode: DefaultReplyMode;
-  markAsReadBehavior: MarkAsReadBehavior;
   fontScale: FontScale;
   colorTheme: ColorThemeId;
-  sendAndArchive: boolean;
   inboxViewMode: InboxViewMode;
   calendarView: CalendarView;
   taskSidebarVisible: boolean;
@@ -38,7 +39,7 @@ interface UIState {
   reduceMotion: boolean;
   isOnline: boolean;
   pendingOpsCount: number;
-  accountSyncProgress: Partial<Record<string, SyncProgress | null>>;
+  accountSyncProgress: Partial<Record<string, AccountSyncProgress | null>>;
   isSyncingFolder: string | null;
   mobileSidebarOpen: boolean;
   setTheme: (theme: Theme) => void;
@@ -52,11 +53,8 @@ interface UIState {
   setReadFilter: (filter: ReadFilter) => void;
   setEmailListWidth: (width: number) => void;
   setEmailDensity: (density: EmailDensity) => void;
-  setDefaultReplyMode: (mode: DefaultReplyMode) => void;
-  setMarkAsReadBehavior: (behavior: MarkAsReadBehavior) => void;
   setFontScale: (scale: FontScale) => void;
   setColorTheme: (theme: ColorThemeId) => void;
-  setSendAndArchive: (enabled: boolean) => void;
   setInboxViewMode: (mode: InboxViewMode) => void;
   setCalendarView: (view: CalendarView) => void;
   toggleTaskSidebar: () => void;
@@ -66,7 +64,7 @@ interface UIState {
   setReduceMotion: (reduce: boolean) => void;
   setOnline: (online: boolean) => void;
   setPendingOpsCount: (count: number) => void;
-  setAccountSyncing: (accountId: string, syncing: boolean, progress?: SyncProgress) => void;
+  setAccountSyncing: (accountId: string, syncing: boolean, progress?: AccountSyncProgress) => void;
   setSyncingFolder: (folder: string | null) => void;
 }
 
@@ -78,11 +76,8 @@ export const useUIStore = create<UIState>((set) => ({
   readFilter: "all",
   emailListWidth: 320,
   emailDensity: "default",
-  defaultReplyMode: "reply",
-  markAsReadBehavior: "instant",
   fontScale: typeof window !== "undefined" && window.innerWidth < 768 ? "large" : "default",
   colorTheme: "leaf",
-  sendAndArchive: false,
   inboxViewMode: "unified",
   calendarView: "month",
   taskSidebarVisible: false,
@@ -127,14 +122,6 @@ export const useUIStore = create<UIState>((set) => ({
     setSetting("email_density", emailDensity).catch(() => {});
     set({ emailDensity });
   },
-  setDefaultReplyMode: (defaultReplyMode) => {
-    setSetting("default_reply_mode", defaultReplyMode).catch(() => {});
-    set({ defaultReplyMode });
-  },
-  setMarkAsReadBehavior: (markAsReadBehavior) => {
-    setSetting("mark_as_read_behavior", markAsReadBehavior).catch(() => {});
-    set({ markAsReadBehavior });
-  },
   setFontScale: (fontScale) => {
     setSetting("font_size", fontScale).catch(() => {});
     set({ fontScale });
@@ -142,10 +129,6 @@ export const useUIStore = create<UIState>((set) => ({
   setColorTheme: (colorTheme) => {
     setSetting("color_theme", colorTheme).catch(() => {});
     set({ colorTheme });
-  },
-  setSendAndArchive: (sendAndArchive) => {
-    setSetting("send_and_archive", String(sendAndArchive)).catch(() => {});
-    set({ sendAndArchive });
   },
   setInboxViewMode: (inboxViewMode) => {
     setSetting("inbox_view_mode", inboxViewMode).catch(() => {});

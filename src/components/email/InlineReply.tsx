@@ -10,13 +10,12 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { Reply, ReplyAll, Forward, Send, Maximize2, RotateCcw, X, Loader2, Users, ChevronDown } from "lucide-react";
 import { useAccountStore } from "@/stores/accountStore";
 import { useComposerStore } from "@/stores/composerStore";
-import { useUIStore } from "@/stores/uiStore";
 import { sendEmail, archiveThread } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { appendSealedContract } from "@/services/contracts/contractCrypto";
 import { contractReplyFields } from "@/services/contracts/contractReply";
 import { upsertContact } from "@/services/db/contacts";
-import { getSetting } from "@/services/db/settings";
+import { getMailboxComposingSetting, getMailboxReplyMode } from "@/services/db/mailboxComposingSettings";
 import { getDefaultSignature } from "@/services/db/signatures";
 import {
   isAutoDraftEnabled,
@@ -164,15 +163,23 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
 
   // Listen for inline reply events from keyboard shortcuts
   useEffect(() => {
+    let active = true;
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail as { mode: ReplyMode } | undefined;
-      if (detail?.mode) {
+      const detail = (e as CustomEvent).detail as { mode: ReplyMode | "default" } | undefined;
+      if (detail?.mode === "default") {
+        void getMailboxReplyMode(accountId).catch(() => "reply" as const).then((mode) => {
+          if (active) void activateMode(mode);
+        });
+      } else if (detail?.mode) {
         activateMode(detail.mode);
       }
     };
     window.addEventListener("suitemail-inline-reply", handler);
-    return () => window.removeEventListener("suitemail-inline-reply", handler);
-  }, [activateMode]);
+    return () => {
+      active = false;
+      window.removeEventListener("suitemail-inline-reply", handler);
+    };
+  }, [accountId, activateMode]);
 
   // Scroll into view when activated
   useEffect(() => {
@@ -223,7 +230,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
     const { to, cc } = getRecipients();
     if (to.length === 0 && mode !== "forward") return;
     const authoredText = editor.getText();
-    if (!await approveSend({
+    if (!await approveSend(accountId, {
       from: activeAccount.email, to, cc, mode: mode ?? "reply",
       text: authoredText,
     }) || editor.getText() !== authoredText) return;
@@ -255,8 +262,8 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
       });
 
       // Get undo send delay
-      const delaySetting = await getSetting("undo_send_delay_seconds");
-      const delay = parseInt(delaySetting ?? "5", 10) * 1000;
+      const delaySetting = await getMailboxComposingSetting(accountId, "undo_send_delay_seconds");
+      const delay = parseInt(delaySetting, 10) * 1000;
 
       const { setUndoSendVisible, setUndoSendTimer } = useComposerStore.getState();
       setUndoSendVisible(true);
@@ -267,9 +274,11 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
           if (!result.success) throw new Error(result.error || "Could not send reply");
 
           // Send & archive: remove from inbox if enabled
-          if (useUIStore.getState().sendAndArchive) {
-            try { await archiveThread(accountId, thread.id, []); } catch { /* ignore */ }
-          }
+          try {
+            if (await getMailboxComposingSetting(accountId, "send_and_archive") === "true") {
+              await archiveThread(accountId, thread.id, []);
+            }
+          } catch { /* Sending already succeeded. */ }
 
           // Update contacts frequency
           for (const addr of [...to, ...cc]) {

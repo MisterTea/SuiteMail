@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getSetting } from "@/services/db/settings";
+import { COMPOSING_DEFAULTS, getMailboxComposingSetting, SEND_CHECKS } from "@/services/db/mailboxComposingSettings";
 import { normalizeEmail } from "@/utils/emailUtils";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
-
-export const SEND_CHECKS = [
-  { key: "send_check_attachment", label: "Missing attachment", description: "When your message refers to a file but has no attachment", defaultOn: true },
-  { key: "send_check_external", label: "External recipients", description: "When recipients use a different email domain from your From address", defaultOn: false },
-  { key: "send_check_reply_all", label: "Large Reply All", description: "When a Reply All goes to 10 or more people", defaultOn: true },
-] as const;
 
 interface SendDetails {
   from: string;
@@ -67,15 +61,15 @@ export function useSendChecks(active = true) {
     if (!active) finish(false);
   }, [active, finish]);
 
-  const approveSend = useCallback(async (details: SendDetails): Promise<boolean> => {
+  const approveSend = useCallback(async (accountId: string, details: SendDetails): Promise<boolean> => {
     if (checking.current || pending.current) return false;
     checking.current = true;
     const request = generation.current;
     let enabled: boolean[];
     try {
       enabled = await Promise.all(SEND_CHECKS.map(async (check) => {
-        const setting = await getSetting(check.key).catch(() => null);
-        return setting == null ? check.defaultOn : setting === "true";
+        const setting = await getMailboxComposingSetting(accountId, check.key).catch(() => COMPOSING_DEFAULTS[check.key]);
+        return setting === "true";
       }));
     } finally {
       checking.current = false;

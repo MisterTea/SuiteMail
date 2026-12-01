@@ -9,6 +9,7 @@ import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useToastStore } from "@/stores/toastStore";
 import { markThreadRead } from "@/services/emailActions";
 import { getSetting } from "@/services/db/settings";
+import { getMailboxComposingSetting, getMailboxReplyMode } from "@/services/db/mailboxComposingSettings";
 import { addImageAllowlistChangeListener, getAllowlistedSenders } from "@/services/db/imageAllowlist";
 import { normalizeEmail } from "@/utils/emailUtils";
 import { VolumeX } from "lucide-react";
@@ -58,7 +59,6 @@ export function ThreadView({ thread }: ThreadViewProps) {
   const [showTaskExtract, setShowTaskExtract] = useState(false);
   const [messages, setMessages] = useState<DbMessage[]>([]);
   const [loading, setLoading] = useState(true);
-  const markedReadRef = useRef<string | null>(null);
   // null = not yet loaded; defer iframe rendering until setting is known
   const [blockImages, setBlockImages] = useState<boolean | null>(null);
   const [allowlist, setAllowlist] = useState<{ accountId: string; senders: Set<string> } | null>(null);
@@ -117,39 +117,47 @@ export function ThreadView({ thread }: ThreadViewProps) {
   }, [activeAccountId, messages]);
 
   // Auto-mark unread threads as read when opened (respects mark-as-read setting)
-  const markAsReadBehavior = useUIStore((s) => s.markAsReadBehavior);
   useEffect(() => {
-    if (!activeAccountId) return;
-    if (markedReadRef.current === thread.id) return;
-    markedReadRef.current = thread.id;
-
-    if (thread.isRead || markAsReadBehavior === "manual") return;
+    if (!activeAccountId || thread.isRead) return;
 
     let explicitlyUnread = false;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const preserveUnread = (event: Event) => {
       if ((event as CustomEvent).detail === thread.id) explicitlyUnread = true;
     };
     window.addEventListener("suitemail-explicit-unread", preserveUnread);
     const markRead = () => {
-      if (explicitlyUnread) return;
+      if (cancelled || explicitlyUnread) return;
       markThreadRead(activeAccountId, thread.id, [], true).catch((err) => {
         console.error("Failed to mark thread as read:", err);
       });
     };
 
-    if (markAsReadBehavior === "2s") {
-      const timer = setTimeout(markRead, 2000);
-      return () => { clearTimeout(timer); window.removeEventListener("suitemail-explicit-unread", preserveUnread); };
-    }
-
-    // instant
-    markRead();
-    return () => window.removeEventListener("suitemail-explicit-unread", preserveUnread);
-  }, [activeAccountId, thread.id, markAsReadBehavior]);
+    void getMailboxComposingSetting(activeAccountId, "mark_as_read_behavior").catch(() => "instant").then((behavior) => {
+      if (cancelled || behavior === "manual") return;
+      if (behavior === "2s") timer = setTimeout(markRead, 2000);
+      else markRead();
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener("suitemail-explicit-unread", preserveUnread);
+    };
+    // Run on open so manually marking an open thread unread keeps it unread.
+  }, [activeAccountId, thread.id]);
 
   const openComposer = useComposerStore((s) => s.openComposer);
   const openMenu = useContextMenuStore((s) => s.openMenu);
-  const defaultReplyMode = useUIStore((s) => s.defaultReplyMode);
+  const [replyPreference, setReplyPreference] = useState<{ accountId: string; mode: "reply" | "replyAll" }>();
+  useEffect(() => {
+    let cancelled = false;
+    void getMailboxReplyMode(activeAccountId).then((mode) => {
+      if (!cancelled) setReplyPreference({ accountId: activeAccountId, mode });
+    }).catch(console.error);
+    return () => { cancelled = true; };
+  }, [activeAccountId]);
+  const defaultReplyMode = replyPreference?.accountId === activeAccountId ? replyPreference.mode : "reply";
   const lastMessage = messages[messages.length - 1];
 
   const handleReply = useCallback(async () => {

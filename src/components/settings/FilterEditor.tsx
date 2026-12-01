@@ -344,7 +344,7 @@ export function FilterEditor() {
             className={androidMobile ? "min-h-12 w-full px-4 text-base text-accent border border-border-primary rounded-lg flex items-center gap-2" : "text-xs text-accent hover:text-accent-hover flex items-center gap-1 font-medium"}
           >
             <Sparkles size={13} />
-            {androidMobile ? "Create filter with AI" : "Suggest filter with Pi Agent"}
+            Create filter with AI
           </button>
         </div>
       )}

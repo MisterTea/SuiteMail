@@ -25,8 +25,9 @@ export function SmartFolderEditor() {
   const [color, setColor] = useState("");
 
   const loadFolders = useCallback(async () => {
-    const f = await getSmartFolders(activeAccountId ?? undefined);
-    setFolders(f);
+    if (!activeAccountId) return;
+    const f = await getSmartFolders(activeAccountId);
+    setFolders(f.filter((folder) => folder.account_id === activeAccountId));
   }, [activeAccountId]);
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export function SmartFolderEditor() {
   }, []);
 
   const handleSave = useCallback(async () => {
-    if (!name.trim() || !query.trim()) return;
+    if (!activeAccountId || !name.trim() || !query.trim()) return;
 
     if (editingId) {
       await updateSmartFolder(editingId, {
@@ -57,7 +58,7 @@ export function SmartFolderEditor() {
       await insertSmartFolder({
         name: name.trim(),
         query: query.trim(),
-        accountId: activeAccountId ?? undefined,
+        accountId: activeAccountId,
         icon: icon.trim() || "Search",
         color: color.trim() || undefined,
       });
@@ -65,7 +66,7 @@ export function SmartFolderEditor() {
 
     resetForm();
     await loadFolders();
-    await reloadStore(activeAccountId ?? undefined);
+    await reloadStore(useAccountStore.getState().activeAccountId ?? undefined);
   }, [activeAccountId, name, query, icon, color, editingId, resetForm, loadFolders, reloadStore]);
 
   const handleEdit = useCallback((folder: DbSmartFolder) => {
@@ -81,8 +82,8 @@ export function SmartFolderEditor() {
     await deleteSmartFolder(id);
     if (editingId === id) resetForm();
     await loadFolders();
-    await reloadStore(activeAccountId ?? undefined);
-  }, [editingId, resetForm, loadFolders, reloadStore, activeAccountId]);
+    await reloadStore(useAccountStore.getState().activeAccountId ?? undefined);
+  }, [editingId, resetForm, loadFolders, reloadStore]);
 
   return (
     <div className="space-y-3">

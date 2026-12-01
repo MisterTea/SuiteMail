@@ -1,12 +1,38 @@
 import { test, expect } from "./fixtures";
+import { devices } from "@playwright/test";
 import { FakeServer } from "./fakeServer";
 import { getElectronBridgeScript } from "./electronBridge";
 
 const FAKE_SERVER_PORT = 3333;
 const android = process.env.SUITEMAIL_ANDROID === "1";
-const aiFilterName = android ? "Create filter with AI" : "Suggest filter with Pi Agent";
+const aiFilterName = "Create filter with AI";
 const manualFilterName = android ? "Create filter manually" : "+ Add filter";
 let fakeServer: FakeServer;
+
+if (!android) test.use({ userAgent: devices["Desktop Chrome"].userAgent });
+
+function getFilterBridgeScript(): string {
+  const bridge = getElectronBridgeScript(FAKE_SERVER_PORT);
+  if (!android) return bridge;
+
+  return `${bridge}
+    (() => {
+      const invoke = window.supermail.invoke;
+      window.supermail.invoke = async (command, args) => {
+        if (command !== 'aicore_generate') return invoke(command, args);
+        const messages = [{ role: 'user', content: args.prompt }];
+        if (args.prompt.includes('Tool result:')) messages.push({ role: 'tool', content: args.prompt });
+        const response = await fetch('http://localhost:${FAKE_SERVER_PORT}/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages, model: args.model }),
+        });
+        const { choices } = await response.json();
+        const call = choices[0].message.tool_calls[0].function;
+        return JSON.stringify({ tool: call.name, parameters: JSON.parse(call.arguments) });
+      };
+    })();`;
+}
 
 test.beforeAll(async () => {
   fakeServer = new FakeServer(FAKE_SERVER_PORT);
@@ -19,6 +45,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   fakeServer.reset();
+  fakeServer.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_provider', ?)").run(android ? "aicore" : "pi");
 });
 
 for (const width of android ? [undefined] : [320, 1024]) {
@@ -87,7 +114,7 @@ test.describe("AI Filter Suggestion & Retroactive Sync Workflow", () => {
     page,
   }) => {
     // 1. Inject the Electron IPC bridge connected to our Fake Server
-    await page.addInitScript(getElectronBridgeScript(FAKE_SERVER_PORT));
+    await page.addInitScript(getFilterBridgeScript());
 
     // Capture browser console logs for debug visibility
     page.on("console", (msg) => {
@@ -103,7 +130,7 @@ test.describe("AI Filter Suggestion & Retroactive Sync Workflow", () => {
     await expect(mailRulesTab).toBeVisible({ timeout: 15_000 });
     await mailRulesTab.click();
 
-    // 3. Verify Filters section loaded and click "Suggest filter with Pi Agent"
+    // 3. Open the AI filter assistant from Mail Rules
     const suggestButton = page.getByRole('button',{name:aiFilterName,exact:true});
     await expect(suggestButton).toBeVisible({ timeout: 15_000 });
     await suggestButton.click();
@@ -209,6 +236,7 @@ test.describe("AI Filter Suggestion & Retroactive Sync Workflow", () => {
     // Fake Server received the AI completions request
     expect(fakeServer.state.aiRequests.length).toBeGreaterThanOrEqual(3);
     const aiReq = fakeServer.state.aiRequests[0];
+    if (android) expect(aiReq.body).toMatchObject({ model: "full" });
     const aiMessages = (aiReq.body as any)?.messages || [];
     const userPrompt = aiMessages.find((m: any) => m.role === "user")?.content;
     expect(userPrompt).toContain("newsletter");
@@ -244,7 +272,7 @@ test.describe("AI Filter Suggestion & Retroactive Sync Workflow", () => {
   test("accepting a filter with retroactive checkbox unchecked saves filter and syncs without altering existing inbox emails", async ({
     page,
   }) => {
-    await page.addInitScript(getElectronBridgeScript(FAKE_SERVER_PORT));
+    await page.addInitScript(getFilterBridgeScript());
     await page.goto("http://localhost:1420/#/settings/mail-rules");
 
     const mailRulesTab = page.locator('button:has-text("Mail Rules")');

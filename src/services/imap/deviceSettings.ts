@@ -1,4 +1,5 @@
 import { isDeviceNotificationSetting } from "../notifications/notificationPreferences";
+import { isScopedComposingSetting } from "../db/mailboxComposingSettings";
 
 const DEVICE_SETTINGS = new Set([
   "theme",
@@ -18,7 +19,7 @@ const DEVICE_SETTINGS = new Set([
 ]);
 
 export function isDeviceSetting(key: string): boolean {
-  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key);
+  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key) || isScopedComposingSetting(key);
 }
 
 export function syncableSettings(settings: Record<string, string>): Record<string, string> {

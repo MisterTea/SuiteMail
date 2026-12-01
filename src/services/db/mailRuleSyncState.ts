@@ -69,7 +69,7 @@ export function readMailRuleEntry(value: unknown): MailRuleSnapshotEntry {
     throw new Error("Invalid IMAP mail rule");
   }
   const spec = ruleTables[getRuleKind(rule.id)];
-  if ((rule.global && !spec.global) || (getDefaultFolder(rule.id) && !rule.global)) {
+  if (rule.global && !spec.global) {
     throw new Error("Invalid global mail rule");
   }
 
@@ -87,7 +87,8 @@ export function readMailRuleEntry(value: unknown): MailRuleSnapshotEntry {
   if (typeof fields.actions_json === "string" && !Array.isArray(JSON.parse(fields.actions_json))) {
     throw new Error("Invalid Quick Step actions");
   }
-  return { id: rule.id, global: rule.global, fields };
+  // Keep the legacy wire flag for built-ins. writeRule scopes them to this mailbox.
+  return { id: rule.id, global: !!getDefaultFolder(rule.id) || rule.global, fields };
 }
 
 export async function readLocalMailRules(accountId: string): Promise<MailRuleSnapshotEntry[]> {
@@ -101,14 +102,16 @@ export async function readLocalMailRules(accountId: string): Promise<MailRuleSna
       [accountId],
     );
     for (const row of rows) {
-      const id = kind === "quickStep" && row.id.startsWith(`${accountId}:quick-default:`)
-        ? row.id.slice(accountId.length + 1) : row.id;
+      const localId = row.id.startsWith(`${accountId}:`) ? row.id.slice(accountId.length + 1) : row.id;
+      const isScopedPreset = (kind === "quickStep" && localId.startsWith("quick-default:"))
+        || (kind === "smartFolder" && !!getDefaultFolder(`smartFolder:${localId}`));
+      const id = isScopedPreset ? localId : row.id;
       const ruleId = `${kind}:${id}`;
       const fields = Object.fromEntries(spec.columns.map((column) => [column, row[column]!]));
       if (getDefaultFolder(ruleId)) fields.created_at = 0;
       rules.push({
         id: ruleId,
-        global: row.account_id === null,
+        global: row.account_id === null || !!getDefaultFolder(ruleId),
         fields,
       });
     }
@@ -135,9 +138,10 @@ async function writeRule(db: SqlDatabase, accountId: string, rule: MailRuleSnaps
   const kind = getRuleKind(rule.id);
   const spec = ruleTables[kind];
   const wireId = rule.id.slice(kind.length + 1);
-  const id = kind === "quickStep" && wireId.startsWith("quick-default:") ? `${accountId}:${wireId}` : wireId;
-  const scope = rule.global ? null : accountId;
   const defaultFolder = getDefaultFolder(rule.id);
+  const scopedPreset = defaultFolder || (kind === "quickStep" && wireId.startsWith("quick-default:"));
+  const id = scopedPreset ? `${accountId}:${wireId}` : wireId;
+  const scope = rule.global && !defaultFolder ? null : accountId;
   const folderScope = spec.global ? ` AND ${spec.table}.is_default = ${defaultFolder ? 1 : 0}` : "";
 
   if (remove) {
@@ -176,7 +180,7 @@ export async function saveSyncedMailRules(
         const rule = (next ?? old)!;
         await writeRule(db, accountId, rule, !next);
         kinds.add(getRuleKind(id));
-        globalFolders ||= rule.global;
+        globalFolders ||= rule.global && !getDefaultFolder(id);
       }
       const initialized = hasQuickStepHistory(revisions) || [...synced.keys()].some((id) => id.startsWith("quickStep:"));
       await db.execute(

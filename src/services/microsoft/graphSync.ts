@@ -317,22 +317,18 @@ export async function syncGraphAccount(
   const syncPeriod = daysBack ?? (parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365);
   onProgress?.("folders", 0, 0);
 
-  const runInitial = () => followPages(accountId, null, receivedAfterIso(syncPeriod), onProgress, false, options.shouldYield);
-
-  if (!account.history_id) {
-    await runInitial();
-    onProgress?.("done", 0, 0);
-    return;
-  }
-
+  const run = (link: string | null) =>
+    followPages(accountId, link, link ? null : receivedAfterIso(syncPeriod), onProgress, false, options.shouldYield);
+  let result;
   try {
-    await followPages(accountId, account.history_id, null, onProgress, false, options.shouldYield);
+    result = await run(account.history_id);
   } catch (err) {
-    if (!isDeltaExpired(err)) throw err;
+    if (!account.history_id || !isDeltaExpired(err)) throw err;
     await clearAccountHistoryId(accountId);
-    await runInitial();
+    result = await run(null);
   }
-  onProgress?.("done", 0, 0);
+  if (result.complete) onProgress?.("done", 0, 0);
+  return result;
 }
 
 export async function graphFolderIdForLabel(

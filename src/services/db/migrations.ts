@@ -1027,6 +1027,33 @@ export const MIGRATIONS = [
       );
     `,
   },
+  {
+    version: 40,
+    description: "Give each mailbox its own built-in smart folders and templates",
+    sql: `
+      INSERT OR IGNORE INTO smart_folders (id, account_id, name, query, icon, color, sort_order, is_default, created_at)
+      SELECT a.id || ':' || f.id, a.id, f.name, f.query, f.icon, f.color, f.sort_order, 1, f.created_at
+      FROM accounts a CROSS JOIN smart_folders f
+      WHERE a.provider IS NOT 'caldav' AND f.account_id IS NULL
+        AND f.id IN ('sf-unread', 'sf-attachments', 'sf-starred-recent');
+
+      DELETE FROM smart_folders
+      WHERE account_id IS NULL AND id IN ('sf-unread', 'sf-attachments', 'sf-starred-recent');
+
+      CREATE TRIGGER IF NOT EXISTS seed_mailbox_smart_folders
+      AFTER INSERT ON accounts WHEN NEW.provider IS NOT 'caldav'
+      BEGIN
+        INSERT OR IGNORE INTO smart_folders (id, account_id, name, query, icon, sort_order, is_default) VALUES
+          (NEW.id || ':sf-unread', NEW.id, 'Unread', 'is:unread', 'MailOpen', 0, 1),
+          (NEW.id || ':sf-attachments', NEW.id, 'Has Attachments', 'has:attachment', 'Paperclip', 1, 1),
+          (NEW.id || ':sf-starred-recent', NEW.id, 'Starred This Week', 'is:starred after:__LAST_7_DAYS__', 'Star', 2, 1);
+      END;
+
+      INSERT OR IGNORE INTO templates (id, account_id, name, subject, body_html, shortcut, sort_order, created_at)
+      SELECT a.id || ':' || t.id, a.id, t.name, t.subject, t.body_html, t.shortcut, t.sort_order, t.created_at
+      FROM accounts a CROSS JOIN templates t WHERE a.provider IS NOT 'caldav' AND t.account_id IS NULL;
+    `,
+  },
 ];
 
 /**

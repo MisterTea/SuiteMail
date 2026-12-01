@@ -8,7 +8,13 @@ import {
   setMailboxNotificationSetting,
   type MailboxNotificationSetting,
 } from "@/services/notifications/notificationPreferences";
-import { SEND_CHECKS } from "../composer/SendChecks";
+import {
+  COMPOSING_DEFAULTS,
+  getMailboxComposingSetting,
+  SEND_CHECKS,
+  setMailboxComposingSetting,
+  type ComposingSetting,
+} from "@/services/db/mailboxComposingSettings";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@/services/ai/androidHostAi";
 import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
@@ -126,12 +132,6 @@ export function SettingsPage() {
   const setFontScale = useUIStore((s) => s.setFontScale);
   const colorTheme = useUIStore((s) => s.colorTheme);
   const setColorTheme = useUIStore((s) => s.setColorTheme);
-  const defaultReplyMode = useUIStore((s) => s.defaultReplyMode);
-  const setDefaultReplyMode = useUIStore((s) => s.setDefaultReplyMode);
-  const markAsReadBehavior = useUIStore((s) => s.markAsReadBehavior);
-  const setMarkAsReadBehavior = useUIStore((s) => s.setMarkAsReadBehavior);
-  const sendAndArchive = useUIStore((s) => s.sendAndArchive);
-  const setSendAndArchive = useUIStore((s) => s.setSendAndArchive);
   const inboxViewMode = useUIStore((s) => s.inboxViewMode);
   const setInboxViewMode = useUIStore((s) => s.setInboxViewMode);
   const reduceMotion = useUIStore((s) => s.reduceMotion);
@@ -158,8 +158,7 @@ export function SettingsPage() {
     return () => { revision++; window.removeEventListener("suitemail-sync-done", refresh); };
   }, [ios, activeTab, accounts]);
   const activeAccountId = useAccountStore((state) => state.activeAccountId);
-  const [sendChecks, setSendChecks] = useState<Record<string, boolean>>({});
-  const [undoSendDelay, setUndoSendDelay] = useState("5");
+  const activeMailbox = accounts.find((account) => account.id === activeAccountId && account.provider !== "caldav");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [apiSettingsSaved, setApiSettingsSaved] = useState(false);
@@ -209,8 +208,6 @@ export function SettingsPage() {
   // Load settings from DB
   useEffect(() => {
     async function load() {
-      const delay = await getSetting("undo_send_delay_seconds");
-      setUndoSendDelay(delay ?? "5");
       let envCredentials: { clientId: string; clientSecret: string } | undefined;
       try {
         envCredentials = getEnvGmailCredentials();
@@ -277,12 +274,6 @@ export function SettingsPage() {
       const copilotModelVal = await getSetting("copilot_model");
       if (copilotModelVal) setCopilotModel(copilotModelVal);
 
-      const checks = await Promise.all(SEND_CHECKS.map(async (check) => {
-        const saved = await getSetting(check.key);
-        return [check.key, saved == null ? check.defaultOn : saved === "true"] as const;
-      }));
-      setSendChecks(Object.fromEntries(checks));
-
       // Load cache settings
       const cacheMax = await getSetting("attachment_cache_max_mb");
       setCacheMaxMb(cacheMax ?? "500");
@@ -309,11 +300,6 @@ export function SettingsPage() {
       }
     }
     load();
-  }, []);
-
-  const handleUndoDelayChange = useCallback(async (value: string) => {
-    setUndoSendDelay(value);
-    await setSetting("undo_send_delay_seconds", value);
   }, []);
 
   const handleSaveApiSettings = useCallback(async () => {
@@ -790,9 +776,6 @@ export function SettingsPage() {
                     </SettingRow>
                   </Section>
 
-                  <Section title="Metadata & Audit History">
-                    <MetadataHistorySettings />
-                  </Section>
                 </>
               )}
 
@@ -830,81 +813,20 @@ export function SettingsPage() {
                 <MailboxNotificationsTab accounts={accounts} activeAccountId={activeAccountId} />
               )}
 
-              {activeTab === "composing" && (
-                <>
-                  <Section title="Sending">
-                    <SettingRow label="Undo send delay">
-                      <select
-                        value={undoSendDelay}
-                        onChange={(e) => handleUndoDelayChange(e.target.value)}
-                        className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-                      >
-                        <option value="5">5 seconds</option>
-                        <option value="10">10 seconds</option>
-                        <option value="30">30 seconds</option>
-                      </select>
-                    </SettingRow>
-                    <ToggleRow
-                      label="Send and archive"
-                      description="Automatically archive threads after sending a reply"
-                      checked={sendAndArchive}
-                      onToggle={() => setSendAndArchive(!sendAndArchive)}
-                    />
-                  </Section>
-
-                  <Section title="Send checks">
-                    {SEND_CHECKS.map((check) => (
-                      <ToggleRow key={check.key} label={check.label} description={check.description}
-                        checked={sendChecks[check.key] ?? check.defaultOn}
-                        onToggle={async () => {
-                          const checked = !(sendChecks[check.key] ?? check.defaultOn);
-                          await setSetting(check.key, String(checked));
-                          setSendChecks((previous) => ({ ...previous, [check.key]: checked }));
-                        }}
-                      />
-                    ))}
-                  </Section>
-
-                  <Section title="Behavior">
-                    <SettingRow label="Default reply action">
-                      <select
-                        value={defaultReplyMode}
-                        onChange={(e) => {
-                          setDefaultReplyMode(e.target.value as "reply" | "replyAll");
-                        }}
-                        className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-                      >
-                        <option value="reply">Reply</option>
-                        <option value="replyAll">Reply All</option>
-                      </select>
-                    </SettingRow>
-                    <SettingRow label="Mark as read">
-                      <select
-                        value={markAsReadBehavior}
-                        onChange={(e) => {
-                          setMarkAsReadBehavior(e.target.value as "instant" | "2s" | "manual");
-                        }}
-                        className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-                      >
-                        <option value="instant">Instantly</option>
-                        <option value="2s">After 2 seconds</option>
-                        <option value="manual">Manually</option>
-                      </select>
-                    </SettingRow>
-                  </Section>
-
+              {activeTab === "composing" && activeMailbox && (
+                <div key={activeMailbox.id} className="space-y-8">
+                  <MailboxComposingPreferences accountId={activeMailbox.id} />
                   <Section title="Signatures">
                     <SignatureEditor />
                   </Section>
-
                   <Section title="Templates">
                     <TemplateEditor />
                   </Section>
-                </>
+                </div>
               )}
 
-              {activeTab === "mail-rules" && (
-                <>
+              {activeTab === "mail-rules" && activeMailbox && (
+                <div key={activeMailbox.id} className="space-y-8">
                   <Section title="Labels">
                     <p className="text-xs text-text-tertiary mb-3">
                       Create, rename, recolor, delete, or reorder your Gmail labels.
@@ -940,7 +862,7 @@ export function SettingsPage() {
                     </p>
                     <QuickStepEditor />
                   </Section>
-                </>
+                </div>
               )}
 
               {activeTab === "people" && (
@@ -959,12 +881,6 @@ export function SettingsPage() {
                     <SubscriptionManager />
                   </Section>
 
-                  {!ios && <Section title="Address Book Sync (Google & CardDAV)">
-                    <p className="text-xs text-text-tertiary mb-3">
-                      Synchronize your address book from Google Contacts (People API) or CardDAV servers (iCloud, Fastmail, Nextcloud) to keep recipient auto-complete up to date.
-                    </p>
-                    <ContactsSyncSection />
-                  </Section>}
                 </>
               )}
 
@@ -972,7 +888,9 @@ export function SettingsPage() {
                 <>
                   <SandboxAccountSettings />
                   <AndroidBackgroundSyncSettings />
-                  <MobileGmailPushSettings accounts={accounts} />
+                  {!ios && <Section title="Address Book Sync (Google & CardDAV)">
+                    <ContactsSyncSection />
+                  </Section>}
 
                   {accounts.some((a) => a.provider === "caldav") && (
                     <Section title="Calendar Accounts">
@@ -1468,7 +1386,9 @@ export function SettingsPage() {
               )}
 
               {activeTab === "mailbox-ai" && (
-                <MailboxAiSettings accounts={accounts} activeAccountId={activeAccountId} />
+                activeMailbox
+                  ? <MailboxAiSettings key={activeMailbox.id} account={activeMailbox} />
+                  : <p className="text-sm text-text-tertiary">No mail account selected</p>
               )}
 
               {activeTab === "about" && (
@@ -1513,7 +1433,7 @@ function MailboxGeneralSettings({
   onRemove: (accountId: string) => void;
 }) {
   const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
-  const account = mailAccounts.find((a) => a.id === activeAccountId) ?? mailAccounts[0] ?? null;
+  const account = mailAccounts.find((a) => a.id === activeAccountId);
 
   if (!account) {
     return (
@@ -1614,6 +1534,9 @@ function MailboxGeneralSettings({
       {!ios && <SendAsAliasesSection accountId={account.id} />}
 
       {!ios && <ImapCalDavSection accountId={account.id} />}
+      <Section title="Metadata & Audit History">
+        <MetadataHistorySettings key={account.id} accountId={account.id} />
+      </Section>
     </>
   );
 }
@@ -2354,9 +2277,81 @@ function SettingRow({
   );
 }
 
+function MailboxComposingPreferences({ accountId }: { accountId: string }) {
+  const [values, setValues] = useState<typeof COMPOSING_DEFAULTS | null>(null);
+  const [saving, setSaving] = useState<Partial<Record<ComposingSetting, boolean>>>({});
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const keys = Object.keys(COMPOSING_DEFAULTS) as ComposingSetting[];
+    void Promise.all(keys.map(async (key) => [key, await getMailboxComposingSetting(accountId, key)] as const))
+      .then((entries) => {
+        if (active) setValues(Object.fromEntries(entries) as typeof COMPOSING_DEFAULTS);
+      })
+      .catch(() => { if (active) setError("Couldn’t load composing preferences."); });
+    return () => { active = false; };
+  }, [accountId]);
+
+  const save = async (key: ComposingSetting, value: string) => {
+    setError("");
+    setSaving((previous) => ({ ...previous, [key]: true }));
+    try {
+      await setMailboxComposingSetting(accountId, key, value);
+      setValues((previous) => previous && { ...previous, [key]: value });
+    } catch {
+      setError("Couldn’t save the composing preference.");
+    } finally {
+      setSaving((previous) => ({ ...previous, [key]: false }));
+    }
+  };
+
+  const select = (key: ComposingSetting, label: string, options: Record<string, string>) => (
+    <SettingRow label={label}>
+      <select
+        aria-label={label}
+        value={values?.[key] ?? COMPOSING_DEFAULTS[key]}
+        disabled={!values || saving[key]}
+        onChange={(event) => void save(key, event.target.value)}
+        className="w-48 max-w-full bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
+      >
+        {Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select>
+    </SettingRow>
+  );
+
+  const toggle = (key: ComposingSetting, label: string, description: string) => (
+    <ToggleRow
+      key={key}
+      label={label}
+      description={description}
+      checked={(values?.[key] ?? COMPOSING_DEFAULTS[key]) === "true"}
+      disabled={!values || saving[key]}
+      onToggle={() => void save(key, String(values?.[key] !== "true"))}
+    />
+  );
+
+  return (
+    <>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <Section title="Sending">
+        {select("undo_send_delay_seconds", "Undo send delay", { 5: "5 seconds", 10: "10 seconds", 30: "30 seconds" })}
+        {toggle("send_and_archive", "Send and archive", "Automatically archive threads after sending a reply")}
+      </Section>
+      <Section title="Send checks">
+        {SEND_CHECKS.map(({ key, label, description }) => toggle(key, label, description))}
+      </Section>
+      <Section title="Behavior">
+        {select("default_reply_mode", "Default reply action", { reply: "Reply", replyAll: "Reply All" })}
+        {select("mark_as_read_behavior", "Mark as read", { instant: "Instantly", "2s": "After 2 seconds", manual: "Manually" })}
+      </Section>
+    </>
+  );
+}
+
 function MailboxNotificationsTab({ accounts, activeAccountId }: { accounts: Account[]; activeAccountId: string | null }) {
   const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
-  const account = mailAccounts.find((account) => account.id === activeAccountId) ?? mailAccounts[0];
+  const account = mailAccounts.find((account) => account.id === activeAccountId);
   if (!account) return <p className="text-sm text-text-tertiary">No mail accounts connected</p>;
 
   return <MailboxNotificationSettings key={account.id} account={account} />;
@@ -2468,31 +2463,22 @@ function MailboxNotificationSettings({ account }: { account: Account }) {
           <AccountNotificationSettings accountId={account.id} />
         </Section>
       )}
+      {account.isActive && account.provider === "gmail_api" && <MobileGmailPushSettings accountId={account.id} />}
     </>
   );
 }
 
-function MailboxAiSettings({
-  accounts,
-  activeAccountId,
-}: {
-  accounts: { id: string; email: string; provider?: string }[];
-  activeAccountId: string | null;
-}) {
-  const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-  const accountId = mailAccounts.find((account) => account.id === (selectedAccountId ?? activeAccountId))?.id ?? mailAccounts[0]?.id ?? null;
-  const [loaded, setLoaded] = useState<{ accountId: string; value: MailboxAiSettingsState } | null>(null);
+function MailboxAiSettings({ account }: { account: Account }) {
+  const accountId = account.id;
+  const [settings, setSettings] = useState<MailboxAiSettingsState | null>(null);
   const [styleAnalyzing, setStyleAnalyzing] = useState(false);
   const [styleAnalyzeDone, setStyleAnalyzeDone] = useState(false);
 
   useEffect(() => {
-    if (!accountId) return;
     let active = true;
-    setStyleAnalyzeDone(false);
     loadMailboxAiSettings(accountId)
       .then((value) => {
-        if (active) setLoaded({ accountId, value });
+        if (active) setSettings(value);
       })
       .catch((err) => {
         console.error("Failed to load mailbox AI settings:", err);
@@ -2502,43 +2488,23 @@ function MailboxAiSettings({
     };
   }, [accountId]);
 
-  if (!accountId) {
-    return (
-      <p className="text-sm text-text-tertiary">
-        No mail accounts connected
-      </p>
-    );
-  }
-
-  const settings = loaded?.accountId === accountId ? loaded.value : null;
-
   const updateBoolean = async (
     key: "ai_enabled" | "ai_auto_categorize" | "ai_auto_summarize" | "ai_auto_draft_enabled" | "ai_writing_style_enabled",
     field: "aiEnabled" | "aiAutoCategorize" | "aiAutoSummarize" | "aiAutoDraftEnabled" | "aiWritingStyleEnabled",
   ) => {
     if (!settings) return;
     const newVal = !settings[field];
-    setLoaded({ accountId, value: { ...settings, [field]: newVal } });
+    setSettings({ ...settings, [field]: newVal });
     await setMailboxAiBoolean(accountId, key, newVal);
   };
 
   return (
     <>
       <Section title="Mailbox">
-        <SettingRow label="Account">
-          <select
-            aria-label="Mailbox account"
-            value={accountId}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
-            className="w-64 max-w-full bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-          >
-            {mailAccounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.email}
-              </option>
-            ))}
-          </select>
-        </SettingRow>
+        <dl className="flex items-baseline justify-between gap-3 text-sm">
+          <dt className="text-text-secondary">Account</dt>
+          <dd className="min-w-0 text-right text-text-primary [overflow-wrap:anywhere]">{account.email}</dd>
+        </dl>
       </Section>
 
       {settings && (
@@ -2628,7 +2594,7 @@ function MailboxAiSettings({
                   const next = new Set(settings.autoArchiveCategories);
                   if (next.has(cat)) next.delete(cat);
                   else next.add(cat);
-                  setLoaded({ accountId, value: { ...settings, autoArchiveCategories: next } });
+                  setSettings({ ...settings, autoArchiveCategories: next });
                   await setMailboxAutoArchiveCategories(accountId, next);
                 }}
               />
@@ -2957,7 +2923,7 @@ function ContactsSyncSection() {
       <div>
         <div className="font-medium text-text-primary">Two-Way Address Book Sync</div>
         <p className="text-text-tertiary text-[0.7rem] mt-0.5">
-          Syncs contacts across all connected accounts into your local contact book.
+          Syncs contacts from all connected mailboxes with supported Google or CardDAV address books into your shared contact book.
         </p>
       </div>
       <div className="flex items-center gap-2">

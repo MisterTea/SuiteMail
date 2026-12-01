@@ -159,14 +159,13 @@ export function AiFilterSuggestModal({
     return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
   }, [isOpen, handleClose]);
 
-  // Execute Pi agent filter generation
   const handleGenerateAi = useCallback(
     async (textPrompt: string) => {
       const q = textPrompt.trim();
       if (!q || !accountId || loading) return;
 
       const version = ++requestVersion.current;
-      setAgentProgress("Starting Pi agent…");
+      setAgentProgress("Starting filter generation…");
       setLoading(true);
       setPreviewReady(false);
       setError(null);
@@ -199,11 +198,11 @@ export function AiFilterSuggestModal({
         setPreviewReady(true);
       } catch (err) {
         if (version !== requestVersion.current) return;
-        console.error("Failed to suggest filter with Pi Agent:", err);
+        console.error("Failed to suggest filter:", err);
         setError(
           err instanceof Error
             ? err.message
-            : "Pi Agent was unable to suggest a filter. Please check your AI connection and try again.",
+            : "Unable to suggest a filter. Please check your AI settings and try again.",
         );
       } finally {
         if (version === requestVersion.current) setLoading(false);
@@ -385,13 +384,13 @@ export function AiFilterSuggestModal({
                   ? "AI Filter Assistant"
                   : "Create Filter Manually"}
             </h2>
-            <p className="text-[0.6875rem] text-text-tertiary">
-              {suggestedFilter
-                ? "Preview rule effects before accepting or discarding"
-                : mode === "ai"
-                  ? "Powered by Pi Agent & Gemma 4"
+            {(suggestedFilter || mode === "manual") && (
+              <p className="text-[0.6875rem] text-text-tertiary">
+                {suggestedFilter
+                  ? "Preview rule effects before accepting or discarding"
                   : "Specify criteria and actions by hand"}
-            </p>
+              </p>
+            )}
           </div>
 
           {/* Mode Switcher Tabs (when not in accept/reject review pane) */}
@@ -929,7 +928,7 @@ export function AiFilterSuggestModal({
                     {loading ? (
                       <>
                         <Loader2 size={13} className="animate-spin" />
-                        Analyzing with Pi Agent...
+                        Analyzing your request…
                       </>
                     ) : (
                       <>

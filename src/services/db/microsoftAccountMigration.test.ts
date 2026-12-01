@@ -30,3 +30,32 @@ describe("Microsoft account schema upgrade", () => {
     });
   }
 });
+
+it("copies existing built-in folders and shared templates, and seeds fresh folders for new mailboxes", async () => {
+  sqlite = new DatabaseSync(":memory:");
+  for (const migration of MIGRATIONS.filter((m) => m.version < 40)) {
+    for (const sql of splitStatements(migration.sql)) sqlite.exec(sql);
+    sqlite.prepare("INSERT OR IGNORE INTO _migrations (version) VALUES (?)").run(migration.version);
+  }
+  sqlite.exec(`
+    INSERT INTO accounts (id, email) VALUES ('work', 'work@example.com'), ('personal', 'personal@example.com');
+    UPDATE smart_folders SET name = 'Unread first' WHERE id = 'sf-unread';
+    INSERT INTO templates (id, name, body_html) VALUES ('old', 'Shared reply', '<p>Thanks</p>');
+  `);
+  await runMigrations();
+  await runMigrations();
+
+  sqlite.exec(`
+    UPDATE smart_folders SET name = 'Work unread' WHERE id = 'work:sf-unread';
+    INSERT INTO accounts (id, email, provider) VALUES ('new', 'new@example.com', 'imap'), ('calendar', 'calendar@example.com', 'caldav');
+  `);
+  expect(sqlite.prepare("SELECT id, name FROM smart_folders WHERE id LIKE '%sf-unread' ORDER BY id").all()).toEqual([
+    { id: "new:sf-unread", name: "Unread" },
+    { id: "personal:sf-unread", name: "Unread first" },
+    { id: "work:sf-unread", name: "Work unread" },
+  ]);
+  expect(sqlite.prepare("SELECT count(*) AS count FROM smart_folders WHERE account_id = 'new'").get()?.count).toBe(3);
+  expect(sqlite.prepare("SELECT account_id FROM templates WHERE account_id IS NOT NULL ORDER BY account_id").all()).toEqual([
+    { account_id: "personal" }, { account_id: "work" },
+  ]);
+});

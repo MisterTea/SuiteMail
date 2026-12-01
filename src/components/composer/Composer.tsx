@@ -29,11 +29,10 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/stores/toastStore";
-import { useUIStore } from "@/stores/uiStore";
 import { sendEmail, archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { upsertContact } from "@/services/db/contacts";
-import { getSetting } from "@/services/db/settings";
+import { getMailboxComposingSetting } from "@/services/db/mailboxComposingSettings";
 import { insertScheduledEmail } from "@/services/db/scheduledEmails";
 import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
@@ -470,7 +469,7 @@ export function Composer() {
     const state = useComposerStore.getState();
     if (state.to.length === 0) return;
     const authoredText = editor?.getText() ?? "";
-    if (!await approveSend({
+    if (!await approveSend(activeAccountId, {
       from: state.fromEmail ?? activeAccount.email,
       to: state.to, cc: state.cc, bcc: state.bcc, mode: state.mode,
       text: `${state.subject} ${authoredText}`,
@@ -513,8 +512,8 @@ export function Composer() {
     });
 
     // Get undo send delay
-    const delaySetting = await getSetting("undo_send_delay_seconds");
-    const delay = parseInt(delaySetting ?? "5", 10) * 1000;
+    const delaySetting = await getMailboxComposingSetting(activeAccountId, "undo_send_delay_seconds");
+    const delay = parseInt(delaySetting, 10) * 1000;
     const currentDraftId = savedDraftId;
 
     const restoreDraft = () => {
@@ -541,8 +540,12 @@ export function Composer() {
         }
 
         // Send & archive: remove from inbox if replying to a thread
-        if (useUIStore.getState().sendAndArchive && state.threadId) {
-          try { await archiveThread(activeAccountId, state.threadId, []); } catch { /* ignore */ }
+        if (state.threadId) {
+          try {
+            if (await getMailboxComposingSetting(activeAccountId, "send_and_archive") === "true") {
+              await archiveThread(activeAccountId, state.threadId, []);
+            }
+          } catch { /* Sending already succeeded. */ }
         }
 
         // Update contacts frequency
@@ -580,7 +583,7 @@ export function Composer() {
     const state = useComposerStore.getState();
     if (state.to.length === 0) return;
     const authoredText = editor?.getText() ?? "";
-    if (!await approveSend({
+    if (!await approveSend(activeAccountId, {
       from: state.fromEmail ?? activeAccount.email,
       to: state.to, cc: state.cc, bcc: state.bcc, mode: state.mode,
       text: `${state.subject} ${authoredText}`,

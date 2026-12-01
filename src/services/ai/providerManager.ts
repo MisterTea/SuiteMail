@@ -48,8 +48,10 @@ export async function getActiveProviderName(): Promise<AiProvider> {
 }
 
 export async function getActiveProvider(): Promise<AiProviderClient> {
-  const providerName = await getActiveProviderName();
+  return getProvider(await getActiveProviderName());
+}
 
+export async function getProvider(providerName: AiProvider): Promise<AiProviderClient> {
   if (providerName === "apple") return appleFoundationModels;
 
   if (providerName === "ollama") {

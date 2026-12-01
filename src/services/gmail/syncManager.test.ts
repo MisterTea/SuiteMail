@@ -132,11 +132,29 @@ describe("syncManager", () => {
       expect(mockInitialSync).toHaveBeenCalledTimes(1);
       expect(syncInitialChanges).toHaveBeenCalledWith(expect.anything(), "a1", expect.any(Function));
       expect(vi.mocked(syncInitialChanges).mock.invocationCallOrder[0]).toBeLessThan(mockInitialSync.mock.invocationCallOrder[0]!);
-      expect(mockInitialSync).toHaveBeenCalledWith(expect.anything(), "a1", 365, undefined, {
+      expect(mockInitialSync).toHaveBeenCalledWith(expect.anything(), "a1", 365, expect.any(Function), {
         deadline: expect.any(Number),
         shouldStop: expect.any(Function),
       });
       expect(mockDeltaSync).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])("reports Gmail import progress and whether listing completed (%s)", async (complete) => {
+      mockGetAccount.mockResolvedValue(makeGmailAccount("a1"));
+      mockInitialSync.mockImplementationOnce(async (_client, _id, _days, onProgress) => {
+        onProgress?.({ phase: "messages", current: 25, total: 100 });
+        if (complete) mockGetAccount.mockResolvedValue(makeGmailAccount("a1", "100"));
+      });
+      const status = vi.fn();
+      const unsubscribe = onSyncStatus(status);
+      try {
+        await syncAccount("a1");
+        expect(status).toHaveBeenCalledWith("a1", "syncing", { phase: "recent", current: 0, total: 0 });
+        expect(status).toHaveBeenCalledWith("a1", "syncing", { phase: "threads", current: 25, total: 100 });
+        expect(status).toHaveBeenLastCalledWith("a1", complete ? "done" : "waiting");
+      } finally {
+        unsubscribe();
+      }
     });
 
     it("bounds backfill by a time budget instead of a thread count", async () => {

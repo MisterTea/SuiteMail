@@ -136,6 +136,40 @@ describe("EmailList focused and other empty states", () => {
     expect(await screen.findByRole("button", { name: "Check for new mail" })).toBeEnabled();
   });
 
+  it("shows initial sync progress from the moment a mailbox is added until sync completes", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useAccountStore.getState().addAccount({
+      id: "new", email: "new@example.com", displayName: null, avatarUrl: null, isActive: true, provider: "gmail_api",
+    });
+    render(<EmailList />);
+
+    expect(screen.getByRole("heading", { name: "Syncing your mailbox" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check for new mail" })).not.toBeInTheDocument();
+    const setup = screen.getByRole("progressbar", { name: "Preparing mailbox" });
+    const importing = screen.getByRole("progressbar", { name: "Importing mail" });
+    expect(setup).not.toHaveAttribute("aria-valuenow");
+    expect(importing).toHaveAttribute("aria-valuenow", "0");
+
+    const { setAccountSyncing } = useUIStore.getState();
+    act(() => setAccountSyncing("new", true, { phase: "threads", current: 25, total: 100 }));
+    expect(setup).toHaveAttribute("aria-valuenow", "100");
+    expect(importing).toHaveAttribute("aria-valuenow", "25");
+    expect(importing).toHaveAccessibleDescription("25 of about 100 conversations");
+
+    act(() => setAccountSyncing("new", true, { phase: "threads", current: 25, total: 100, paused: true }));
+    expect(screen.getByText("Waiting to continue syncing.")).toBeInTheDocument();
+    expect(importing).toHaveAttribute("aria-valuenow", "25");
+
+    act(() => {
+      setAccountSyncing("new", false);
+      useAccountStore.setState(({ accounts }) => ({
+        accounts: accounts.map((account) => ({ ...account, initialSyncPending: false })),
+      }));
+    });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Check for new mail" })).toBeEnabled();
+  });
+
   it.each(["focused", "other"])("opens Inbox when switching from EWS %s to Gmail", async (label) => {
     vi.mocked(useActiveLabel).mockReturnValue(label);
     render(<EmailList />);

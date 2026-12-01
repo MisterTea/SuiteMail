@@ -122,6 +122,7 @@ function toStoreAccounts(dbAccounts: DbAccount[]) {
     avatarUrl: a.avatar_url,
     isActive: a.is_active === 1,
     provider: a.provider,
+    initialSyncPending: !a.history_id && a.provider !== "caldav" && a.provider !== "sandbox",
   }));
 }
 
@@ -309,24 +310,6 @@ export default function App() {
         const savedDensity = await getSetting("email_density");
         if (savedDensity === "compact" || savedDensity === "default" || savedDensity === "spacious") {
           ui.setEmailDensity(savedDensity);
-        }
-
-        // Restore default reply mode
-        const savedReplyMode = await getSetting("default_reply_mode");
-        if (savedReplyMode === "reply" || savedReplyMode === "replyAll") {
-          ui.setDefaultReplyMode(savedReplyMode);
-        }
-
-        // Restore mark-as-read behavior
-        const savedMarkRead = await getSetting("mark_as_read_behavior");
-        if (savedMarkRead === "instant" || savedMarkRead === "2s" || savedMarkRead === "manual") {
-          ui.setMarkAsReadBehavior(savedMarkRead);
-        }
-
-        // Restore send and archive
-        const savedSendArchive = await getSetting("send_and_archive");
-        if (savedSendArchive === "true") {
-          ui.setSendAndArchive(true);
         }
 
         // Restore font scale
@@ -570,8 +553,26 @@ export default function App() {
   const backfillDoneRef = useRef(false);
   useEffect(() => {
     const unsub = onSyncStatus((accountId, status, progress, error) => {
-      useUIStore.getState().setAccountSyncing(accountId, status === "syncing", progress);
-      if (status === "done") {
+      const ui = useUIStore.getState();
+      const accounts = useAccountStore.getState().accounts;
+      const initialSyncPending = accounts.find((account) => account.id === accountId)?.initialSyncPending;
+      const paused = initialSyncPending && (status === "waiting" || status === "interrupted");
+      const previousProgress = ui.accountSyncProgress[accountId];
+      if (paused && previousProgress) {
+        ui.setAccountSyncing(accountId, true, { ...previousProgress, paused: true });
+      } else {
+        ui.setAccountSyncing(accountId, status === "syncing", progress);
+      }
+      const initialSyncStarting = status === "syncing" && progress?.phase === "connecting";
+      const initialSyncEnding = status === "done" || status === "error";
+      if ((initialSyncStarting && !initialSyncPending) || (initialSyncEnding && initialSyncPending)) {
+        useAccountStore.setState((state) => ({
+          accounts: state.accounts.map((account) => account.id === accountId
+            ? { ...account, initialSyncPending: initialSyncStarting }
+            : account),
+        }));
+      }
+      if (status === "done" || status === "waiting") {
         setSyncFailure((failure) => failure?.accountId === accountId ? null : failure);
         window.dispatchEvent(new Event("suitemail-sync-done"));
         updateBadgeCount();

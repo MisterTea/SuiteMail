@@ -31,7 +31,7 @@ describe("FilterEditor creation buttons", () => {
   });
 
   it.each([
-    ["Suggest filter with Pi Agent", "AI Filter Assistant"],
+    ["Create filter with AI", "AI Filter Assistant"],
     ["+ Add filter", "Create Filter Manually"],
   ])("opens %s without an app-shell event listener", async (button, title) => {
     render(<FilterEditor />);

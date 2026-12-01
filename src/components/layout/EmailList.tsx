@@ -13,7 +13,7 @@ import { SearchBar } from "../search/SearchBar";
 import { EmailListSkeleton } from "../ui/Skeleton";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useAccountStore } from "@/stores/accountStore";
-import { useUIStore } from "@/stores/uiStore";
+import { isSyncInProgress, useUIStore } from "@/stores/uiStore";
 import { useActiveLabel, useSelectedThreadId, useActiveCategory } from "@/hooks/useRouteNavigation";
 import { navigateToThread, navigateToLabel } from "@/router/navigate";
 import { getThreadById, getThreadsForAccount, getThreadsForCategory, getThreadsForLabels, getThreadsForOtherInbox } from "@/services/db/threads";
@@ -37,6 +37,7 @@ import { MoveToFolderDialog } from "../email/MoveToFolderDialog";
 import { Trash2, X, Filter, ChevronRight, Package, FolderSearch, Pin, PenSquare, Menu, RotateCcw, Search, RefreshCw } from "lucide-react";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
+import { InitialSyncProgress } from "./InitialSyncProgress";
 import {
   NoSearchResultsIllustration,
   NoAccountIllustration,
@@ -76,14 +77,16 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const clearMultiSelect = useThreadStore((s) => s.clearMultiSelect);
   const selectAll = useThreadStore((s) => s.selectAll);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
-  const accountProvider = useAccountStore((s) => s.accounts.find((account) => account.id === activeAccountId)?.provider);
+  const account = useAccountStore((s) => s.accounts.find((account) => account.id === activeAccountId));
+  const accountProvider = account?.provider;
   const syncProgress = useUIStore((s) => activeAccountId ? s.accountSyncProgress[activeAccountId] : undefined);
-  const isAccountSyncing = syncProgress !== undefined;
+  const isAccountSyncing = isSyncInProgress(syncProgress);
   const [isCheckingForMail, setIsCheckingForMail] = useState(false);
   const [syncLogOpen, setSyncLogOpen] = useState(false);
   const showsMessageProgress = accountProvider === "ews" || accountProvider === "imap"
     || accountProvider === "gmail" || accountProvider === "gmail_api";
-  const syncedMessageCount = showsMessageProgress && syncProgress?.phase === "messages" ? syncProgress.current : 0;
+  const showInitialSync = account?.isActive && account.initialSyncPending;
+  const syncedMessageCount = !showInitialSync && showsMessageProgress && syncProgress?.phase === "messages" ? syncProgress.current : 0;
   const checkForNewMail = async () => {
     if (!activeAccountId || isAccountSyncing || isCheckingForMail) return;
     setIsCheckingForMail(true);
@@ -144,14 +147,17 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   // Detect smart folder mode
   const isSmartFolder = activeLabel.startsWith("smart-folder:");
   const smartFolderId = isSmartFolder ? activeLabel.replace("smart-folder:", "") : null;
-  const activeSmartFolder = smartFolderId ? smartFolders.find((f) => f.id === smartFolderId) ?? null : null;
+  const activeSmartFolder = smartFolderId ? smartFolders.find((folder) =>
+    (folder.accountId === null || folder.accountId === activeAccountId)
+    && (folder.id === smartFolderId || (folder.isDefault && folder.id === `${activeAccountId}:${smartFolderId}`)),
+  ) ?? null : null;
 
   const inboxViewMode = useUIStore((s) => s.inboxViewMode);
   const routerCategory = useActiveCategory();
 
   // In split mode, use the router's category; in unified mode, always use "All"
   const activeCategory = inboxViewMode === "split" ? routerCategory : "All";
-  const isUnreadFolder = smartFolderId === "sf-unread"
+  const isUnreadFolder = (activeSmartFolder?.id === "sf-unread" || activeSmartFolder?.id === `${activeAccountId}:sf-unread`)
     && parseSearchQuery(activeSmartFolder?.query ?? "").isUnread === true;
   const openedUnreadIds = useMemo(
     () => new Set<string>(),
@@ -284,6 +290,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
   const searchThreadIds = useThreadStore((s) => s.searchThreadIds);
   const searchQuery = useThreadStore((s) => s.searchQuery);
+  const showInitialSyncReport = isInboxView && showInitialSync && !searchQuery.trim();
   // Until the first results arrive the list is still unfiltered, so its length is not a result count.
   const searchPending = searchQuery.trim().length >= 2 && searchThreadIds === null;
 
@@ -771,11 +778,14 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         data-email-scroll
         className={multiSelectCount > 0 ? "pb-20" : undefined}
       >
+        {showInitialSyncReport ? (
+          <InitialSyncProgress email={account.email} progress={syncProgress} paused={syncProgress?.paused} />
+        ) : null}
         <IOSDrafts drafts={deviceDrafts} />
         {isLoading && threads.length === 0 && deviceDrafts.length === 0 ? (
-          <EmailListSkeleton />
+          showInitialSyncReport ? null : <EmailListSkeleton />
         ) : filteredThreads.length === 0 && bundleRules.length === 0 ? (
-          deviceDrafts.length === 0 && <EmptyStateForContext
+          deviceDrafts.length === 0 && !showInitialSyncReport && <EmptyStateForContext
             searchQuery={searchQuery}
             activeAccountId={activeAccountId}
             activeLabel={activeLabel}

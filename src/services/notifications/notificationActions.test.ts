@@ -424,6 +424,6 @@ describe("iOS notification actions (shared handler)", () => {
     const { navigateToLabel } = await import("../../router/navigate");
     (await import("../appReady")).markAppReady();
     listener({ actionId: "tap", notification: { id: 8, extra: context } });
-    await vi.waitFor(() => expect(navigateToLabel).toHaveBeenCalledWith("all", { threadId: "thread-1" }));
+    await vi.waitFor(() => expect(navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "thread-1" }));
   });
 });

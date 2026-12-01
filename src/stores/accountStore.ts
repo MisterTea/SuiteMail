@@ -8,6 +8,7 @@ export interface Account {
   avatarUrl: string | null;
   isActive: boolean;
   provider?: string;
+  initialSyncPending?: boolean;
 }
 
 /** True when at least one account can receive mail. Calendar-only CalDAV accounts do not count. */
@@ -45,7 +46,10 @@ export const useAccountStore = create<AccountState>((set) => ({
     set((state) => ({
       accounts: state.accounts.some((existing) => existing.id === account.id)
         ? state.accounts.map((existing) => existing.id === account.id ? account : existing)
-        : [...state.accounts, account],
+        : [...state.accounts, {
+            ...account,
+            initialSyncPending: account.isActive && account.provider !== "caldav" && account.provider !== "sandbox",
+          }],
       activeAccountId: account.id,
     }));
   },

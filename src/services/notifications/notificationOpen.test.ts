@@ -65,7 +65,7 @@ describe("opening a notification", () => {
     expect(mocks.navigateToLabel).not.toHaveBeenCalled();
 
     appReady.markAppReady();
-    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" }));
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
     expect(useAccountStore.getState().activeAccountId).toBe("a1");
   });
 
@@ -80,7 +80,7 @@ describe("opening a notification", () => {
     expect(mocks.navigateToLabel).not.toHaveBeenCalled();
 
     appReady.markAppReady();
-    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("all", { threadId: "t1" }));
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox", { threadId: "t1" }));
     expect(hints.getThreadHint(ACCOUNT.id, "t1")?.subject).toBe("Lunch?");
   });
 
@@ -96,7 +96,17 @@ describe("opening a notification", () => {
     const { appReady } = await setup("ios");
     appReady.markAppReady();
     localNotificationListener()({ actionId: "tap", notification: { id: 1, extra: context } });
-    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" }));
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
+  });
+
+  it("opens an Exchange notification's thread under the receiving mailbox's Focused view", async () => {
+    const { appReady, useAccountStore } = await setup("android");
+    useAccountStore.setState({ accounts: [{ ...ACCOUNT, provider: "ews" }, OTHER_ACCOUNT] });
+    appReady.markAppReady();
+    nativeOpenListener()(context);
+
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("focused", { threadId: "t1" }));
+    expect(useAccountStore.getState().activeAccountId).toBe(ACCOUNT.id);
   });
 
   it("remembers the notification's subject and sender for the loading screen", async () => {
@@ -111,8 +121,7 @@ describe("opening a notification", () => {
     const { appReady } = await setup("android");
     appReady.markAppReady();
     nativeOpenListener()({ ...context, accountId: "gone-account" });
-    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
-    expect(mocks.navigateToLabel).not.toHaveBeenCalledWith("all", expect.anything());
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox"));
   });
 
   it("a summary notification with only an account opens that account's inbox", async () => {
@@ -128,7 +137,7 @@ describe("opening a notification", () => {
       await setup("android");
       nativeOpenListener()(context);
       await vi.advanceTimersByTimeAsync(20_001);
-      expect(mocks.navigateToLabel).toHaveBeenCalledWith("all", { threadId: "t1" });
+      expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" });
     } finally {
       vi.useRealTimers();
     }

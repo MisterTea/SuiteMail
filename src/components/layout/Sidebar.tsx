@@ -5,7 +5,7 @@ import { FeedbackButton } from "../feedback/FeedbackButton";
 import { AccountSwitcher } from "../accounts/AccountSwitcher";
 import { LabelForm } from "../labels/LabelForm";
 import { InputDialog } from "../ui/InputDialog";
-import { useUIStore } from "@/stores/uiStore";
+import { isSyncInProgress, useUIStore } from "@/stores/uiStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { useAccountStore } from "@/stores/accountStore";
 import { useLabelStore, type Label } from "@/stores/labelStore";
@@ -266,7 +266,8 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   const labels = useLabelStore((s) => s.labels);
   const loadLabels = useLabelStore((s) => s.loadLabels);
   const deleteLabel = useLabelStore((s) => s.deleteLabel);
-  const smartFolders = useSmartFolderStore((s) => s.folders);
+  const loadedSmartFolders = useSmartFolderStore((s) => s.folders);
+  const smartFolders = loadedSmartFolders.filter((folder) => folder.accountId === null || folder.accountId === activeAccountId);
   const smartFolderCounts = useSmartFolderStore((s) => s.unreadCounts);
   const loadSmartFolders = useSmartFolderStore((s) => s.loadFolders);
   const refreshSmartFolderCounts = useSmartFolderStore((s) => s.refreshUnreadCounts);
@@ -332,8 +333,8 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   const [isManualSyncing, setIsSyncing] = useState(false);
   const isAccountSyncing = useUIStore((s) =>
     activeLabel === "unified"
-      ? Object.keys(s.accountSyncProgress).length > 0
-      : activeAccountId !== null && s.accountSyncProgress[activeAccountId] !== undefined,
+      ? Object.values(s.accountSyncProgress).some(isSyncInProgress)
+      : activeAccountId !== null && isSyncInProgress(s.accountSyncProgress[activeAccountId]),
   );
   const isSyncing = isManualSyncing || isAccountSyncing;
 

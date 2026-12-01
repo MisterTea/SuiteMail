@@ -27,7 +27,7 @@ async function loadAutoArchiveCategories(accountId: string): Promise<Set<string>
 }
 
 export interface SyncProgress {
-  phase: "labels" | "threads" | "messages" | "done";
+  phase: "connecting" | "labels" | "threads" | "messages" | "recent" | "organizing" | "done";
   current: number;
   total: number;
 }
@@ -264,6 +264,7 @@ export async function initialSync(
   await save();
   onProgress?.({phase:"labels",current:0,total:1});
   await syncLabels(client, accountId);
+  onProgress?.({phase:"labels",current:1,total:1});
   const autoArchiveCategories = await loadAutoArchiveCategories(accountId);
   while (true) {
     if (shouldStop(options) || downloaded >= maxThreads) return;

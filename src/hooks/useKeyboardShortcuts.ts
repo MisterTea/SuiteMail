@@ -210,7 +210,7 @@ async function executeAction(actionId: string): Promise<void> {
   if (getActiveLabel() === "unified") {
     const inlineReply = ["action.reply", "action.replyAll", "action.forward"].includes(actionId);
     if (inlineReply && getSelectedThreadId()) {
-      const mode = actionId === "action.reply" ? useUIStore.getState().defaultReplyMode : actionId === "action.replyAll" ? "replyAll" : "forward";
+      const mode = actionId === "action.reply" ? "default" : actionId === "action.replyAll" ? "replyAll" : "forward";
       window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode } }));
       return;
     }
@@ -308,8 +308,7 @@ async function executeAction(actionId: string): Promise<void> {
       break;
     case "action.reply": {
       if (selectedId) {
-        const replyMode = useUIStore.getState().defaultReplyMode;
-        window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode: replyMode } }));
+        window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode: "default" } }));
       }
       break;
     }
