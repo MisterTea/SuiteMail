@@ -1,1 +1,2 @@
 android/gradlew.bat text eol=crlf
+.github/scripts/*.sh text eol=lf

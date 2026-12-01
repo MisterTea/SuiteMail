@@ -21,6 +21,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check network retry helper
+        shell: bash
+        run: bash .github/scripts/retry.test.sh
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -31,7 +35,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: bash .github/scripts/retry.sh npm ci
 
       - name: Run Rust tests
         run: cargo test
@@ -60,9 +65,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install desktop test dependencies
-        run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 openbox desktop-file-utils xdotool libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libxtst6 libatk-bridge2.0-0
-      - run: npm ci --ignore-scripts
-      - run: node node_modules/electron/install.js
+        shell: bash
+        run: |
+          bash .github/scripts/retry.sh sudo apt-get update
+          bash .github/scripts/retry.sh sudo apt-get install -y xvfb dbus-x11 openbox desktop-file-utils xdotool libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libxtst6 libatk-bridge2.0-0
+      - shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
+      - shell: bash
+        run: bash .github/scripts/retry.sh node node_modules/electron/install.js
       - run: npm run build:rust:release
       - run: npm run build
       - name: Verify startup recovery and first-run grace
@@ -75,9 +85,10 @@ jobs:
           NEXT_VERSION=$(node -p 'const v = require("./package.json").version.split("."); v[2] = Number(v[2]) + 1; v.join(".")')
           npx electron-builder --linux --x64 --publish never --config.extraMetadata.version="$NEXT_VERSION" --config.directories.output=dist-electron-update
       - name: Install Debian package and validate desktop registration
+        shell: bash
         run: |
           # Reused act runners can already have this version or the upgrade fixture installed.
-          sudo apt-get install -y --reinstall --allow-downgrades ./dist-electron/*.deb
+          bash .github/scripts/retry.sh sudo apt-get install -y --reinstall --allow-downgrades ./dist-electron/*.deb
           desktop-file-validate /usr/share/applications/com.suitemail.app.desktop
           test -x /opt/SuiteMail/suitemail
       - name: Exercise both packages and upgrades
@@ -85,8 +96,9 @@ jobs:
         env:
           SUITEMAIL_TEST_INSTALLED: '1'
       - name: Verify Debian package upgrade
+        shell: bash
         run: |
-          sudo apt-get install -y ./dist-electron-update/*.deb
+          bash .github/scripts/retry.sh sudo apt-get install -y ./dist-electron-update/*.deb
           SUITEMAIL_TEST_INSTALLED=1 xvfb-run -a dbus-run-session -- npm run test:linux -- dist-electron-update
       - name: Share the baseline package with desktop tests
         uses: actions/upload-artifact@v4
@@ -132,8 +144,32 @@ jobs:
             consent: '0'
     steps:
       # Plain Ubuntu images have no Node runtime for JavaScript actions in act.
+      # This runs before checkout, so .github/scripts/retry.sh is not on disk yet.
+      # Keep the limits aligned with that script: 3 attempts, 10s delay, doubled.
       - name: Bootstrap container action runtime
-        run: apt-get update -qq && apt-get install -y --no-install-recommends nodejs ca-certificates
+        shell: bash
+        run: |
+          attempt=1
+          delay=10
+          attempts=3
+          while true; do
+            if apt-get update -qq && apt-get install -y --no-install-recommends nodejs ca-certificates; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$status" -eq 130 ] || [ "$status" -eq 143 ]; then
+              exit "$status"
+            fi
+            if [ "$attempt" -ge "$attempts" ]; then
+              echo "::error::Command failed after ${attempts} attempts (exit ${status})"
+              exit "$status"
+            fi
+            echo "::warning::Attempt ${attempt}/${attempts} failed with exit ${status}; retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -149,10 +185,10 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
           DESKTOP_PACKAGES: ${{ matrix.packages }}
         run: |
-          apt-get update -qq
+          bash .github/scripts/retry.sh apt-get update -qq
           read -r -a desktop_packages <<< "$DESKTOP_PACKAGES"
-          apt-get install -y --no-install-recommends "${desktop_packages[@]}" xvfb xauth dbus-x11 xdotool libcap2-bin libglib2.0-bin libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4 libxtst6
-          apt-get install -y ./dist-electron-ci/*.deb
+          bash .github/scripts/retry.sh apt-get install -y --no-install-recommends "${desktop_packages[@]}" xvfb xauth dbus-x11 xdotool libcap2-bin libglib2.0-bin libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4 libxtst6
+          bash .github/scripts/retry.sh apt-get install -y ./dist-electron-ci/*.deb
           if test -f /usr/bin/kwin_wayland; then setcap -r /usr/bin/kwin_wayland || true; fi
           useradd -m -s /bin/bash mailtest
           install -d -o mailtest -g mailtest /tmp/suitemail-reports
@@ -160,7 +196,8 @@ jobs:
           dbus-daemon --system --fork
           /usr/lib/systemd/systemd-logind > /tmp/logind.log 2>&1 &
           gdbus wait --system --timeout=10 org.freedesktop.login1
-      - run: npm ci --ignore-scripts
+      - shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
       - name: Exercise native Wayland as a regular user
         env:
           DESKTOP: ${{ matrix.desktop }}
@@ -203,7 +240,8 @@ jobs:
           key: ios
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
 
       - name: Compile the macOS Apple Intelligence helper
         run: |
