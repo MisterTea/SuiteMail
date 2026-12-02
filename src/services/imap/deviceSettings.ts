@@ -16,10 +16,12 @@ const DEVICE_SETTINGS = new Set([
   "email_list_width",
   "read_filter",
   "calendar_view",
+  "sync_period_days",
 ]);
 
 export function isDeviceSetting(key: string): boolean {
-  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key) || isScopedComposingSetting(key);
+  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key) || isScopedComposingSetting(key)
+    || key.startsWith("fast_mail_sync:") || key.startsWith("sync_period_days:");
 }
 
 export function syncableSettings(settings: Record<string, string>): Record<string, string> {

@@ -2,7 +2,7 @@ import { platformInvoke } from "@/platform";
 import { encryptValue } from "@/utils/crypto";
 import { getAccount, type saveMsGraphAccount } from "../db/accounts";
 import { getDb, withTransaction } from "../db/connection";
-import { getSetting } from "../db/settings";
+import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { withAccountSyncPaused } from "../gmail/syncManager";
 import { msgraphGetProfile, msgraphSyncPage } from "./graphCommands";
 import { receivedAfterIso } from "./graphModel";
@@ -30,12 +30,12 @@ export async function reconnectEwsToGraph(
     const [messages, drafts, days, access, refresh, secret] = await Promise.all([
       db.select<{ id: string }[]>("SELECT id FROM messages WHERE account_id = $1", [accountId]),
       db.select<{ remote_draft_id: string }[]>("SELECT remote_draft_id FROM local_drafts WHERE account_id = $1 AND remote_draft_id IS NOT NULL", [accountId]),
-      getSetting("sync_period_days"),
+      getMailboxSyncPeriod(accountId),
       encryptValue(credentials.accessToken),
       encryptValue(credentials.refreshToken),
       credentials.oauthClientSecret ? encryptValue(credentials.oauthClientSecret) : null,
     ]);
-    const page = await msgraphSyncPage(credentials.accessToken, null, receivedAfterIso(Number(days) || 365), 40);
+    const page = await msgraphSyncPage(credentials.accessToken, null, receivedAfterIso(days), 40);
     const ids = [...new Set([...messages.map((message) => message.id), ...drafts.map((draft) => draft.remote_draft_id)])];
     const translated = new Map<string, string>();
     for (let start = 0; start < ids.length; start += 1000) {

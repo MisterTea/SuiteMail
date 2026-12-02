@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   settings: {} as Record<string, string>,
   navigateToSettings: vi.fn(),
   forceFullSync: vi.fn(async () => {}),
+  triggerSync: vi.fn(async () => {}),
   resyncAccount: vi.fn(async () => {}),
   reauthorizeAccount: vi.fn(async () => {}),
   deleteAccount: vi.fn(async () => {}),
@@ -122,9 +123,11 @@ vi.mock("@/services/gmail/tokenManager", () => ({
 }));
 
 vi.mock("@/services/gmail/syncManager", () => ({
-  FAST_MAIL_SETTING: "fast_mail_sync",
-  setFastMailSync: vi.fn(async () => {}),
-  triggerSync: vi.fn(async () => {}),
+  getFastMailSync: vi.fn(async (id: string) => mocks.settings[`fast_mail_sync:${id}`] === "true"),
+  setFastMailSync: vi.fn(async (id: string, enabled: boolean) => {
+    mocks.settings[`fast_mail_sync:${id}`] = String(enabled);
+  }),
+  triggerSync: mocks.triggerSync,
   forceFullSync: mocks.forceFullSync,
   resyncAccount: mocks.resyncAccount,
 }));
@@ -165,8 +168,8 @@ vi.mock("@/services/calendar/providerFactory", () => ({
 }));
 
 vi.mock("@/services/db/pendingOperations", () => ({
-  getPendingOpsCount: vi.fn(async () => 0),
-  getFailedOpsCount: vi.fn(async () => 0),
+  getPendingOpsCount: vi.fn(async (accountId: string) => accountId === "acc-1" ? 7 : 8),
+  getFailedOpsCount: vi.fn(async (accountId: string) => accountId === "acc-1" ? 1 : 2),
   retryFailedOperations: vi.fn(async () => {}),
   clearFailedOperations: vi.fn(async () => {}),
 }));
@@ -174,6 +177,7 @@ vi.mock("@/services/db/pendingOperations", () => ({
 import { SettingsPage } from "./SettingsPage";
 import { useAccountStore } from "@/stores/accountStore";
 import { getSettingsGroup, SETTINGS_GROUPS } from "@/constants/settingsGroups";
+import { clearFailedOperations, retryFailedOperations } from "@/services/db/pendingOperations";
 
 describe("Mailbox General and Accounts settings reorganization", () => {
   beforeEach(() => {
@@ -202,21 +206,94 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.queryByText("Metadata & Audit History")).not.toBeInTheDocument();
   });
 
-  it("removes Mail Accounts, Send-As Aliases, and Calendar from General > Accounts and updates Full resync", async () => {
+  it("keeps mailbox controls out of General > Accounts", () => {
     mocks.tab = "accounts";
     render(<SettingsPage />);
     expect(screen.getByRole("heading", { name: "General settings" })).toBeInTheDocument();
     expect(screen.queryByText("Mail Accounts")).not.toBeInTheDocument();
     expect(screen.queryByText("Send-As Aliases")).not.toBeInTheDocument();
     expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
-    expect(screen.getByText("Re-sync all mailboxes from scratch")).toBeInTheDocument();
     expect(screen.getByText("Address Book Sync (Google & CardDAV)")).toBeInTheDocument();
     expect(screen.getByText(/syncs contacts from all connected mailboxes/i)).toBeInTheDocument();
+    expect(screen.queryByText("Sync Period")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sync & Offline")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Full resync" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Faster Gmail Alerts" })).not.toBeInTheDocument();
+  });
 
+  it("runs sync actions for the selected mailbox", async () => {
+    mocks.tab = "mailbox-general";
+    render(<SettingsPage />);
+    expect(screen.getByRole("heading", { name: "Sync Period" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sync & Offline" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Check Work every 15 seconds/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(mocks.triggerSync).toHaveBeenCalledExactlyOnceWith(["acc-1"]));
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
     fireEvent.click(screen.getByRole("button", { name: "Full resync" }));
-    await waitFor(() => {
-      expect(mocks.forceFullSync).toHaveBeenCalledWith(["acc-1", "acc-2"]);
-    });
+    await waitFor(() => expect(mocks.forceFullSync).toHaveBeenCalledExactlyOnceWith(["acc-2"]));
+  });
+
+  it("saves different sync periods for each mailbox and falls back to the previous shared value", async () => {
+    mocks.tab = "mailbox-general";
+    mocks.settings["sync_period_days"] = "90";
+    render(<SettingsPage />);
+
+    const workPeriod = screen.getByRole("combobox", { name: "Sync emails from" });
+    await waitFor(() => expect(workPeriod).toHaveValue("90"));
+    fireEvent.change(workPeriod, { target: { value: "30" } });
+    await waitFor(() => expect(workPeriod).toHaveValue("30"));
+    expect(mocks.settings["sync_period_days:acc-1"]).toBe("30");
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    const personalPeriod = screen.getByRole("combobox", { name: "Sync emails from" });
+    await waitFor(() => expect(personalPeriod).toHaveValue("90"));
+    fireEvent.change(personalPeriod, { target: { value: "180" } });
+    await waitFor(() => expect(personalPeriod).toHaveValue("180"));
+    expect(mocks.settings["sync_period_days:acc-2"]).toBe("180");
+    expect(mocks.settings["sync_period_days"]).toBe("90");
+  });
+
+  it("shows offline counts and targets retry and clear for the selected mailbox", async () => {
+    mocks.tab = "mailbox-general";
+    render(<SettingsPage />);
+    expect(await screen.findByText("7")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(retryFailedOperations).toHaveBeenCalledExactlyOnceWith("acc-1"));
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(await screen.findByText("8")).toBeInTheDocument();
+    expect(screen.queryByText("7")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(clearFailedOperations).toHaveBeenCalledExactlyOnceWith("acc-2"));
+  });
+
+  it("shows and saves faster alerts for the selected Gmail mailbox", async () => {
+    mocks.tab = "mailbox-general";
+    mocks.settings["fast_mail_sync:acc-1"] = "true";
+    const accounts = useAccountStore.getState().accounts;
+    useAccountStore.setState({ accounts: [
+      ...accounts,
+      { ...accounts[0]!, id: "acc-3", email: "second@example.com", displayName: null },
+    ] });
+    render(<SettingsPage />);
+
+    const workAlerts = screen.getByRole("checkbox", { name: /Check Work every 15 seconds/ });
+    await waitFor(() => expect(workAlerts).toBeChecked());
+    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
+    expect(screen.queryByRole("heading", { name: "Faster Gmail Alerts" })).not.toBeInTheDocument();
+
+    act(() => useAccountStore.setState({ activeAccountId: "acc-3" }));
+    const secondAlerts = screen.getByRole("checkbox", { name: /Check second@example.com every 15 seconds/ });
+    await waitFor(() => expect(secondAlerts).toBeEnabled());
+    expect(secondAlerts).not.toBeChecked();
+    fireEvent.click(secondAlerts);
+    await waitFor(() => expect(secondAlerts).toBeChecked());
+    expect(mocks.settings["fast_mail_sync:acc-3"]).toBe("true");
+    expect(mocks.settings["fast_mail_sync:acc-1"]).toBe("true");
   });
 
   it("displays the active mailbox as read-only and scopes General settings to it", async () => {

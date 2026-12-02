@@ -37,6 +37,7 @@ import {
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { syncSidecarMetadata, syncBatchConversationLabelsToRemote } from "./metadataSidecarSync";
 import { syncFilterSettings, syncSettingsForAccount } from "./settingsSidecarSync";
+import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
 
 // ---------------------------------------------------------------------------
@@ -435,7 +436,7 @@ async function fetchMessagesInBatches(
  */
 export async function imapInitialSync(
   accountId: string,
-  daysBack = 365,
+  requestedDaysBack?: number,
   onProgress?: ImapSyncProgressCallback,
 ): Promise<SyncResult> {
   const account = await getAccount(accountId);
@@ -443,6 +444,7 @@ export async function imapInitialSync(
     throw new Error(`Account ${accountId} not found`);
   }
 
+  const daysBack = requestedDaysBack ?? await getMailboxSyncPeriod(accountId);
   const config = buildImapConfig(account);
   const settingsSync = syncSettingsForAccount(accountId).catch((err) => {
     console.warn("[imapSync] Could not refresh settings during initial sync:", err);
@@ -983,7 +985,7 @@ export async function imapInitialSync(
  */
 export async function imapDeltaSync(
   accountId: string,
-  daysBack = 365,
+  requestedDaysBack?: number,
   onMessagesSynced?: (total: number) => void,
   { inboxOnly = false }: { inboxOnly?: boolean } = {},
 ): Promise<SyncResult & { recoveredFilters: boolean }> {
@@ -992,6 +994,7 @@ export async function imapDeltaSync(
     throw new Error(`Account ${accountId} not found`);
   }
 
+  const daysBack = requestedDaysBack ?? await getMailboxSyncPeriod(accountId);
   const config = buildImapConfig(account);
   // Start the rules exchange while discovering mail. The fast path needs
   // current filters even when the inbox has no new UIDs.

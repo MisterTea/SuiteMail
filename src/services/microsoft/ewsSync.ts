@@ -4,7 +4,7 @@ import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import { ewsListFolders, ewsSyncPage, isEwsSyncReset } from "./ewsCommands";
 import { storeGraphPage } from "./graphSync";
 import { mapGraphFolder, receivedAfterIso } from "./graphModel";
-import { getSetting } from "../db/settings";
+import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 
 async function freshAccount(accountId: string): Promise<{ token: string; email: string }> {
   const account = await getAccount(accountId);
@@ -86,7 +86,7 @@ export async function syncEwsAccount(
 ): Promise<boolean> {
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found");
-  const syncPeriod = daysBack ?? (parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365);
+  const syncPeriod = daysBack ?? await getMailboxSyncPeriod(accountId);
   onProgress?.("folders", 0, 0);
   const receivedAfter = receivedAfterIso(syncPeriod);
   const run = (checkpoint: string | null) => followPages(

@@ -620,9 +620,12 @@ public class BackgroundBackfillWorker extends Worker {
         return statements;
     }
 
-    private int readSyncPeriodDays() {
+    private int readSyncPeriodDays(String accountId) {
         try {
-            JSONArray rows = AppDatabase.select(context, "SELECT value FROM settings WHERE key = $1", "sync_period_days");
+            JSONArray rows = AppDatabase.select(context,
+                "SELECT COALESCE((SELECT value FROM settings WHERE key = $1), " +
+                    "(SELECT value FROM settings WHERE key = 'sync_period_days')) AS value",
+                "sync_period_days:" + accountId);
             if (rows.length() > 0) {
                 int parsed = Integer.parseInt(AppDatabase.string(rows.getJSONObject(0), "value"));
                 if (parsed > 0) return parsed;
@@ -794,14 +797,14 @@ public class BackgroundBackfillWorker extends Worker {
             }
 
             promoteToForeground();
-            int daysBack = readSyncPeriodDays();
-            Log.i(TAG, "Starting background backfill for " + accounts.length() + " account(s), daysBack=" + daysBack);
+            Log.i(TAG, "Starting background backfill for " + accounts.length() + " account(s)");
             for (int i = 0; i < accounts.length(); i++) {
                 JSONObject account = accounts.getJSONObject(i);
                 String id = AppDatabase.string(account, "id");
                 String accountEmail = AppDatabase.string(account, "email");
                 if (id == null || accountEmail == null) continue;
                 try {
+                    int daysBack = readSyncPeriodDays(id);
                     if (!backfillAccount(id, accountEmail, daysBack, deadline)) {
                         Log.i(TAG, "Backfill hit budget deadline for " + id + ", will retry");
                         needRetry = true;

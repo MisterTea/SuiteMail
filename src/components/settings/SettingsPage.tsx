@@ -40,8 +40,10 @@ import { PROVIDER_MODELS, type AiProvider } from "@/services/ai/types";
 import { supportsDesktopAppleIntelligence } from "@/services/ai/providers/appleProvider";
 import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services/ai/llamaServer";
 import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
+import { clearFailedOperations, getFailedOpsCount, getPendingOpsCount, retryFailedOperations } from "@/services/db/pendingOperations";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
-import { triggerSync, forceFullSync, resyncAccount, FAST_MAIL_SETTING, setFastMailSync } from "@/services/gmail/syncManager";
+import { triggerSync, forceFullSync, resyncAccount, getFastMailSync, setFastMailSync } from "@/services/gmail/syncManager";
+import { getMailboxSyncPeriod, setMailboxSyncPeriod } from "@/services/sync/mailboxSyncPeriod";
 import { AddMicrosoftAccount, type MicrosoftReconnect } from "@/components/accounts/AddMicrosoftAccount";
 import {
   registerComposeShortcut,
@@ -162,11 +164,6 @@ export function SettingsPage() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [apiSettingsSaved, setApiSettingsSaved] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncPeriodDays, setSyncPeriodDays] = useState("365");
-  const [fastMailSync, setFastMailSyncEnabled] = useState(false);
-  const [savingFastMailSync, setSavingFastMailSync] = useState(false);
-  const [fastMailSyncError, setFastMailSyncError] = useState(false);
   const [microsoftReconnect, setMicrosoftReconnect] = useState<MicrosoftReconnect | null>(null);
   const [blockRemoteImages, setBlockRemoteImages] = useState(true);
   const [startupTelemetry, setStartupTelemetry] = useState<boolean | null>(null);
@@ -229,9 +226,6 @@ export function SettingsPage() {
       setPhishingDetectionEnabled(phishingEnabled !== "false");
       const phishingSens = await getSetting("phishing_sensitivity");
       if (phishingSens === "low" || phishingSens === "high") setPhishingSensitivity(phishingSens);
-      const [syncDays, fastMail] = await Promise.all([getSetting("sync_period_days"), getSetting(FAST_MAIL_SETTING)]);
-      setSyncPeriodDays(syncDays ?? "365");
-      setFastMailSyncEnabled(fastMail === "true");
 
       // Load autostart state
       if (isElectron()) {
@@ -314,28 +308,6 @@ export function SettingsPage() {
     setApiSettingsSaved(true);
     setTimeout(() => setApiSettingsSaved(false), 2000);
   }, [clientId, clientSecret]);
-
-  const handleManualSync = useCallback(async () => {
-    const activeIds = accounts.filter((a) => a.isActive).map((a) => a.id);
-    if (activeIds.length === 0) return;
-    setIsSyncing(true);
-    try {
-      await triggerSync(activeIds);
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [accounts]);
-
-  const handleForceFullSync = useCallback(async () => {
-    const activeIds = accounts.filter((a) => a.isActive).map((a) => a.id);
-    if (activeIds.length === 0) return;
-    setIsSyncing(true);
-    try {
-      await forceFullSync(activeIds);
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [accounts]);
 
   const handleAutostartToggle = useCallback(async () => {
     setAutostartError(null);
@@ -956,90 +928,6 @@ export function SettingsPage() {
                     </div>
                   </Section>
                   )}
-
-                  <Section title="Sync">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-sm text-text-secondary">Check for new mail</span>
-                        {ios && <p className="text-xs text-text-tertiary">iOS checks Gmail in the background when it grants refresh time.</p>}
-                      </div>
-                      <Button
-                        variant="primary"
-                        size="md"
-                        icon={<RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />}
-                        onClick={handleManualSync}
-                        disabled={isSyncing || accounts.length === 0}
-                      >
-                        {isSyncing ? "Syncing..." : "Sync now"}
-                      </Button>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-sm text-text-secondary">
-                          Full resync
-                        </span>
-                        <p className="text-xs text-text-tertiary mt-0.5">
-                          Re-sync all mailboxes from scratch
-                        </p>
-                      </div>
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        icon={<RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />}
-                        onClick={handleForceFullSync}
-                        disabled={isSyncing || accounts.length === 0}
-                        className="bg-bg-tertiary text-text-primary border border-border-primary"
-                      >
-                        {isSyncing ? "Syncing..." : "Full resync"}
-                      </Button>
-                    </div>
-                  </Section>
-
-                  <Section title="Sync Period">
-                    <label className="flex items-center gap-2 text-sm text-text-secondary">
-                      <input
-                        type="checkbox"
-                        checked={fastMailSync}
-                        disabled={savingFastMailSync}
-                        onChange={async (event) => {
-                          const enabled = event.currentTarget.checked;
-                          setSavingFastMailSync(true);
-                          setFastMailSyncError(false);
-                          try {
-                            await setFastMailSync(enabled);
-                            setFastMailSyncEnabled(enabled);
-                          } catch {
-                            setFastMailSyncError(true);
-                          } finally {
-                            setSavingFastMailSync(false);
-                          }
-                        }}
-                      />
-                      Check Gmail and Outlook every 15 seconds while the app runs
-                    </label>
-                    {fastMailSyncError && <p role="alert">Could not save the mail sync setting.</p>}
-                    <SettingRow label="Sync emails from">
-                      <select
-                        value={syncPeriodDays}
-                        onChange={async (e) => {
-                          const val = e.target.value;
-                          setSyncPeriodDays(val);
-                          await setSetting("sync_period_days", val);
-                        }}
-                        className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-                      >
-                        <option value="30">Last 30 days</option>
-                        <option value="90">Last 90 days</option>
-                        <option value="180">Last 180 days</option>
-                        <option value="365">Last 1 year</option>
-                      </select>
-                    </SettingRow>
-                    <p className="text-xs text-text-tertiary">
-                      Changes apply on the next full resync.
-                    </p>
-                  </Section>
-
-                  <SyncOfflineSection />
                 </>
               )}
 
@@ -1419,7 +1307,7 @@ function MailboxGeneralSettings({
   onExport,
   onRemove,
 }: {
-  accounts: { id: string; email: string; displayName: string | null; provider?: string }[];
+  accounts: Account[];
   activeAccountId: string | null;
   ios: boolean;
   lastSync: Record<string, number | null>;
@@ -1527,6 +1415,10 @@ function MailboxGeneralSettings({
         </div>
       </Section>
 
+      {(account.provider === "gmail_api" || account.provider === "gmail") && (
+        <FastGmailAlerts key={account.id} accountId={account.id} mailboxName={account.displayName || account.email} />
+      )}
+
       <Section title="Trusted Image Senders">
         <ImageAllowlistSettings accountId={account.id} hideHeading />
       </Section>
@@ -1537,7 +1429,52 @@ function MailboxGeneralSettings({
       <Section title="Metadata & Audit History">
         <MetadataHistorySettings key={account.id} accountId={account.id} />
       </Section>
+
+      <MailboxSyncSettings key={`sync:${account.id}`} account={account} ios={ios} />
     </>
+  );
+}
+
+function FastGmailAlerts({ accountId, mailboxName }: { accountId: string; mailboxName: string }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    getFastMailSync(accountId).then((value) => {
+      if (!cancelled) setEnabled(value);
+    }).catch(() => {
+      if (!cancelled) setError("Could not load the alert setting.");
+    });
+    return () => { cancelled = true; };
+  }, [accountId]);
+
+  return (
+    <Section title="Faster Gmail Alerts">
+      <label className="flex items-center gap-2 text-sm text-text-secondary">
+        <input
+          type="checkbox"
+          checked={enabled ?? false}
+          disabled={enabled === null || saving}
+          onChange={async (event) => {
+            const checked = event.currentTarget.checked;
+            setSaving(true);
+            setError("");
+            try {
+              await setFastMailSync(accountId, checked);
+              setEnabled(checked);
+            } catch {
+              setError("Could not save the alert setting.");
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
+        Check {mailboxName} every 15 seconds while the app runs
+      </label>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </Section>
   );
 }
 
@@ -1621,38 +1558,142 @@ function SendAsAliasesSection({ accountId }: { accountId: string }) {
   );
 }
 
-function SyncOfflineSection() {
-  const [pendingCount, setPendingCount] = useState(0);
-  const [failedCount, setFailedCount] = useState(0);
-  const [loading, setLoading] = useState(false);
-
-  const loadCounts = useCallback(async () => {
-    const { getPendingOpsCount, getFailedOpsCount } = await import("@/services/db/pendingOperations");
-    setPendingCount(await getPendingOpsCount());
-    setFailedCount(await getFailedOpsCount());
-  }, []);
+function MailboxSyncSettings({ account, ios }: { account: Account; ios: boolean }) {
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState("");
+  const [syncPeriodDays, setSyncPeriodDays] = useState<number | null>(null);
+  const [savingPeriod, setSavingPeriod] = useState(false);
+  const [periodError, setPeriodError] = useState("");
 
   useEffect(() => {
-    loadCounts();
-  }, [loadCounts]);
+    let cancelled = false;
+    getMailboxSyncPeriod(account.id).then((days) => {
+      if (!cancelled) setSyncPeriodDays(days);
+    }).catch(() => {
+      if (!cancelled) setPeriodError("Could not load the sync period.");
+    });
+    return () => { cancelled = true; };
+  }, [account.id]);
 
-  const handleRetryFailed = async () => {
-    setLoading(true);
+  const handleSync = async (full: boolean) => {
+    setIsSyncing(true);
+    setSyncError("");
     try {
-      const { retryFailedOperations } = await import("@/services/db/pendingOperations");
-      await retryFailedOperations();
-      await loadCounts();
+      if (full) await forceFullSync([account.id]);
+      else await triggerSync([account.id]);
+    } catch (error) {
+      console.error("Mailbox sync failed:", error);
+      setSyncError(full ? "Could not resync this mailbox." : "Could not sync this mailbox.");
     } finally {
-      setLoading(false);
+      setIsSyncing(false);
     }
   };
 
-  const handleClearFailed = async () => {
-    setLoading(true);
+  const handlePeriodChange = async (days: number) => {
+    setSavingPeriod(true);
+    setPeriodError("");
     try {
-      const { clearFailedOperations } = await import("@/services/db/pendingOperations");
-      await clearFailedOperations();
+      await setMailboxSyncPeriod(account.id, days);
+      setSyncPeriodDays(days);
+    } catch {
+      setPeriodError("Could not save the sync period.");
+    } finally {
+      setSavingPeriod(false);
+    }
+  };
+
+  return (
+    <>
+      <Section title="Sync">
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="text-sm text-text-secondary">Check for new mail</span>
+            {ios && (account.provider === "gmail_api" || account.provider === "gmail") && <p className="text-xs text-text-tertiary">iOS checks Gmail in the background when it grants refresh time.</p>}
+          </div>
+          <Button
+            variant="primary"
+            size="md"
+            icon={<RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />}
+            onClick={() => handleSync(false)}
+            disabled={isSyncing || savingPeriod || !account.isActive}
+          >
+            {isSyncing ? "Syncing..." : "Sync now"}
+          </Button>
+        </div>
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="text-sm text-text-secondary">
+              Full resync
+            </span>
+            <p className="text-xs text-text-tertiary mt-0.5">
+              Re-sync this mailbox from scratch
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="md"
+            icon={<RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />}
+            onClick={() => handleSync(true)}
+            disabled={isSyncing || savingPeriod || !account.isActive}
+            className="bg-bg-tertiary text-text-primary border border-border-primary"
+          >
+            {isSyncing ? "Syncing..." : "Full resync"}
+          </Button>
+        </div>
+        {syncError && <p role="alert" className="text-sm text-danger">{syncError}</p>}
+      </Section>
+
+      <Section title="Sync Period">
+        <SettingRow label="Sync emails from">
+          <select
+            aria-label="Sync emails from"
+            value={syncPeriodDays ?? ""}
+            disabled={syncPeriodDays === null || savingPeriod}
+            onChange={(event) => void handlePeriodChange(Number(event.currentTarget.value))}
+            className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
+          >
+            {syncPeriodDays === null && <option value="">Select a sync period</option>}
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="180">Last 180 days</option>
+            <option value="365">Last 1 year</option>
+          </select>
+        </SettingRow>
+        {periodError && <p role="alert" className="text-sm text-danger">{periodError}</p>}
+        <p className="text-xs text-text-tertiary">
+          Changes apply on the next full resync.
+        </p>
+      </Section>
+
+      <SyncOfflineSection accountId={account.id} />
+    </>
+  );
+}
+
+function SyncOfflineSection({ accountId }: { accountId: string }) {
+  const [pendingCount, setPendingCount] = useState(0);
+  const [failedCount, setFailedCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadCounts = useCallback(async () => {
+    const [pending, failed] = await Promise.all([getPendingOpsCount(accountId), getFailedOpsCount(accountId)]);
+    setPendingCount(pending);
+    setFailedCount(failed);
+  }, [accountId]);
+
+  useEffect(() => {
+    void loadCounts().catch(() => setError("Could not load offline operations."));
+  }, [loadCounts]);
+
+  const handleFailedOperations = async (action: (id: string) => Promise<void>) => {
+    setLoading(true);
+    setError("");
+    try {
+      await action(accountId);
       await loadCounts();
+    } catch {
+      setError("Could not update offline operations.");
     } finally {
       setLoading(false);
     }
@@ -1683,14 +1724,14 @@ function SyncOfflineSection() {
             {failedCount > 0 && (
               <>
                 <button
-                  onClick={handleRetryFailed}
+                  onClick={() => handleFailedOperations(retryFailedOperations)}
                   disabled={loading}
                   className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
                 >
                   Retry
                 </button>
                 <button
-                  onClick={handleClearFailed}
+                  onClick={() => handleFailedOperations(clearFailedOperations)}
                   disabled={loading}
                   className="text-xs text-danger hover:opacity-80 transition-colors disabled:opacity-50"
                 >
@@ -1700,6 +1741,7 @@ function SyncOfflineSection() {
             )}
           </div>
         </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </div>
     </Section>
   );

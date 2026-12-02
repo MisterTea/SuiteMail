@@ -192,6 +192,9 @@ describe("settingsSidecarSync", () => {
           "notify_categories:acc-id": "Primary",
           "mail_notification_schedule:acc-id": "{}",
           "gmail_push:acc-id": '{"enabled":true,"token":"device-token","key":"registration-key"}',
+          "fast_mail_sync:acc-id": "true",
+          sync_period_days: "90",
+          "sync_period_days:acc-id": "30",
           undo_send_delay_seconds: "10",
         },
       };
@@ -522,6 +525,38 @@ describe("settingsSidecarSync", () => {
 
       expect(await syncFilterSettings(phone, testConfig, { strict: true })).toEqual([rule]);
       expect(mockCommands.imapAppendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("restores the server rule over pending local edits and removes local-only rules", async () => {
+      mail.set(nextUid++, buildSettingsEmail(testConfig.username, "filters", {
+        version: 1, updatedAt: 1000, filters: [rule],
+      }));
+      baselines.set(phone, JSON.stringify([rule]));
+      mockFiltersStore[phone] = [
+        localRule(phone, { ...rule, name: "Unsynced edit" }),
+        localRule(phone, { ...rule, id: "local-only" }),
+      ];
+      mockFiltersStore[laptop] = [localRule(laptop, { ...rule, id: "other-account" })];
+
+      expect(await syncFilterSettings(phone, testConfig, { restore: true })).toEqual([rule]);
+      expect(mockFiltersStore[phone]).toEqual([localRule(phone)]);
+      expect(mockFiltersStore[laptop]).toHaveLength(1);
+      expect(notifyFilterChange).toHaveBeenCalledWith({ accountId: phone, action: "sync" });
+      await syncFilterSettings(phone, testConfig, { strict: true });
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
+      expect(mockCommands.imapDeleteMessages).not.toHaveBeenCalled();
+    });
+
+    it("clears local filters when the server list is empty but keeps them on a failed download", async () => {
+      mockFiltersStore[phone] = [localRule(phone)];
+      mockCommands.imapSearchAllUids.mockRejectedValueOnce(new Error("Offline"));
+      await expect(syncFilterSettings(phone, testConfig, { restore: true })).rejects.toThrow("Offline");
+      expect(mockFiltersStore[phone]).toEqual([localRule(phone)]);
+
+      expect(await syncFilterSettings(phone, testConfig, { restore: true })).toEqual([]);
+      expect(mockFiltersStore[phone]).toEqual([]);
+      expect(baselines.get(phone)).toBe("[]");
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
     });
 
     it("retries a failed offline deletion and applies both the deletion and a new rule across devices", async () => {

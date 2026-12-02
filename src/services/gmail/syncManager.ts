@@ -8,6 +8,7 @@ import { getSetting, setSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
 import { deleteAllMessagesForAccount } from "../db/messages";
 import { imapInitialSync, imapDeltaSync } from "../imap/imapSync";
+import { restoreSettingsForAccount } from "../imap/settingsSidecarSync";
 import { syncGraphAccount } from "../microsoft/graphSync";
 import { syncEwsAccount } from "../microsoft/ewsSync";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
@@ -17,11 +18,12 @@ import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "..
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
 import { classifyError } from "@/utils/networkErrors";
 import { platformInvoke } from "@/platform";
+import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { accountsChangingProvider } from "../sync/accountsChangingProvider";
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
 const FAST_MAIL_INTERVAL_MS = 15_000;
-export const FAST_MAIL_SETTING = "fast_mail_sync";
+const FAST_MAIL_SETTING = "fast_mail_sync";
 /**
  * Wall-clock budget per sync cycle for backfill work (initial listing, then body downloads), shared by
  * the Gmail accounts being synced. New-mail polling always runs first and is not limited.
@@ -85,8 +87,7 @@ async function syncGmailAccount(accountId: string): Promise<boolean> {
     throw new Error("Account not found");
   }
 
-  const syncPeriodStr = await getSetting("sync_period_days");
-  const syncDays = parseInt(syncPeriodStr ?? "365", 10) || 365;
+  const syncDays = await getMailboxSyncPeriod(accountId);
   let messagesSynced = 0;
   const onMessagesStored = (count: number) => {
     messagesSynced += count;
@@ -165,8 +166,7 @@ async function syncImapAccount(accountId: string): Promise<boolean> {
     await ensureFreshToken(account);
   }
 
-  const syncPeriodStr = await getSetting("sync_period_days");
-  const syncDays = parseInt(syncPeriodStr ?? "365", 10) || 365;
+  const syncDays = await getMailboxSyncPeriod(accountId);
 
   if (account.history_id) {
     // Delta sync — IMAP uses folder-level UID tracking
@@ -397,7 +397,7 @@ async function drainMailboxChanges(): Promise<void> {
       let changed: boolean;
       if (account.provider === "imap") {
         if (account.auth_method === "oauth2") await ensureFreshToken(account);
-        const days = parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365;
+        const days = await getMailboxSyncPeriod(id);
         const result = await imapDeltaSync(id, days, undefined, { inboxOnly: true });
         changed = result.messages.length > 0 || result.recoveredFilters;
       } else if (account.provider === "msgraph") {
@@ -503,12 +503,12 @@ export function startBackgroundSync(accountIds: string[], skipImmediateSync = fa
   stopBackgroundSync();
   pollingAccounts = accountIds;
   const generation = syncGeneration;
-  void getSetting(FAST_MAIL_SETTING).then(async (setting) => {
-    if (setting !== "true" || generation !== syncGeneration) return;
-    const accounts = await Promise.all(accountIds.map(getAccount));
+  void Promise.all(accountIds.map(async (id) => {
+    return await getFastMailSync(id) && generation === syncGeneration ? getAccount(id) : null;
+  })).then((accounts) => {
     if (generation !== syncGeneration) return;
-    const eligible = accounts.filter((account) => account?.is_active &&
-      ["gmail_api", "gmail", "msgraph"].includes(account.provider));
+    const eligible = accounts.filter((account) =>
+      account?.is_active && (account.provider === "gmail_api" || account.provider === "gmail"));
     eligible.forEach((account, index) => {
       if (!account) return;
       const schedule = (delay: number) => {
@@ -552,8 +552,13 @@ export function stopBackgroundSync(): void {
   }
 }
 
-export async function setFastMailSync(enabled: boolean): Promise<void> {
-  await setSetting(FAST_MAIL_SETTING, String(enabled));
+export async function getFastMailSync(accountId: string): Promise<boolean> {
+  const setting = await getSetting(`${FAST_MAIL_SETTING}:${accountId}`);
+  return (setting ?? await getSetting(FAST_MAIL_SETTING)) === "true";
+}
+
+export async function setFastMailSync(accountId: string, enabled: boolean): Promise<void> {
+  await setSetting(`${FAST_MAIL_SETTING}:${accountId}`, String(enabled));
   if (pollingAccounts.length) startBackgroundSync(pollingAccounts, true);
 }
 
@@ -566,47 +571,61 @@ export async function triggerSync(accountIds: string[]): Promise<void> {
   await runSync(accountIds);
 }
 
+async function resetMailboxSync(accountId: string): Promise<void> {
+  await clearAccountHistoryId(accountId);
+  await setSetting(`gmail_initial_sync:${accountId}`, "", { skipNotify: true });
+  await clearAllFolderSyncStates(accountId);
+}
+
 /**
  * Clear history IDs and perform a full re-sync for all provided accounts.
  * This re-downloads all threads from scratch.
  */
 export async function forceFullSync(accountIds: string[]): Promise<void> {
   let repairedProton = false;
+  const ready: string[] = [];
+  const failures: unknown[] = [];
   for (const id of accountIds) {
-    const account = await getAccount(id);
-    if (!repairedProton && account?.imap_host === "supermail-proton-android") {
-      repairedProton = true;
-      try {
-        await platformInvoke("proton_repair");
-      } catch (err) {
-        console.warn("[syncManager] Proton Bridge repair failed before full resync:", err);
-      }
+    try {
+      await withAccountSyncPaused(id, async () => {
+        const account = await getAccount(id);
+        if (!repairedProton && account?.imap_host === "supermail-proton-android") {
+          repairedProton = true;
+          try {
+            await platformInvoke("proton_repair");
+          } catch (err) {
+            console.warn("[syncManager] Proton Bridge repair failed before full resync:", err);
+          }
+        }
+        if (account?.is_active && account.imap_host) await restoreSettingsForAccount(account);
+        await resetMailboxSync(id);
+      });
+      ready.push(id);
+    } catch (err) {
+      failures.push(err);
     }
-    await clearAccountHistoryId(id);
-    await setSetting(`gmail_initial_sync:${id}`, "", {skipNotify:true});
-    await clearAllFolderSyncStates(id);
   }
-  await runSync(accountIds);
+  if (ready.length) await runSync(ready);
+  if (failures.length) throw new AggregateError(failures, "Could not prepare all mailboxes for full resync");
 }
 
 /**
- * Delete all local data for a single account and re-sync from scratch.
- * Removes all threads, messages, history ID, and IMAP folder sync states,
- * then runs a fresh initial sync.
+ * Restore mailbox settings from IMAP, clear cached mail, and run a fresh sync.
  */
 export async function resyncAccount(accountId: string): Promise<void> {
-  const account = await getAccount(accountId);
-  if (account?.imap_host === "supermail-proton-android") {
-    try {
-      await platformInvoke("proton_repair");
-    } catch (err) {
-      console.warn("[syncManager] Proton Bridge repair failed before resync:", err);
+  await withAccountSyncPaused(accountId, async () => {
+    const account = await getAccount(accountId);
+    if (account?.imap_host === "supermail-proton-android") {
+      try {
+        await platformInvoke("proton_repair");
+      } catch (err) {
+        console.warn("[syncManager] Proton Bridge repair failed before resync:", err);
+      }
     }
-  }
-  await deleteAllThreadsForAccount(accountId);
-  await deleteAllMessagesForAccount(accountId);
-  await clearAccountHistoryId(accountId);
-  await setSetting(`gmail_initial_sync:${accountId}`, "", {skipNotify:true});
-  await clearAllFolderSyncStates(accountId);
+    if (account?.imap_host) await restoreSettingsForAccount(account);
+    await deleteAllThreadsForAccount(accountId);
+    await deleteAllMessagesForAccount(accountId);
+    await resetMailboxSync(accountId);
+  });
   await runSync([accountId]);
 }

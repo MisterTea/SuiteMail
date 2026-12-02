@@ -429,6 +429,7 @@ export async function uploadGeneralSettings(
 export async function syncGeneralSettings(
   accountId: string,
   config: ImapConfig,
+  restore = false,
 ): Promise<Record<string, string> | null> {
   const folders = await imapListFolders(config);
   const generalFolder = folders.find(
@@ -443,7 +444,10 @@ export async function syncGeneralSettings(
   const latestUid = Math.max(...uids);
   const fetchResult = await imapFetchMessages(config, folderPath, [latestUid]);
   const msg = fetchResult.messages[0];
-  if (!msg) return null;
+  if (!msg) {
+    if (restore) throw new Error("IMAP general settings changed during download");
+    return null;
+  }
 
   let rawText = extractSidecarBodyText(msg.body_text, msg.body_html);
   if (!rawText && msg.attachments && msg.attachments.length > 0) {
@@ -466,11 +470,11 @@ export async function syncGeneralSettings(
       // ignore
     }
   }
-  if (!rawText) return null;
-
+  if (!rawText && !restore) return null;
   try {
     const payload = JSON.parse(rawText) as GeneralSettingsPayload;
-    if (payload && payload.settings) {
+    if (payload?.settings && typeof payload.settings === "object" && !Array.isArray(payload.settings) &&
+        Object.values(payload.settings).every((value) => typeof value === "string")) {
       const settings = syncableSettings(payload.settings);
       for (const [key, value] of Object.entries(settings)) {
         await setSetting(key, value, { skipNotify: true });
@@ -488,6 +492,8 @@ export async function syncGeneralSettings(
           console.warn("[settingsSidecarSync] Note on syncing PGP keys from settings:", e);
         }
       }
+
+      if (restore) return settings;
 
       // Clean up any old duplicate messages
       const oldUids = uids.filter((u) => u !== latestUid);
@@ -511,7 +517,9 @@ export async function syncGeneralSettings(
 
       return settings;
     }
+    if (restore) throw new Error("Invalid IMAP general settings message");
   } catch (err) {
+    if (restore) throw err;
     console.warn(`[settingsSidecarSync] Failed to parse general settings payload:`, err);
   }
 
@@ -651,6 +659,8 @@ interface RuleExchange<T extends Rule> {
   encode: (rules: T[], revisions: Record<string, number>) => SettingsPayload;
   isDefault?: (rule: T) => boolean;
   needsSave?: (revisions: Map<string, number>) => boolean;
+  restore?: boolean;
+  preserveOnRestore?: (rule: T) => boolean;
 }
 
 async function fetchRuleMessages(config: ImapConfig, folder: string): Promise<ImapMessage[]> {
@@ -687,6 +697,17 @@ async function exchangeRuleSettings<T extends Rule>(
   }
 
   const { rules, revisions } = mergeRuleSnapshots(snapshots);
+  if (exchange.restore) {
+    // An absent filters sidecar represents an empty server filter list.
+    if (snapshots.length === 0 && exchange.type !== "filters") return null;
+    const local = indexRules(await exchange.readLocal());
+    for (const [id, rule] of local) {
+      if (!rules.has(id) && !revisions.has(id) && exchange.preserveOnRestore?.(rule)) local.delete(id);
+    }
+    await exchange.save(local, rules, revisions);
+    return [...rules.values()];
+  }
+
   const saved = await exchange.readBaseline();
   const previous = indexRules(saved ?? []);
   const local = indexRules(await exchange.readLocal());
@@ -724,9 +745,11 @@ async function exchangeFilterSettings(
   accountId: string,
   config: ImapConfig,
   email?: string,
+  restore?: boolean,
 ): Promise<FilterRulePayload[] | null> {
   return exchangeRuleSettings(config, async () => email ?? (await getAccount(accountId))?.email ?? config.username, {
     type: "filters",
+    restore,
     matchesFolder: isFiltersSettingsFolder,
     async decode(message, folder) {
       const snapshot = await readFilterSnapshot(config, folder, message);
@@ -747,11 +770,13 @@ async function exchangeFilterSettings(
 
 let mailRulesSyncQueue = Promise.resolve();
 
-export async function syncMailRules(accountId: string, config: ImapConfig, email: string): Promise<void> {
+export async function syncMailRules(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
   // Global Smart Folders are shared by every mailbox on this device.
   let quickStepsInitialized = false;
   const sync = mailRulesSyncQueue.then(() => exchangeRuleSettings(config, async () => email, {
     type: "rules",
+    restore,
+    preserveOnRestore: (rule) => rule.global,
     matchesFolder: isRulesSettingsFolder,
     async decode(message) {
       const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as MailRulesPayload;
@@ -780,17 +805,17 @@ const filterSyncs = new Map<string, Promise<FilterRulePayload[] | null>>();
 export async function syncFilterSettings(
   accountId: string,
   config: ImapConfig,
-  options?: { strict?: boolean; email?: string },
+  options?: { strict?: boolean; email?: string; restore?: boolean },
 ): Promise<FilterRulePayload[] | null> {
   const previous = filterSyncs.get(accountId);
   const sync = (previous ? previous.catch(() => null) : Promise.resolve()).then(
-    () => exchangeFilterSettings(accountId, config, options?.email),
+    () => exchangeFilterSettings(accountId, config, options?.email, options?.restore),
   );
   filterSyncs.set(accountId, sync);
   try {
     return await sync;
   } catch (err) {
-    if (options?.strict) throw err;
+    if (options?.strict || options?.restore) throw err;
     console.warn("[settingsSidecarSync] Failed to sync filters:", err);
     return null;
   } finally {
@@ -801,11 +826,12 @@ export async function syncFilterSettings(
 const imageAllowlistSyncs = new Map<string, Promise<Rule[] | null>>();
 
 /** Exchange trusted image senders with the mailbox, including edits made offline. */
-export async function syncImageAllowlist(accountId: string, config: ImapConfig, email: string): Promise<void> {
+export async function syncImageAllowlist(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
   const previous = imageAllowlistSyncs.get(accountId);
   const sync = (previous ? previous.catch(() => null) : Promise.resolve()).then(() =>
     exchangeRuleSettings<Rule>(config, async () => email, {
       type: "image-allowlist",
+      restore,
       matchesFolder: isImageAllowlistSettingsFolder,
       async decode(message) {
         const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as ImageAllowlistPayload;
@@ -885,6 +911,18 @@ export async function syncSettingsForAccount(
     general: generalResult !== null,
     filters: filtersResult !== null,
   };
+}
+
+/** Restore the mailbox's settings from IMAP without publishing local edits. */
+export async function restoreSettingsForAccount(account: DbAccount): Promise<void> {
+  if (!account.imap_host) return;
+  clearTimeout(filterDebounceTimers.get(account.id));
+  filterDebounceTimers.delete(account.id);
+  const config = await getSettingsImapConfig(account);
+  await syncFilterSettings(account.id, config, { email: account.email, restore: true });
+  await syncMailRules(account.id, config, account.email, true);
+  await syncImageAllowlist(account.id, config, account.email, true);
+  await syncGeneralSettings(account.id, config, true);
 }
 
 let listenersInitialized = false;

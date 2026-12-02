@@ -31,6 +31,9 @@ vi.mock("../imap/imapSync", () => ({
   imapInitialSync: vi.fn(),
   imapDeltaSync: vi.fn(),
 }));
+vi.mock("../imap/settingsSidecarSync", () => ({
+  restoreSettingsForAccount: vi.fn(),
+}));
 vi.mock("../db/folderSyncState", () => ({
   clearAllFolderSyncStates: vi.fn(),
 }));
@@ -59,13 +62,18 @@ import {
   setAndroidSyncForeground,
   triggerSync,
   forceFullSync,
+  resyncAccount,
   onSyncStatus,
   requestMailboxSync,
+  getFastMailSync,
+  setFastMailSync,
 } from "./syncManager";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
-import { getSetting } from "../db/settings";
+import { getSetting, setSetting } from "../db/settings";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
 import { imapInitialSync } from "../imap/imapSync";
+import { restoreSettingsForAccount } from "../imap/settingsSidecarSync";
+import { deleteAllThreadsForAccount } from "../db/threads";
 import { getGmailClient } from "./tokenManager";
 import { backfillBodies } from "./sync";
 import { GMAIL_BACKFILL_BUDGET_MS } from "./syncManager";
@@ -108,6 +116,7 @@ function makeGmailAccount(id: string, historyId: string | null = null) {
 describe("syncManager", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getSetting).mockResolvedValue("365");
     stopBackgroundSync();
     mockGetGmailClient.mockResolvedValue(
       {} as ReturnType<typeof getGmailClient> extends Promise<infer T>
@@ -155,6 +164,23 @@ describe("syncManager", () => {
       } finally {
         unsubscribe();
       }
+    });
+
+    it("uses each mailbox's history window when starting Gmail and IMAP sync", async () => {
+      vi.mocked(getSetting).mockImplementation(async (key) => ({
+        "sync_period_days:g1": "30",
+        "sync_period_days:i1": "180",
+        "sync_period_days": "90",
+      })[key] ?? null);
+      mockGetAccount.mockImplementation(async (id) => ({
+        ...makeGmailAccount(id),
+        provider: id === "i1" ? "imap" : "gmail_api",
+      }));
+
+      await triggerSync(["g1", "i1"]);
+
+      expect(mockInitialSync).toHaveBeenCalledWith(expect.anything(), "g1", 30, expect.any(Function), expect.anything());
+      expect(imapInitialSync).toHaveBeenCalledWith("i1", 180, expect.any(Function));
     });
 
     it("bounds backfill by a time budget instead of a thread count", async () => {
@@ -269,16 +295,22 @@ describe("syncManager", () => {
   });
 
   describe("fast mail sync", () => {
-    it("polls only the delta on the 15-second opt-in cadence", async () => {
+    it("polls only the opted-in Gmail mailbox on the 15-second cadence", async () => {
       vi.useFakeTimers();
       try {
-        vi.mocked(getSetting).mockResolvedValueOnce("true");
-        mockGetAccount.mockResolvedValue(makeGmailAccount("fast", "100"));
-        startBackgroundSync(["fast"], true);
+        vi.mocked(getSetting).mockImplementation(async (key) => String(
+          key === "fast_mail_sync:fast" || key === "fast_mail_sync:outlook",
+        ));
+        mockGetAccount.mockImplementation(async (id) => ({
+          ...makeGmailAccount(id, "100"),
+          provider: id === "outlook" ? "msgraph" : "gmail_api",
+        }));
+        startBackgroundSync(["quiet", "outlook", "fast"], true);
         await vi.advanceTimersByTimeAsync(14_999);
         expect(mockDeltaSync).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(mockDeltaSync).toHaveBeenCalledTimes(1);
+        expect(mockDeltaSync).toHaveBeenCalledWith(expect.anything(), "fast", "100");
         expect(backfillBodies).not.toHaveBeenCalled();
         expect(mockInitialSync).not.toHaveBeenCalled();
         stopBackgroundSync();
@@ -288,6 +320,18 @@ describe("syncManager", () => {
         stopBackgroundSync();
         vi.useRealTimers();
       }
+    });
+
+    it("uses the legacy global preference until a mailbox has its own override", async () => {
+      vi.mocked(getSetting).mockImplementation(async (key) => {
+        if (key === "fast_mail_sync") return "true";
+        return key === "fast_mail_sync:quiet" ? "false" : null;
+      });
+
+      expect(await getFastMailSync("legacy")).toBe(true);
+      expect(await getFastMailSync("quiet")).toBe(false);
+      await setFastMailSync("legacy", false);
+      expect(setSetting).toHaveBeenCalledWith("fast_mail_sync:legacy", "false");
     });
 
     it("coalesces signals received during an account delta into one follow-up", async () => {
@@ -483,7 +527,7 @@ describe("syncManager", () => {
   describe("forceFullSync", () => {
     it("clears sync cursors and folder sync states and resyncs all mailboxes", async () => {
       const gmail = makeGmailAccount("g1", null);
-      const imap = { ...makeGmailAccount("i1", null), provider: "imap" as const };
+      const imap = { ...makeGmailAccount("i1", null), provider: "imap" as const, imap_host: "imap.example.com" };
       mockGetAccount.mockImplementation(async (id: string) => (id === "g1" ? gmail : id === "i1" ? imap : null));
 
       await forceFullSync(["g1", "i1"]);
@@ -494,6 +538,41 @@ describe("syncManager", () => {
       expect(clearAllFolderSyncStates).toHaveBeenCalledWith("i1");
       expect(mockInitialSync).toHaveBeenCalledTimes(1);
       expect(imapInitialSync).toHaveBeenCalledTimes(1);
+      expect(restoreSettingsForAccount).toHaveBeenCalledExactlyOnceWith(imap);
+    });
+
+    it("resyncs the other mailboxes when one settings download fails", async () => {
+      const gmail = makeGmailAccount("g1", null);
+      const imap = { ...makeGmailAccount("i1", null), provider: "imap" as const, imap_host: "imap.example.com" };
+      mockGetAccount.mockImplementation(async (id) => id === "i1" ? imap : gmail);
+      vi.mocked(restoreSettingsForAccount).mockRejectedValueOnce(new Error("Settings download failed"));
+
+      await expect(forceFullSync(["i1", "g1"])).rejects.toThrow("Could not prepare all mailboxes");
+      expect(clearAccountHistoryId).toHaveBeenCalledExactlyOnceWith("g1");
+      expect(mockInitialSync).toHaveBeenCalledTimes(1);
+      expect(imapInitialSync).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("resyncAccount", () => {
+    const imap = { ...makeGmailAccount("i1", null), provider: "imap" as const, imap_host: "imap.example.com" };
+
+    it("restores the selected mailbox settings before clearing cached mail and starting sync", async () => {
+      mockGetAccount.mockResolvedValue(imap);
+      await resyncAccount(imap.id);
+
+      expect(restoreSettingsForAccount).toHaveBeenCalledExactlyOnceWith(imap);
+      expect(restoreSettingsForAccount).toHaveBeenCalledBefore(deleteAllThreadsForAccount);
+      expect(deleteAllThreadsForAccount).toHaveBeenCalledBefore(imapInitialSync);
+    });
+
+    it("preserves cached mail when server settings cannot be restored", async () => {
+      mockGetAccount.mockResolvedValue(imap);
+      vi.mocked(restoreSettingsForAccount).mockRejectedValueOnce(new Error("Settings download failed"));
+
+      await expect(resyncAccount(imap.id)).rejects.toThrow("Settings download failed");
+      expect(deleteAllThreadsForAccount).not.toHaveBeenCalled();
+      expect(imapInitialSync).not.toHaveBeenCalled();
     });
   });
 });

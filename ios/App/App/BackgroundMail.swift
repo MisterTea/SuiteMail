@@ -916,8 +916,14 @@ final class BackgroundMail {
         )
     }
 
-    private func readSyncPeriodDays() async -> Int {
-        if let rows = try? await Self.select("SELECT value FROM settings WHERE key = $1", ["sync_period_days"]),
+    private func readSyncPeriodDays(_ accountId: String) async -> Int {
+        if let rows = try? await Self.select(
+            """
+            SELECT COALESCE((SELECT value FROM settings WHERE key = $1),
+                (SELECT value FROM settings WHERE key = 'sync_period_days')) AS value
+            """,
+            ["sync_period_days:" + accountId]
+        ),
            let raw = rows.first?["value"] as? String,
            let parsed = Int(raw), parsed > 0 {
             return parsed
@@ -1397,7 +1403,6 @@ final class BackgroundMail {
     private func backfillWork(deadline: Date) async throws -> Bool {
         let accounts = try await accountsNeedingBackfill()
         guard !accounts.isEmpty else { return true }
-        let daysBack = await readSyncPeriodDays()
         var allFinished = true
         for account in accounts {
             try checkBackgroundActive()
@@ -1405,6 +1410,7 @@ final class BackgroundMail {
             guard let id = account["id"] as? String, !id.isEmpty,
                   let email = account["email"] as? String, !email.isEmpty else { continue }
             do {
+                let daysBack = await readSyncPeriodDays(id)
                 let done = try await backfillAccount(id: id, email: email, daysBack: daysBack, deadline: deadline)
                 if !done { allFinished = false }
             } catch is CancellationError {

@@ -5,7 +5,7 @@ import { deleteMessage, getMessagesForThread, upsertMessage } from "../db/messag
 import { deleteThread, getThreadById, getThreadLabelIds, setThreadLabels, upsertThread } from "../db/threads";
 import { upsertAttachment } from "../db/attachments";
 import { getPendingOpsForResource } from "../db/pendingOperations";
-import { getSetting } from "../db/settings";
+import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { addEmail } from "../filters/filterEngine";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import { takeIOSBackgroundPage } from "@/platform/ios";
@@ -314,7 +314,7 @@ export async function syncGraphAccount(
     return;
   }
 
-  const syncPeriod = daysBack ?? (parseInt((await getSetting("sync_period_days")) ?? "365", 10) || 365);
+  const syncPeriod = daysBack ?? await getMailboxSyncPeriod(accountId);
   onProgress?.("folders", 0, 0);
 
   const run = (link: string | null) =>
