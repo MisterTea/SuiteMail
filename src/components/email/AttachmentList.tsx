@@ -10,7 +10,11 @@ import {
   addToCalendarActionState,
   CALENDAR_UNAVAILABLE_REASON,
   isCalendarAttachment,
+  setImportedEventResponse,
+  type ImportedCalendarEvent,
 } from "@/services/calendar/icsImport";
+import type { InviteResponseStatus } from "@/services/calendar/types";
+import { AttendancePrompt } from "./AttendancePrompt";
 import { useToastStore } from "@/stores/toastStore";
 import { Modal } from "@/components/ui/Modal";
 import { CalendarPlus, Download, Eye, Paperclip } from "lucide-react";
@@ -43,6 +47,8 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
   const [calendarSupported, setCalendarSupported] = useState<boolean | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
   const addingRef = useRef<string | null>(null);
+  const [rsvpQueue, setRsvpQueue] = useState<ImportedCalendarEvent[]>([]);
+  const [responding, setResponding] = useState(false);
 
   // Filter out CID images rendered in the email body and true inline parts, then dedup
   const fileAttachments = dedup(attachments.filter((a) => {
@@ -90,6 +96,7 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
       if (!bytes) throw new Error("Couldn’t read this calendar file.");
       const result = await addIcsEventsToAccount(accountId, new TextDecoder().decode(bytes));
       useToastStore.getState().showToast({ message: calendarAddedMessage(result) });
+      if (result.created.length > 0) setRsvpQueue(result.created);
     } catch (err) {
       useToastStore.getState().showToast({
         message: err instanceof Error && err.message ? err.message : "Couldn’t add this event to your calendar.",
@@ -99,6 +106,30 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
       setAddingId(null);
     }
   }, [accountId, messageId, calendarSupported]);
+
+  const handleRsvp = useCallback(async (response: InviteResponseStatus) => {
+    const event = rsvpQueue[0];
+    if (!event || responding) return;
+    setResponding(true);
+    try {
+      const result = await setImportedEventResponse(accountId, event, response);
+      const word = response === "accepted" ? "Yes" : response === "declined" ? "No" : "Maybe";
+      const notice = result.organizerNotified ? ` Saved ${word}. The organizer was notified.` : ` Saved ${word}.`;
+      useToastStore.getState().showToast({ message: notice.trim() });
+      setRsvpQueue((queue) => queue.slice(1));
+    } catch (err) {
+      useToastStore.getState().showToast({
+        message: err instanceof Error && err.message ? err.message : "Couldn’t save your response. The event is still on your calendar.",
+      });
+    } finally {
+      setResponding(false);
+    }
+  }, [accountId, responding, rsvpQueue]);
+
+  const dismissRsvp = useCallback(() => {
+    if (responding) return;
+    setRsvpQueue((queue) => queue.slice(1));
+  }, [responding]);
 
   const handleDownloadAttachment = useCallback(async (att: DbAttachment, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -272,6 +303,13 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
           onClose={() => setPreview(null)}
         />
       )}
+      <AttendancePrompt
+        event={rsvpQueue[0] ?? null}
+        remaining={rsvpQueue.length}
+        submitting={responding}
+        onRespond={(response) => { void handleRsvp(response); }}
+        onDismiss={dismissRsvp}
+      />
     </>
   );
 }

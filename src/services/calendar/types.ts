@@ -26,6 +26,12 @@ export interface CalendarEventData {
   icalData: string | null;
 }
 
+export interface EventAttendeeInput {
+  email: string;
+  displayName?: string;
+  responseStatus?: InviteResponseStatus | "needsAction";
+}
+
 export interface CreateEventInput {
   summary: string;
   description?: string;
@@ -33,8 +39,10 @@ export interface CreateEventInput {
   startTime: string; // ISO 8601
   endTime: string;   // ISO 8601
   isAllDay?: boolean;
-  attendees?: { email: string }[];
+  attendees?: EventAttendeeInput[];
   organizerEmail?: string;
+  /** When false, attendees are stored without sending invitations. Defaults to notifying when attendees are present. */
+  notifyAttendees?: boolean;
   /** RFC 5545 UID. Providers reuse it so importing the same event does not create a second copy. */
   uid?: string;
 }
@@ -46,6 +54,28 @@ export interface UpdateEventInput {
   startTime?: string;
   endTime?: string;
   isAllDay?: boolean;
+}
+
+/** Record this mailbox's attendance on an event it already has. */
+export interface AttendanceUpdate {
+  email: string;
+  displayName?: string;
+  response: InviteResponseStatus;
+  uid: string;
+  summary: string;
+  organizerEmail?: string | null;
+  startTime: string;
+  endTime: string;
+  isAllDay?: boolean;
+  etag?: string | null;
+  /** Ask the backend to deliver its native reply when it has one. */
+  notifyOrganizer: boolean;
+}
+
+export interface AttendanceResult {
+  event: CalendarEventData;
+  /** True when the backend already delivered the reply to the organizer. */
+  organizerNotified: boolean;
 }
 
 export interface CalendarSyncResult {
@@ -65,6 +95,7 @@ export interface CalendarProvider {
   fetchEvents(calendarRemoteId: string, timeMin: string, timeMax: string): Promise<CalendarEventData[]>;
   createEvent(calendarRemoteId: string, event: CreateEventInput): Promise<CalendarEventData>;
   updateEvent(calendarRemoteId: string, remoteEventId: string, event: UpdateEventInput, etag?: string): Promise<CalendarEventData>;
+  setAttendance(calendarRemoteId: string, remoteEventId: string, update: AttendanceUpdate): Promise<AttendanceResult>;
   deleteEvent(calendarRemoteId: string, remoteEventId: string, etag?: string): Promise<void>;
 
   syncEvents(calendarRemoteId: string, syncToken?: string): Promise<CalendarSyncResult>;

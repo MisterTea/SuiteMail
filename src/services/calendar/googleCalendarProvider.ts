@@ -1,5 +1,7 @@
 import {
   CalendarEventAlreadyExists,
+  type AttendanceResult,
+  type AttendanceUpdate,
   type CalendarProvider,
   type CalendarProviderType,
   type CalendarInfo,
@@ -98,7 +100,9 @@ export class GoogleCalendarProvider implements CalendarProvider {
     const client = await this.getClient();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const encodedId = encodeURIComponent(calendarRemoteId);
-    const url = `${CALENDAR_API_BASE}/calendars/${encodedId}/events${event.attendees?.length ? "?sendUpdates=all" : ""}`;
+    const notify = event.notifyAttendees !== false && (event.attendees?.length ?? 0) > 0;
+    const updates = notify ? "?sendUpdates=all" : event.attendees?.length ? "?sendUpdates=none" : "";
+    const url = `${CALENDAR_API_BASE}/calendars/${encodedId}/events${updates}`;
 
     const body: Record<string, unknown> = {
       summary: event.summary,
@@ -138,6 +142,20 @@ export class GoogleCalendarProvider implements CalendarProvider {
       }
       throw new CalendarEventAlreadyExists();
     }
+  }
+
+  async setAttendance(calendarRemoteId: string, remoteEventId: string, update: AttendanceUpdate): Promise<AttendanceResult> {
+    const client = await this.getClient();
+    const url = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarRemoteId)}/events/${encodeURIComponent(remoteEventId)}?sendUpdates=none`;
+    const updated = await client.request<GoogleCalendarEvent>(url, {
+      method: "PATCH",
+      body: JSON.stringify({
+        attendees: [{ email: update.email, displayName: update.displayName, responseStatus: update.response }],
+      }),
+    });
+    // The imported event is owned by this mailbox, so Google would not deliver
+    // responseStatus to the original organizer. The caller sends the iTIP reply.
+    return { event: mapGoogleEvent(updated), organizerNotified: false };
   }
 
   async updateEvent(calendarRemoteId: string, remoteEventId: string, event: UpdateEventInput): Promise<CalendarEventData> {

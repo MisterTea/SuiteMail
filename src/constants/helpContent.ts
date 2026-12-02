@@ -1045,11 +1045,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "Add a calendar file",
         summary: "Save an attached .ics file on this account’s calendar.",
         description:
-          "When an email includes a calendar file, Add to calendar appears next to Open and Download. SuiteMail reads the title, start and end, time zone, location, and description, including all-day events and files with more than one event, and adds them to the calendar for that mailbox. Adding the same file again does not create a duplicate. The action is unavailable when that account has no calendar connected.",
+          "When an email includes a calendar file, Add to calendar appears next to Open and Download. SuiteMail reads the title, start and end, time zone, location, and description, including all-day events and files with more than one event, and adds them to the calendar for that mailbox. You are added as an attendee, then asked Yes, Maybe, or No. Closing that prompt leaves the event without a response. Adding the same file again does not create a duplicate.",
         tips: [
           { text: "Open the attachment on the message and choose Add to calendar." },
           { text: "The event is saved on that mailbox’s calendar, such as Google Calendar, CalDAV, or Exchange." },
           { text: "If the event is already on the calendar, SuiteMail leaves the existing one in place." },
+          { text: "After it is added, choose Yes, Maybe, or No. Close the prompt to leave your response unset." },
         ],
       },
     ],

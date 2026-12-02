@@ -258,6 +258,51 @@ describe("GoogleCalendarProvider", () => {
       expect((error as CalendarEventAlreadyExists).event?.remoteEventId).toBe("existing-evt");
       expect(mockClient.request.mock.calls[1][0]).toContain("iCalUID=appt-1%40clinic.example");
     });
+
+    it("stores an attendee response without notifying guests when asked not to", async () => {
+      mockClient.request.mockResolvedValue({
+        id: "evt-quiet",
+        summary: "Visit",
+        start: { dateTime: "2026-12-15T17:00:00Z" },
+        end: { dateTime: "2026-12-15T18:00:00Z" },
+      });
+      await provider.createEvent("cal-1", {
+        summary: "Visit",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        notifyAttendees: false,
+        attendees: [{ email: "me@example.com", responseStatus: "needsAction" }],
+      });
+      const [url, options] = mockClient.request.mock.calls[0]!;
+      expect(url).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events?sendUpdates=none`);
+      expect(JSON.parse(options.body as string).attendees).toEqual([{ email: "me@example.com", responseStatus: "needsAction" }]);
+    });
+  });
+
+  describe("setAttendance", () => {
+    it("patches this mailbox responseStatus and leaves organizer mail to the caller", async () => {
+      mockClient.request.mockResolvedValue({
+        id: "evt-1",
+        summary: "Visit",
+        start: { dateTime: "2026-12-15T17:00:00Z" },
+        end: { dateTime: "2026-12-15T18:00:00Z" },
+        attendees: [{ email: "me@example.com", responseStatus: "accepted" }],
+      });
+      const result = await provider.setAttendance("cal-1", "evt-1", {
+        email: "me@example.com",
+        response: "accepted",
+        uid: "appt-1",
+        summary: "Visit",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        notifyOrganizer: true,
+      });
+      const [url, options] = mockClient.request.mock.calls[0]!;
+      expect(url).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events/evt-1?sendUpdates=none`);
+      expect(options.method).toBe("PATCH");
+      expect(JSON.parse(options.body as string).attendees[0].responseStatus).toBe("accepted");
+      expect(result.organizerNotified).toBe(false);
+    });
   });
 
   describe("updateEvent", () => {

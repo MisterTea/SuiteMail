@@ -51,8 +51,10 @@ meeting changes send invitations, updates, or cancellations to attendees.
 Like CalDAV, `syncEvents` currently performs a bounded full refresh (90 days back
 through one year ahead), while the calendar UI fetches the displayed date range.
 An `.ics` or `text/calendar` attachment can be added to that same account calendar
-(Google Calendar, CalDAV, or Exchange). The import keeps the event UID so adding
-the file again does not create a second copy. Microsoft Graph mailboxes do not
+(Google Calendar, CalDAV, or Exchange). The mailbox is stored as an attendee with
+no response yet. A prompt then records Yes, Maybe, or No. Closing it leaves that
+response unset. The import keeps the event UID so adding the file again does not
+create a second copy. Microsoft Graph mailboxes do not
 have a calendar provider, and iOS does not enable calendar support.
 Shared/delegated calendar discovery and recurrence-rule editing are not included.
 3. **State** -- Eight Zustand stores manage UI state. No middleware, no persistence needed -- ephemeral state rebuilds from SQLite on startup.

@@ -149,6 +149,18 @@ describe("generateVEvent", () => {
     expect(result).not.toContain("ATTENDEE");
   });
 
+  it("writes the mailbox attendee PARTSTAT", () => {
+    const result = generateVEvent({
+      summary: "Visit",
+      startTime: "2026-12-15T17:00:00Z",
+      endTime: "2026-12-15T18:00:00Z",
+      organizerEmail: "clinic@example.com",
+      attendees: [{ email: "me@example.com", displayName: "Me", responseStatus: "needsAction" }],
+    }, "appt-1");
+    expect(result).toContain("ORGANIZER:mailto:clinic@example.com");
+    expect(result).toContain("ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=Me;RSVP=TRUE:mailto:me@example.com");
+  });
+
   it("includes DTSTAMP with current UTC time", () => {
     const event: CreateEventInput = {
       summary: "Test",

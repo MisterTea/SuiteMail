@@ -13,7 +13,7 @@ vi.mock("@/services/calendar/providerFactory", () => ({
 
 vi.mock("@/services/calendar/icsImport", async () => {
   const actual = await vi.importActual<typeof import("@/services/calendar/icsImport")>("@/services/calendar/icsImport");
-  return { ...actual, addIcsEventsToAccount: vi.fn() };
+  return { ...actual, addIcsEventsToAccount: vi.fn(), setImportedEventResponse: vi.fn() };
 });
 
 vi.mock("@/services/db/attachments", () => ({
@@ -27,7 +27,7 @@ vi.mock("@/platform", () => ({
 import { getEmailProvider } from "@/services/email/providerFactory";
 import { platformSaveFile } from "@/platform";
 import { hasCalendarSupport } from "@/services/calendar/providerFactory";
-import { addIcsEventsToAccount } from "@/services/calendar/icsImport";
+import { addIcsEventsToAccount, setImportedEventResponse, type ImportedCalendarEvent } from "@/services/calendar/icsImport";
 
 const makeAttachment = (overrides: Partial<DbAttachment> = {}): DbAttachment => ({
   id: "att-1",
@@ -374,7 +374,7 @@ describe("AttachmentList", () => {
     vi.mocked(hasCalendarSupport).mockResolvedValue(true);
     const ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:appt-1\r\nSUMMARY:Dental\r\nDTSTART:20261215T170000Z\r\nDTEND:20261215T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
     mockFetchAttachment.mockResolvedValue({ data: btoa(ics), size: ics.length });
-    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental"] });
+    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental"], created: [] });
 
     render(
       <AttachmentList
@@ -390,6 +390,81 @@ describe("AttachmentList", () => {
       expect(addIcsEventsToAccount).toHaveBeenCalledWith("acc-1", expect.stringContaining("SUMMARY:Dental"));
     });
     expect(useToastStore.getState().currentToast?.message).toBe("Added “Dental” to your calendar.");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    useToastStore.getState().dismissToast();
+  });
+
+  it("asks Yes, No, or Maybe after creating an event and leaves it unchanged when dismissed", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    mockFetchAttachment.mockResolvedValue({ data: btoa("BEGIN:VCALENDAR"), size: 10 });
+    const created: ImportedCalendarEvent = {
+      calendarId: "local", calendarRemoteId: "primary", remoteEventId: "remote-1", etag: null,
+      uid: "appt-1", summary: "Dental appointment", organizerEmail: "clinic@example.com",
+      startTime: 1, endTime: 2, isAllDay: false, accountEmail: "me@example.com", accountDisplayName: "Me",
+    };
+    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental appointment"], created: [created] });
+
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar" })]}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add appointment.ics to calendar" }));
+    expect(await screen.findByRole("dialog", { name: "Are you going?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(setImportedEventResponse).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("saves Yes and toasts when the response fails", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    mockFetchAttachment.mockResolvedValue({ data: btoa("BEGIN:VCALENDAR"), size: 10 });
+    const created: ImportedCalendarEvent = {
+      calendarId: "local", calendarRemoteId: "primary", remoteEventId: "remote-1", etag: null,
+      uid: "appt-1", summary: "Dental appointment", organizerEmail: null,
+      startTime: 1, endTime: 2, isAllDay: false, accountEmail: "me@example.com", accountDisplayName: null,
+    };
+    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental appointment"], created: [created] });
+    vi.mocked(setImportedEventResponse).mockResolvedValueOnce({ organizerNotified: false });
+
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar" })]}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add appointment.ics to calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(useToastStore.getState().currentToast?.message).toBe("Saved Yes."));
+    expect(setImportedEventResponse).toHaveBeenCalledWith("acc-1", created, "accepted");
+    useToastStore.getState().dismissToast();
+  });
+
+  it("toasts when saving the response fails and keeps the prompt open", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    mockFetchAttachment.mockResolvedValue({ data: btoa("BEGIN:VCALENDAR"), size: 10 });
+    const created: ImportedCalendarEvent = {
+      calendarId: "local", calendarRemoteId: "primary", remoteEventId: "remote-1", etag: null,
+      uid: "appt-1", summary: "Dental appointment", organizerEmail: null,
+      startTime: 1, endTime: 2, isAllDay: false, accountEmail: "me@example.com", accountDisplayName: null,
+    };
+    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental appointment"], created: [created] });
+    vi.mocked(setImportedEventResponse).mockRejectedValue(new Error("Calendar rejected the response."));
+
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar" })]}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add appointment.ics to calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "No" }));
+    await waitFor(() => expect(useToastStore.getState().currentToast?.message).toBe("Calendar rejected the response."));
+    expect(screen.getByRole("dialog", { name: "Are you going?" })).toBeInTheDocument();
     useToastStore.getState().dismissToast();
   });
 });

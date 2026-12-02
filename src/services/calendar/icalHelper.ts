@@ -43,7 +43,9 @@ export function generateVEvent(event: CreateEventInput | UpdateEventInput, uid?:
       lines.push(`ORGANIZER:mailto:${event.organizerEmail}`);
     }
     for (const attendee of event.attendees) {
-      lines.push(`ATTENDEE;RSVP=TRUE:mailto:${attendee.email}`);
+      const part = attendee.responseStatus ? `;PARTSTAT=${partStatToken(attendee.responseStatus)}` : "";
+      const name = attendee.displayName ? `;CN=${escapeICalText(attendee.displayName)}` : "";
+      lines.push(`ATTENDEE${part}${name};RSVP=TRUE:mailto:${attendee.email}`);
     }
   }
 
@@ -51,6 +53,17 @@ export function generateVEvent(event: CreateEventInput | UpdateEventInput, uid?:
   lines.push("END:VCALENDAR");
 
   return lines.join("\r\n");
+}
+
+function partStatToken(status: string): string {
+  switch (status) {
+    case "accepted": return "ACCEPTED";
+    case "declined": return "DECLINED";
+    case "tentative": return "TENTATIVE";
+    case "needsAction":
+    case "needs-action": return "NEEDS-ACTION";
+    default: return status.toUpperCase();
+  }
 }
 
 /**

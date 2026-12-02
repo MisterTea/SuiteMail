@@ -47,6 +47,25 @@ describe("EWS calendars", () => {
     }));
   });
 
+  it("asks Exchange to accept and notify the organizer", async () => {
+    vi.mocked(platformInvoke).mockResolvedValue({ organizerNotified: true, event: null });
+    const result = await provider.setAttendance("cal", "event-1", {
+      email: "me@example.com",
+      response: "accepted",
+      uid: "appt-1",
+      summary: "Visit",
+      organizerEmail: "clinic@example.com",
+      startTime: "2026-12-15T17:00:00Z",
+      endTime: "2026-12-15T18:00:00Z",
+      notifyOrganizer: true,
+    });
+    expect(platformInvoke).toHaveBeenCalledWith("ews_calendar", expect.objectContaining({
+      operation: "respond", eventId: "event-1", response: "accepted", notifyOrganizer: true,
+    }));
+    expect(result.organizerNotified).toBe(true);
+    expect(result.event.attendeesJson).toContain("accepted");
+  });
+
   it("forwards the iCalendar UID with the created appointment", async () => {
     await provider.createEvent("cal", {
       summary: "Dental appointment",

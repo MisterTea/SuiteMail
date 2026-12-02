@@ -338,6 +338,12 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                         args.get("etag").and_then(|v| v.as_str())).await?;
                     Ok(Value::Null)
                 }
+                "respond" => ews::calendar::respond(
+                    &token, &anchor, &str_arg(&args, "eventId")?,
+                    args.get("etag").and_then(|v| v.as_str()),
+                    &str_arg(&args, "response")?,
+                    args.get("notifyOrganizer").and_then(|v| v.as_bool()).unwrap_or(false),
+                ).await,
                 _ => Err("Unknown EWS calendar operation.".into()),
             }
         }
