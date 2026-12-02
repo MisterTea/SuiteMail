@@ -96,34 +96,92 @@ export function generateVEventReply(input: EventReplyInput): string {
   return lines.join("\r\n");
 }
 
+interface WallTime {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+interface ZoneObservance {
+  offsetTo: number;
+  offsetFrom: number;
+  start: WallTime | null;
+  rrule: string | null;
+}
+
+interface TimedValue {
+  raw: string;
+  tzid: string | null;
+  utc: boolean;
+  dateOnly: boolean;
+}
+
+/**
+ * Parse every VEVENT in an iCalendar document.
+ * Time zones come from an IANA TZID, a Windows timezone name, or the file's VTIMEZONE rules.
+ */
+export function parseICalendar(icalData: string): CalendarEventData[] {
+  const lines = unfoldLines(icalData);
+  const zones = indexTimeZones(extractBlocks(lines, "VTIMEZONE"));
+  const events = extractBlocks(lines, "VEVENT");
+  const blocks = events.length > 0 ? events : [lines];
+  return blocks.map((block) => parseEventBlock(block, zones));
+}
+
 /**
  * Parse a VEVENT from iCalendar data into CalendarEventData.
+ * When the text contains several events, this returns the first one.
  */
 export function parseVEvent(icalData: string, href?: string): CalendarEventData {
-  const lines = unfoldLines(icalData);
+  const event = parseICalendar(icalData)[0] ?? blankEvent();
+  return {
+    ...event,
+    remoteEventId: href ?? event.uid ?? crypto.randomUUID(),
+    icalData,
+  };
+}
 
+function blankEvent(): CalendarEventData {
+  return {
+    remoteEventId: crypto.randomUUID(),
+    uid: null,
+    etag: null,
+    summary: null,
+    description: null,
+    location: null,
+    startTime: 0,
+    endTime: 3600,
+    isAllDay: false,
+    status: "confirmed",
+    organizerEmail: null,
+    attendeesJson: null,
+    htmlLink: null,
+    icalData: null,
+  };
+}
+
+function parseEventBlock(lines: string[], zones: Map<string, ZoneObservance[]>): CalendarEventData {
   let uid: string | null = null;
   let summary: string | null = null;
   let description: string | null = null;
   let location: string | null = null;
-  let dtstart: string | null = null;
-  let dtend: string | null = null;
+  let start: TimedValue | null = null;
+  let end: TimedValue | null = null;
   let status = "confirmed";
   let organizerEmail: string | null = null;
-  let isAllDay = false;
   const attendees: { email: string; displayName?: string; responseStatus?: string }[] = [];
 
   for (const line of lines) {
-    const [nameWithParams, ...valueParts] = line.split(":");
-    if (!nameWithParams) continue;
-    const value = valueParts.join(":");
-    const nameParts = nameWithParams.split(";");
-    const propName = nameParts[0]!.toUpperCase();
-    const params = nameParts.slice(1).join(";").toUpperCase();
+    const parsed = splitProperty(line);
+    if (!parsed) continue;
+    const { name, value, params } = parsed;
 
-    switch (propName) {
+    switch (name) {
       case "UID":
-        uid = value;
+        uid = value.trim();
         break;
       case "SUMMARY":
         summary = unescapeICalText(value);
@@ -135,31 +193,28 @@ export function parseVEvent(icalData: string, href?: string): CalendarEventData 
         location = unescapeICalText(value);
         break;
       case "DTSTART":
-        dtstart = value;
-        if (params.includes("VALUE=DATE") && !params.includes("VALUE=DATE-TIME")) {
-          isAllDay = true;
-        }
+        start = readTimedValue(value, params);
         break;
       case "DTEND":
-        dtend = value;
+        end = readTimedValue(value, params);
         break;
       case "STATUS":
-        status = value.toLowerCase();
+        status = value.trim().toLowerCase();
         break;
       case "ORGANIZER": {
         const mailto = value.match(/mailto:(.+)/i);
-        if (mailto) organizerEmail = mailto[1]!;
+        if (mailto) organizerEmail = mailto[1]!.trim();
         break;
       }
       case "ATTENDEE": {
         const attendeeMailto = value.match(/mailto:(.+)/i);
         if (attendeeMailto) {
-          const cnMatch = nameWithParams.match(/CN=([^;]+)/i);
-          const statusMatch = nameWithParams.match(/PARTSTAT=([^;]+)/i);
+          const cn = params.get("CN");
+          const partstat = params.get("PARTSTAT");
           attendees.push({
-            email: attendeeMailto[1]!,
-            displayName: cnMatch?.[1]?.replace(/^"(.*)"$/, "$1"),
-            responseStatus: statusMatch?.[1]?.toLowerCase(),
+            email: attendeeMailto[1]!.trim(),
+            displayName: cn?.replace(/^"(.*)"$/, "$1"),
+            responseStatus: partstat?.toLowerCase(),
           });
         }
         break;
@@ -167,11 +222,12 @@ export function parseVEvent(icalData: string, href?: string): CalendarEventData 
     }
   }
 
-  const startTime = dtstart ? parseICalDateTime(dtstart, isAllDay) : 0;
-  const endTime = dtend ? parseICalDateTime(dtend, isAllDay) : startTime + 3600;
+  const isAllDay = start?.dateOnly === true;
+  const startTime = start ? wallToUnix(start, isAllDay, zones) : 0;
+  const endTime = end ? wallToUnix(end, isAllDay, zones) : startTime + 3600;
 
   return {
-    remoteEventId: href ?? uid ?? crypto.randomUUID(),
+    remoteEventId: uid ?? crypto.randomUUID(),
     uid,
     etag: null,
     summary,
@@ -184,8 +240,263 @@ export function parseVEvent(icalData: string, href?: string): CalendarEventData 
     organizerEmail,
     attendeesJson: attendees.length > 0 ? JSON.stringify(attendees) : null,
     htmlLink: null,
-    icalData,
+    icalData: lines.join("\r\n"),
   };
+}
+
+function splitProperty(line: string): { name: string; value: string; params: Map<string, string> } | null {
+  const colon = line.indexOf(":");
+  if (colon <= 0) return null;
+  const rawName = line.slice(0, colon);
+  const value = line.slice(colon + 1);
+  const [namePart, ...paramParts] = rawName.split(";");
+  if (!namePart) return null;
+  const params = new Map<string, string>();
+  for (const part of paramParts) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim().toUpperCase();
+    let paramValue = part.slice(eq + 1).trim();
+    if (paramValue.startsWith('"') && paramValue.endsWith('"') && paramValue.length >= 2) {
+      paramValue = paramValue.slice(1, -1);
+    }
+    params.set(key, paramValue);
+  }
+  return { name: namePart.toUpperCase(), value, params };
+}
+
+function readTimedValue(value: string, params: Map<string, string>): TimedValue {
+  const valueType = (params.get("VALUE") ?? "").toUpperCase();
+  const dateOnly = valueType === "DATE" || /^\d{8}$/.test(value.trim());
+  return {
+    raw: value.trim(),
+    tzid: params.get("TZID") ?? null,
+    utc: value.trim().endsWith("Z"),
+    dateOnly,
+  };
+}
+
+function extractBlocks(lines: string[], component: string): string[][] {
+  const blocks: string[][] = [];
+  let buf: string[] | null = null;
+  let depth = 0;
+  for (const line of lines) {
+    const begin = /^BEGIN:(.*)$/i.exec(line);
+    const end = /^END:(.*)$/i.exec(line);
+    if (begin) {
+      const name = begin[1]!.trim().toUpperCase();
+      if (buf) {
+        depth += 1;
+        buf.push(line);
+      } else if (name === component) {
+        buf = [line];
+        depth = 1;
+      }
+    } else if (end && buf) {
+      buf.push(line);
+      depth -= 1;
+      if (depth === 0) {
+        blocks.push(buf);
+        buf = null;
+      }
+    } else if (buf) {
+      buf.push(line);
+    }
+  }
+  return blocks;
+}
+
+function indexTimeZones(blocks: string[][]): Map<string, ZoneObservance[]> {
+  const zones = new Map<string, ZoneObservance[]>();
+  for (const block of blocks) {
+    let tzid = "";
+    const observances: ZoneObservance[] = [];
+    let current: Partial<ZoneObservance> | null = null;
+    const push = () => {
+      if (!current) return;
+      observances.push({
+        offsetTo: current.offsetTo ?? 0,
+        offsetFrom: current.offsetFrom ?? current.offsetTo ?? 0,
+        start: current.start ?? null,
+        rrule: current.rrule ?? null,
+      });
+      current = null;
+    };
+    for (const line of block) {
+      const upper = line.toUpperCase();
+      if (upper.startsWith("BEGIN:STANDARD") || upper.startsWith("BEGIN:DAYLIGHT")) {
+        push();
+        current = {};
+        continue;
+      }
+      if (upper.startsWith("END:STANDARD") || upper.startsWith("END:DAYLIGHT")) {
+        push();
+        continue;
+      }
+      const parsed = splitProperty(line);
+      if (!parsed) continue;
+      if (parsed.name === "TZID" && !current) tzid = parsed.value.trim();
+      if (!current) continue;
+      if (parsed.name === "TZOFFSETTO") current.offsetTo = parseUtcOffset(parsed.value) ?? 0;
+      if (parsed.name === "TZOFFSETFROM") current.offsetFrom = parseUtcOffset(parsed.value) ?? current.offsetTo ?? 0;
+      if (parsed.name === "DTSTART") current.start = parseWall(parsed.value);
+      if (parsed.name === "RRULE") current.rrule = parsed.value.trim();
+    }
+    push();
+    if (tzid) zones.set(tzid, observances);
+  }
+  return zones;
+}
+
+function parseUtcOffset(value: string): number | null {
+  const match = /^([+-])(\d{2})(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const sign = match[1] === "-" ? -1 : 1;
+  return sign * (Number(match[2]) * 60 + Number(match[3]));
+}
+
+function parseWall(value: string): WallTime | null {
+  const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2}))?/.exec(value.trim());
+  if (!match) return null;
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour: match[4] ? Number(match[4]) : 0,
+    minute: match[5] ? Number(match[5]) : 0,
+    second: match[6] ? Number(match[6]) : 0,
+  };
+}
+
+function wallToUnix(value: TimedValue, isAllDay: boolean, zones: Map<string, ZoneObservance[]>): number {
+  const wall = parseWall(value.raw);
+  if (!wall) return 0;
+  if (isAllDay || value.dateOnly) {
+    return Math.floor(new Date(wall.year, wall.month - 1, wall.day).getTime() / 1000);
+  }
+  if (value.utc) return Math.floor(Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) / 1000);
+  const iana = value.tzid ? resolveIana(value.tzid) : null;
+  if (iana) return ianaWallToUnix(wall, iana);
+  if (value.tzid && zones.has(value.tzid)) return zonedWallToUnix(wall, zones.get(value.tzid)!);
+  return Math.floor(new Date(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second).getTime() / 1000);
+}
+
+const WINDOWS_TIME_ZONES: Record<string, string> = {
+  "central standard time": "America/Chicago",
+  "eastern standard time": "America/New_York",
+  "pacific standard time": "America/Los_Angeles",
+  "mountain standard time": "America/Denver",
+  "us mountain standard time": "America/Phoenix",
+  "gmt standard time": "Europe/London",
+  "utc": "UTC",
+  "greenwich standard time": "Atlantic/Reykjavik",
+};
+
+function resolveIana(tzid: string): string | null {
+  const named = WINDOWS_TIME_ZONES[tzid.trim().toLowerCase()] ?? tzid.trim();
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: named });
+    return named;
+  } catch {
+    return null;
+  }
+}
+
+function ianaWallToUnix(wall: WallTime, timeZone: string): number {
+  const utcGuess = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+  let utc = utcGuess - timeZoneOffsetMs(new Date(utcGuess), timeZone);
+  const corrected = timeZoneOffsetMs(new Date(utc), timeZone);
+  utc = utcGuess - corrected;
+  return Math.floor(utc / 1000);
+}
+
+function timeZoneOffsetMs(instant: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(instant);
+  const map: Record<string, string> = {};
+  for (const part of parts) map[part.type] = part.value;
+  const hour = Number(map.hour) === 24 ? 0 : Number(map.hour);
+  const asUtc = Date.UTC(Number(map.year), Number(map.month) - 1, Number(map.day), hour, Number(map.minute), Number(map.second));
+  return asUtc - instant.getTime();
+}
+
+function zonedWallToUnix(wall: WallTime, observances: ZoneObservance[]): number {
+  const offset = offsetForWall(wall, observances);
+  return Math.floor((Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - offset * 60_000) / 1000);
+}
+
+function offsetForWall(wall: WallTime, observances: ZoneObservance[]): number {
+  if (observances.length === 0) return 0;
+  if (observances.length === 1 && !observances[0]!.rrule) return observances[0]!.offsetTo;
+  const transitions: { utcMs: number; offsetTo: number }[] = [];
+  for (const year of [wall.year - 1, wall.year, wall.year + 1]) {
+    for (const observance of observances) {
+      const onset = onsetInYear(observance, year);
+      if (!onset) continue;
+      const utcMs = Date.UTC(onset.year, onset.month - 1, onset.day, onset.hour, onset.minute, onset.second) - observance.offsetFrom * 60_000;
+      transitions.push({ utcMs, offsetTo: observance.offsetTo });
+    }
+  }
+  transitions.sort((a, b) => a.utcMs - b.utcMs);
+  let offset = observances[0]!.offsetTo;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const utc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - offset * 60_000;
+    let chosen = offset;
+    for (const transition of transitions) {
+      if (transition.utcMs <= utc) chosen = transition.offsetTo;
+    }
+    if (chosen === offset) break;
+    offset = chosen;
+  }
+  return offset;
+}
+
+const WEEKDAYS: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+
+function onsetInYear(observance: ZoneObservance, year: number): WallTime | null {
+  if (!observance.start) return null;
+  if (!observance.rrule) {
+    return observance.start.year === year ? observance.start : null;
+  }
+  const rule = new Map<string, string>();
+  for (const part of observance.rrule.split(";")) {
+    const [key, value] = part.split("=");
+    if (key && value) rule.set(key.toUpperCase(), value.toUpperCase());
+  }
+  if (rule.get("FREQ") !== "YEARLY") return observance.start.year === year ? observance.start : null;
+  const month = Number(rule.get("BYMONTH") ?? observance.start.month);
+  const byday = rule.get("BYDAY");
+  let day = observance.start.day;
+  if (byday) {
+    const match = /^([+-]?\d)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(byday);
+    if (!match) return null;
+    const nth = match[1] ? Number(match[1]) : 1;
+    const weekday = WEEKDAYS[match[2]!]!;
+    const resolved = nthWeekday(year, month, nth, weekday);
+    if (!resolved) return null;
+    day = resolved;
+  }
+  return { year, month, day, hour: observance.start.hour, minute: observance.start.minute, second: observance.start.second };
+}
+
+function nthWeekday(year: number, month: number, nth: number, weekday: number): number | null {
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (nth > 0) {
+    const firstWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const day = 1 + ((weekday - firstWeekday + 7) % 7) + (nth - 1) * 7;
+    return day > daysInMonth ? null : day;
+  }
+  const lastWeekday = new Date(Date.UTC(year, month - 1, daysInMonth)).getUTCDay();
+  const day = daysInMonth - ((lastWeekday - weekday + 7) % 7) + (nth + 1) * 7;
+  return day < 1 ? null : day;
 }
 
 /** Unfold continuation lines (RFC 5545 §3.1) */
@@ -219,30 +530,4 @@ function unescapeICalText(text: string): string {
     .replace(/\\,/g, ",")
     .replace(/\\;/g, ";")
     .replace(/\\\\/g, "\\");
-}
-
-function parseICalDateTime(value: string, isAllDay: boolean): number {
-  if (isAllDay) {
-    // Format: YYYYMMDD
-    const y = parseInt(value.substring(0, 4), 10);
-    const m = parseInt(value.substring(4, 6), 10) - 1;
-    const d = parseInt(value.substring(6, 8), 10);
-    return Math.floor(new Date(y, m, d).getTime() / 1000);
-  }
-
-  // Format: YYYYMMDDTHHMMSS or YYYYMMDDTHHMMSSZ
-  const isUTC = value.endsWith("Z");
-  const cleaned = value.replace("Z", "");
-  const y = parseInt(cleaned.substring(0, 4), 10);
-  const m = parseInt(cleaned.substring(4, 6), 10) - 1;
-  const d = parseInt(cleaned.substring(6, 8), 10);
-  const h = parseInt(cleaned.substring(9, 11), 10);
-  const min = parseInt(cleaned.substring(11, 13), 10);
-  const s = parseInt(cleaned.substring(13, 15), 10) || 0;
-
-  const date = isUTC
-    ? new Date(Date.UTC(y, m, d, h, min, s))
-    : new Date(y, m, d, h, min, s);
-
-  return Math.floor(date.getTime() / 1000);
 }

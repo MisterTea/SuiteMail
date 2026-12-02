@@ -116,6 +116,16 @@ export async function removeMissingEventsInRange(
   );
 }
 
+export async function findCalendarEventByUid(
+  accountId: string,
+  uid: string,
+): Promise<DbCalendarEvent | null> {
+  return selectFirstBy<DbCalendarEvent>(
+    "SELECT * FROM calendar_events WHERE account_id = $1 AND uid = $2 LIMIT 1",
+    [accountId, uid],
+  );
+}
+
 export async function getEventByRemoteId(
   calendarId: string,
   remoteEventId: string,

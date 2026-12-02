@@ -1,12 +1,13 @@
 import type { DAVClient, DAVCalendar, DAVObject } from "tsdav";
-import type {
-  CalendarProvider,
-  CalendarProviderType,
-  CalendarInfo,
-  CalendarEventData,
-  CalendarSyncResult,
-  CreateEventInput,
-  UpdateEventInput,
+import {
+  CalendarEventAlreadyExists,
+  type CalendarProvider,
+  type CalendarProviderType,
+  type CalendarInfo,
+  type CalendarEventData,
+  type CalendarSyncResult,
+  type CreateEventInput,
+  type UpdateEventInput,
 } from "./types";
 import { generateVEvent, parseVEvent } from "./icalHelper";
 import { getAccount } from "@/services/db/accounts";
@@ -103,16 +104,19 @@ export class CalDAVProvider implements CalendarProvider {
       const account = await getAccount(this.accountId);
       event = { ...event, organizerEmail: account?.email };
     }
-    const uid = crypto.randomUUID();
+    const uid = event.uid?.trim() || crypto.randomUUID();
     const icalData = generateVEvent(event, uid);
-    const filename = `${uid}.ics`;
+    const filename = `${uid.replace(/[^A-Za-z0-9._@-]+/g, "_")}.ics`;
 
     const response = await client.createCalendarObject({
       calendar: { url: calendarRemoteId } as DAVCalendar,
       filename,
       iCalString: icalData,
     });
-    if (!response.ok) throw new Error(`Calendar could not create the event (${response.status}).`);
+    if (!response.ok) {
+      if (response.status === 409 || response.status === 412) throw new CalendarEventAlreadyExists();
+      throw new Error(`Calendar could not create the event (${response.status}).`);
+    }
 
     const parsed = parseVEvent(icalData, `${calendarRemoteId}${filename}`);
     return parsed;

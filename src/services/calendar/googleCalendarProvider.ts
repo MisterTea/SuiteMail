@@ -1,11 +1,12 @@
-import type {
-  CalendarProvider,
-  CalendarProviderType,
-  CalendarInfo,
-  CalendarEventData,
-  CalendarSyncResult,
-  CreateEventInput,
-  UpdateEventInput,
+import {
+  CalendarEventAlreadyExists,
+  type CalendarProvider,
+  type CalendarProviderType,
+  type CalendarInfo,
+  type CalendarEventData,
+  type CalendarSyncResult,
+  type CreateEventInput,
+  type UpdateEventInput,
 } from "./types";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { GmailApiError, type GmailClient } from "@/services/gmail/client";
@@ -116,12 +117,27 @@ export class GoogleCalendarProvider implements CalendarProvider {
     if (event.attendees) {
       body.attendees = event.attendees;
     }
+    if (event.uid) body.iCalUID = event.uid;
 
-    const created = await client.request<GoogleCalendarEvent>(url, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    return mapGoogleEvent(created);
+    try {
+      const created = await client.request<GoogleCalendarEvent>(url, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      return mapGoogleEvent(created);
+    } catch (err) {
+      if (!(event.uid && err instanceof GmailApiError && err.status === 409)) throw err;
+      try {
+        const existing = await client.request<GoogleEventListResponse>(
+          `${CALENDAR_API_BASE}/calendars/${encodedId}/events?iCalUID=${encodeURIComponent(event.uid)}`,
+        );
+        const match = existing.items?.find((item) => item.status !== "cancelled") ?? existing.items?.[0];
+        if (match?.start) throw new CalendarEventAlreadyExists(mapGoogleEvent(match));
+      } catch (lookupErr) {
+        if (lookupErr instanceof CalendarEventAlreadyExists) throw lookupErr;
+      }
+      throw new CalendarEventAlreadyExists();
+    }
   }
 
   async updateEvent(calendarRemoteId: string, remoteEventId: string, event: UpdateEventInput): Promise<CalendarEventData> {

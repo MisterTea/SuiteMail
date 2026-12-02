@@ -69,6 +69,28 @@ fn event(node: &Node) -> Result<Value, String> {
     }))
 }
 
+/// CalendarItem body for CreateItem. A supplied UID is the iCalendar UID so a
+/// later import of the same file refers to the same Exchange appointment.
+fn calendar_item_xml(input: &Value) -> Result<String, String> {
+    let mut xml = fields(input)?.into_iter().map(|(_, xml)| xml).collect::<String>();
+    if let Some(uid) = input.get("uid").and_then(|value| value.as_str()).filter(|uid| !uid.is_empty()) {
+        xml.push_str(&format!("<t:UID>{}</t:UID>", xml_escape(uid)));
+    }
+    if let Some(attendees) = input.get("attendees") {
+        let attendees = attendees.as_array().ok_or("Invalid attendees.")?;
+        if !attendees.is_empty() {
+            xml.push_str("<t:RequiredAttendees>");
+            for attendee in attendees {
+                let email = attendee["email"].as_str().ok_or("Invalid attendee email.")?;
+                xml.push_str(&format!("<t:Attendee><t:Mailbox><t:EmailAddress>{}</t:EmailAddress></t:Mailbox></t:Attendee>", xml_escape(email)));
+            }
+            xml.push_str("</t:RequiredAttendees>");
+        }
+    }
+    xml.push_str("<t:StartTimeZone Id=\"UTC\"/><t:EndTimeZone Id=\"UTC\"/>");
+    Ok(xml)
+}
+
 fn folder_ref(id: &str) -> Result<String, String> {
     Ok(format!("<t:FolderId Id=\"{}\"/>", xml_escape(&assert_id(id, "Calendar ID")?)))
 }
@@ -182,19 +204,7 @@ pub async fn save(token: &str, anchor: &str, calendar_id: &str, id: Option<&str>
             if input[key].as_str().is_none() { return Err(format!("Missing calendar {key}.")); }
         }
         let folder = folder_ref(calendar_id)?;
-        let mut xml = fields.into_iter().map(|(_, xml)| xml).collect::<String>();
-        if let Some(attendees) = input.get("attendees") {
-            let attendees = attendees.as_array().ok_or("Invalid attendees.")?;
-            if !attendees.is_empty() {
-                xml.push_str("<t:RequiredAttendees>");
-                for attendee in attendees {
-                    let email = attendee["email"].as_str().ok_or("Invalid attendee email.")?;
-                    xml.push_str(&format!("<t:Attendee><t:Mailbox><t:EmailAddress>{}</t:EmailAddress></t:Mailbox></t:Attendee>", xml_escape(email)));
-                }
-                xml.push_str("</t:RequiredAttendees>");
-            }
-        }
-        xml.push_str("<t:StartTimeZone Id=\"UTC\"/><t:EndTimeZone Id=\"UTC\"/>");
+        let xml = calendar_item_xml(input)?;
         ("CreateItem", format!("<m:CreateItem SendMeetingInvitations=\"SendToAllAndSaveCopy\"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:CalendarItem>{xml}</t:CalendarItem></m:Items></m:CreateItem>"))
     };
     let root = ews_call(token, anchor, action, body).await?;
@@ -244,6 +254,24 @@ mod tests {
         let attendees: Value = serde_json::from_str(mapped["attendeesJson"].as_str().unwrap()).unwrap();
         assert_eq!(attendees[0]["responseStatus"], "accepted");
         assert_eq!(mapped["organizerEmail"], "organizer@example.com");
+    }
+
+    #[test]
+    fn create_item_keeps_and_escapes_ics_uid() {
+        let xml = calendar_item_xml(&json!({
+            "summary": "Visit",
+            "startTime": "2026-12-15T17:00:00Z",
+            "endTime": "2026-12-15T18:00:00Z",
+            "uid": "appt-1@clinic.example",
+        })).unwrap();
+        assert!(xml.contains("<t:UID>appt-1@clinic.example</t:UID>"));
+        let escaped = calendar_item_xml(&json!({
+            "summary": "Visit",
+            "startTime": "2026-12-15T17:00:00Z",
+            "endTime": "2026-12-15T18:00:00Z",
+            "uid": "a<b>&c",
+        })).unwrap();
+        assert!(escaped.contains("<t:UID>a&lt;b&gt;&amp;c</t:UID>"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { GoogleCalendarProvider } from "./googleCalendarProvider";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { GmailApiError } from "@/services/gmail/client";
+import { CalendarEventAlreadyExists } from "./types";
 
 vi.mock("@/services/gmail/tokenManager", () => ({
   getGmailClient: vi.fn(),
@@ -229,6 +230,33 @@ describe("GoogleCalendarProvider", () => {
       const body = JSON.parse(mockClient.request.mock.calls[0][1].body as string);
       expect(body.attendees).toEqual([{ email: "bob@example.com" }]);
       expect(mockClient.request.mock.calls[0][0]).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events?sendUpdates=all`);
+    });
+
+    it("sends the iCalendar UID and reports an existing event instead of duplicating it", async () => {
+      mockClient.request
+        .mockRejectedValueOnce(new GmailApiError(409, "duplicate"))
+        .mockResolvedValueOnce({
+          items: [{
+            id: "existing-evt",
+            iCalUID: "appt-1@clinic.example",
+            summary: "Dental appointment",
+            start: { dateTime: "2026-12-15T17:00:00Z" },
+            end: { dateTime: "2026-12-15T18:00:00Z" },
+          }],
+        });
+
+      const error = await provider.createEvent("cal-1", {
+        summary: "Dental appointment",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        uid: "appt-1@clinic.example",
+      }).catch((err: unknown) => err);
+
+      const body = JSON.parse(mockClient.request.mock.calls[0][1].body as string);
+      expect(body.iCalUID).toBe("appt-1@clinic.example");
+      expect(error).toBeInstanceOf(CalendarEventAlreadyExists);
+      expect((error as CalendarEventAlreadyExists).event?.remoteEventId).toBe("existing-evt");
+      expect(mockClient.request.mock.calls[1][0]).toContain("iCalUID=appt-1%40clinic.example");
     });
   });
 

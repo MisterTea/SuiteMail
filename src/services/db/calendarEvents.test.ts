@@ -15,6 +15,7 @@ import {
   getCalendarEventsInRange,
   getCalendarEventsInRangeMulti,
   deleteEventsForCalendar,
+  findCalendarEventByUid,
   getEventByRemoteId,
   deleteEventByRemoteId,
   deleteCalendarEvent,
@@ -176,6 +177,19 @@ describe("calendarEvents service", () => {
       expect(params[6]).toBe(3000);
       expect(params[7]).toBe(4000);
       expect(params[9]).toBe("tentative");
+    });
+  });
+
+  describe("findCalendarEventByUid", () => {
+    it("looks up an event by account and iCalendar UID", async () => {
+      const event = makeEvent({ uid: "appt-1@clinic.example" });
+      vi.mocked(selectFirstBy).mockResolvedValueOnce(event);
+
+      await expect(findCalendarEventByUid("acc-1", "appt-1@clinic.example")).resolves.toBe(event);
+      expect(selectFirstBy).toHaveBeenCalledWith(
+        "SELECT * FROM calendar_events WHERE account_id = $1 AND uid = $2 LIMIT 1",
+        ["acc-1", "appt-1@clinic.example"],
+      );
     });
   });
 

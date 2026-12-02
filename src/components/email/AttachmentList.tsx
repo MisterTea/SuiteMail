@@ -4,8 +4,16 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { platformSaveFile } from "@/platform";
 import { getAttachmentsForMessage, type DbAttachment } from "@/services/db/attachments";
 import { getEmailProvider } from "@/services/email/providerFactory";
+import { hasCalendarSupport } from "@/services/calendar/providerFactory";
+import {
+  addIcsEventsToAccount,
+  addToCalendarActionState,
+  CALENDAR_UNAVAILABLE_REASON,
+  isCalendarAttachment,
+} from "@/services/calendar/icsImport";
+import { useToastStore } from "@/stores/toastStore";
 import { Modal } from "@/components/ui/Modal";
-import { Download, Eye, Paperclip } from "lucide-react";
+import { CalendarPlus, Download, Eye, Paperclip } from "lucide-react";
 import { formatFileSize, isImage, isPdf, isText, canPreview, getFileTypeMeta } from "@/utils/fileTypeHelpers";
 import { FileTypeIcon } from "@/components/attachments/FileTypeIcon";
 
@@ -32,6 +40,9 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<DbAttachment | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [calendarSupported, setCalendarSupported] = useState<boolean | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const addingRef = useRef<string | null>(null);
 
   // Filter out CID images rendered in the email body and true inline parts, then dedup
   const fileAttachments = dedup(attachments.filter((a) => {
@@ -45,6 +56,49 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
   const totalSize = useMemo(() => {
     return fileAttachments.reduce((sum, a) => sum + (a.size ?? 0), 0);
   }, [fileAttachments]);
+
+  const hasCalendarFile = fileAttachments.some((att) => isCalendarAttachment(att.filename, att.mime_type));
+
+  useEffect(() => {
+    if (!hasCalendarFile) return;
+    let cancelled = false;
+    setCalendarSupported(null);
+    hasCalendarSupport(accountId).then(
+      (supported) => { if (!cancelled) setCalendarSupported(supported); },
+      () => { if (!cancelled) setCalendarSupported(false); },
+    );
+    return () => { cancelled = true; };
+  }, [accountId, hasCalendarFile]);
+
+  const handleAddToCalendar = useCallback(async (att: DbAttachment, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const state = addToCalendarActionState({
+      filename: att.filename,
+      mimeType: att.mime_type,
+      calendarSupported,
+    });
+    if (state === "disabled") {
+      useToastStore.getState().showToast({ message: CALENDAR_UNAVAILABLE_REASON });
+      return;
+    }
+    if (state !== "enabled" || addingRef.current === att.id) return;
+    addingRef.current = att.id;
+    setAddingId(att.id);
+    setDownloadError(null);
+    try {
+      const bytes = await readAttachmentBytes({ ...att, account_id: accountId, message_id: messageId });
+      if (!bytes) throw new Error("Couldn’t read this calendar file.");
+      const result = await addIcsEventsToAccount(accountId, new TextDecoder().decode(bytes));
+      useToastStore.getState().showToast({ message: calendarAddedMessage(result) });
+    } catch (err) {
+      useToastStore.getState().showToast({
+        message: err instanceof Error && err.message ? err.message : "Couldn’t add this event to your calendar.",
+      });
+    } finally {
+      addingRef.current = null;
+      setAddingId(null);
+    }
+  }, [accountId, messageId, calendarSupported]);
 
   const handleDownloadAttachment = useCallback(async (att: DbAttachment, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -196,6 +250,13 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
                   >
                     <Download size={14} />{android && <span>{downloadingId === att.id ? "Downloading…" : "Download"}</span>}
                   </button>
+                  <AddToCalendarButton
+                    attachment={att}
+                    android={android}
+                    calendarSupported={calendarSupported}
+                    adding={addingId === att.id}
+                    onAdd={handleAddToCalendar}
+                  />
                 </div>
               </div>
             );
@@ -213,6 +274,57 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
       )}
     </>
   );
+}
+
+function AddToCalendarButton({
+  attachment,
+  android,
+  calendarSupported,
+  adding,
+  onAdd,
+}: {
+  attachment: DbAttachment;
+  android: boolean;
+  calendarSupported: boolean | null;
+  adding: boolean;
+  onAdd: (attachment: DbAttachment, event?: React.MouseEvent) => void;
+}) {
+  const state = addToCalendarActionState({
+    filename: attachment.filename,
+    mimeType: attachment.mime_type,
+    calendarSupported,
+  });
+  if (state === "hidden" || state === "pending") return null;
+  const unavailable = state === "disabled";
+  const label = adding ? "Adding…" : "Add to calendar";
+  return (
+    <button
+      style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+      type="button"
+      aria-disabled={unavailable || adding}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => onAdd(attachment, event)}
+      className={`min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 rounded-lg sm:rounded-md text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary active:scale-90 transition-all flex items-center justify-center gap-1 touch-manipulation ${unavailable ? "opacity-60" : ""}`}
+      title={unavailable ? CALENDAR_UNAVAILABLE_REASON : "Add to calendar"}
+      aria-label={unavailable
+        ? `Add to calendar unavailable. ${CALENDAR_UNAVAILABLE_REASON}`
+        : `Add ${attachment.filename ?? "calendar file"} to calendar`}
+    >
+      <CalendarPlus size={14} />{android && <span>{label}</span>}
+    </button>
+  );
+}
+
+function calendarAddedMessage(result: { added: number; skipped: number; summaries: string[] }): string {
+  if (result.added === 0 && result.skipped > 0) {
+    return result.skipped === 1 ? "Already on your calendar." : "These events are already on your calendar.";
+  }
+  const title = result.summaries[0];
+  const addedText = result.added === 1
+    ? `Added “${title ?? "event"}” to your calendar.`
+    : `Added ${result.added} events to your calendar.`;
+  if (result.skipped > 0) return `${addedText} ${result.skipped} already there.`;
+  return addedText;
 }
 
 export function AttachmentPreview({

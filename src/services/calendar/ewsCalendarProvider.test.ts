@@ -47,6 +47,19 @@ describe("EWS calendars", () => {
     }));
   });
 
+  it("forwards the iCalendar UID with the created appointment", async () => {
+    await provider.createEvent("cal", {
+      summary: "Dental appointment",
+      startTime: "2026-12-15T17:00:00Z",
+      endTime: "2026-12-15T18:00:00Z",
+      uid: "appt-1@clinic.example",
+    });
+    expect(platformInvoke).toHaveBeenCalledWith("ews_calendar", expect.objectContaining({
+      operation: "create",
+      event: expect.objectContaining({ uid: "appt-1@clinic.example", summary: "Dental appointment" }),
+    }));
+  });
+
   it("converts all-day form dates to the DateTime values required by EWS", async () => {
     await provider.createEvent("cal", { summary: "Offsite", isAllDay: true, startTime: "2030-01-02", endTime: "2030-01-03" });
     expect(platformInvoke).toHaveBeenLastCalledWith("ews_calendar", expect.objectContaining({ operation: "create",

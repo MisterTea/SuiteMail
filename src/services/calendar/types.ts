@@ -35,6 +35,8 @@ export interface CreateEventInput {
   isAllDay?: boolean;
   attendees?: { email: string }[];
   organizerEmail?: string;
+  /** RFC 5545 UID. Providers reuse it so importing the same event does not create a second copy. */
+  uid?: string;
 }
 
 export interface UpdateEventInput {
@@ -68,6 +70,17 @@ export interface CalendarProvider {
   syncEvents(calendarRemoteId: string, syncToken?: string): Promise<CalendarSyncResult>;
 
   testConnection(): Promise<{ success: boolean; message: string }>;
+}
+
+/** The calendar already has an event with this UID. `event` is the existing copy when the provider returned it. */
+export class CalendarEventAlreadyExists extends Error {
+  readonly event?: CalendarEventData;
+
+  constructor(event?: CalendarEventData) {
+    super("This event is already on the calendar.");
+    this.name = "CalendarEventAlreadyExists";
+    this.event = event;
+  }
 }
 
 export type InviteResponseStatus = "accepted" | "declined" | "tentative";

@@ -1,10 +1,20 @@
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { AttachmentList } from "./AttachmentList";
 import type { DbAttachment } from "@/services/db/attachments";
+import { useToastStore } from "@/stores/toastStore";
 
 vi.mock("@/services/email/providerFactory", () => ({
   getEmailProvider: vi.fn(),
 }));
+
+vi.mock("@/services/calendar/providerFactory", () => ({
+  hasCalendarSupport: vi.fn().mockResolvedValue(false),
+}));
+
+vi.mock("@/services/calendar/icsImport", async () => {
+  const actual = await vi.importActual<typeof import("@/services/calendar/icsImport")>("@/services/calendar/icsImport");
+  return { ...actual, addIcsEventsToAccount: vi.fn() };
+});
 
 vi.mock("@/services/db/attachments", () => ({
   getAttachmentsForMessage: vi.fn(),
@@ -16,6 +26,8 @@ vi.mock("@/platform", () => ({
 
 import { getEmailProvider } from "@/services/email/providerFactory";
 import { platformSaveFile } from "@/platform";
+import { hasCalendarSupport } from "@/services/calendar/providerFactory";
+import { addIcsEventsToAccount } from "@/services/calendar/icsImport";
 
 const makeAttachment = (overrides: Partial<DbAttachment> = {}): DbAttachment => ({
   id: "att-1",
@@ -300,5 +312,84 @@ describe("AttachmentList", () => {
     await waitFor(() => {
       expect(mockFetchAttachment).toHaveBeenCalled();
     });
+  });
+
+  it("shows Add to calendar for an .ics attachment when the account has a calendar", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar", size: 460 })]}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Add appointment.ics to calendar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download appointment.ics" })).toBeInTheDocument();
+  });
+
+  it("shows Add to calendar for a text/calendar attachment without an .ics name", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "invite.bin", mime_type: "text/calendar; charset=utf-8" })]}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Add invite.bin to calendar" })).toBeInTheDocument();
+  });
+
+  it("does not show Add to calendar for other files", () => {
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment()]}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /calendar/i })).not.toBeInTheDocument();
+  });
+
+  it("explains why Add to calendar is unavailable", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(false);
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "application/ics" })]}
+      />,
+    );
+
+    const button = await screen.findByRole("button", { name: /Add to calendar unavailable/i });
+    fireEvent.click(button);
+    expect(useToastStore.getState().currentToast?.message).toMatch(/doesn’t have a calendar/);
+    expect(addIcsEventsToAccount).not.toHaveBeenCalled();
+    useToastStore.getState().dismissToast();
+  });
+
+  it("adds the calendar file and confirms it", async () => {
+    vi.mocked(hasCalendarSupport).mockResolvedValue(true);
+    const ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:appt-1\r\nSUMMARY:Dental\r\nDTSTART:20261215T170000Z\r\nDTEND:20261215T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
+    mockFetchAttachment.mockResolvedValue({ data: btoa(ics), size: ics.length });
+    vi.mocked(addIcsEventsToAccount).mockResolvedValue({ added: 1, skipped: 0, summaries: ["Dental"] });
+
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar" })]}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add appointment.ics to calendar" }));
+
+    await waitFor(() => {
+      expect(addIcsEventsToAccount).toHaveBeenCalledWith("acc-1", expect.stringContaining("SUMMARY:Dental"));
+    });
+    expect(useToastStore.getState().currentToast?.message).toBe("Added “Dental” to your calendar.");
+    useToastStore.getState().dismissToast();
   });
 });

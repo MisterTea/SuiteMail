@@ -50,6 +50,10 @@ in the local cache. Edits carry Exchange change keys for conflict detection;
 meeting changes send invitations, updates, or cancellations to attendees.
 Like CalDAV, `syncEvents` currently performs a bounded full refresh (90 days back
 through one year ahead), while the calendar UI fetches the displayed date range.
+An `.ics` or `text/calendar` attachment can be added to that same account calendar
+(Google Calendar, CalDAV, or Exchange). The import keeps the event UID so adding
+the file again does not create a second copy. Microsoft Graph mailboxes do not
+have a calendar provider, and iOS does not enable calendar support.
 Shared/delegated calendar discovery and recurrence-rule editing are not included.
 3. **State** -- Eight Zustand stores manage UI state. No middleware, no persistence needed -- ephemeral state rebuilds from SQLite on startup.
 4. **Rendering** -- Email HTML is sanitized with DOMPurify and rendered in sandboxed iframes. Remote images blocked by default.
