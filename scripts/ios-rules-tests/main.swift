@@ -1,5 +1,5 @@
 // Run: npm run test:ios-rules
-// Compiles ios/App/App/NotificationActionRules.swift (Foundation only) with these checks.
+// Compiles the native notification rules with these checks.
 import Foundation
 
 var failures = 0
@@ -112,4 +112,37 @@ let data = try! JSONEncoder().encode(pending)
 check(try! JSONDecoder().decode(PendingNotificationAction.self, from: data) == pending, "pending round trip")
 check(String(decoding: data, as: UTF8.self).contains("\"mark_read\""), "stable action raw value shared with JS")
 
-if failures == 0 { print("iOS notification action rules: all checks passed") } else { print("\(failures) check(s) failed"); exit(1) }
+typealias S = MailNotificationSummary
+let now = Date(timeIntervalSince1970: 100)
+check(S.generationDeadline(endingBy: now.addingTimeInterval(60), now: now) == now.addingTimeInterval(30),
+      "generation has a 30-second deadline when the background window permits it")
+check(S.generationDeadline(endingBy: now.addingTimeInterval(8), now: now) == now.addingTimeInterval(6),
+      "leave time to deliver the fallback within the background window")
+
+func gmailPart(_ mime: String, _ text: String, filename: String = "") -> [String: Any] {
+    ["mimeType": mime, "filename": filename, "body": ["data": R.base64URL(text)]]
+}
+let message: [String: Any] = ["mimeType": "multipart/mixed", "parts": [
+    gmailPart("text/plain", "Attachment text", filename: "agenda.txt"),
+    ["mimeType": "multipart/alternative", "parts": [
+        gmailPart("text/html", "<p>HTML alternative</p>"),
+        gmailPart("text/plain", "You received this email because you subscribed.\nFair starts Friday.\n--\nOffice"),
+    ]],
+]]
+check(S.gmailBody(message) == "Fair starts Friday.", "prefer authored Gmail text and ignore attachments and boilerplate")
+let html = "<head><title>Ignored</title></head><div>Bring&nbsp;a waiver.</div><blockquote>Old reply</blockquote>"
+check(S.gmailBody(gmailPart("text/html", html)) == "Bring a waiver.", "Gmail falls back to HTML text")
+check(S.providerBody(["bodyContent": html, "bodyContentType": "html"], provider: "msgraph") == "Bring a waiver.",
+      "Graph HTML extracts the message text")
+check(S.providerBody(["body_text": "Fair starts Friday."], provider: "imap") == "Fair starts Friday.",
+      "IMAP uses downloaded plain text")
+
+let completed = await S.result(before: Date().addingTimeInterval(2)) { "Summary" }
+check(completed == "Summary", "completed inference returns its summary")
+let timedOut = await S.result(before: Date().addingTimeInterval(0.02)) {
+    try? await Task.sleep(for: .seconds(1))
+    return "Too late"
+}
+check(timedOut == nil, "late inference yields the fallback")
+
+if failures == 0 { print("iOS notification rules: all checks passed") } else { print("\(failures) check(s) failed"); exit(1) }

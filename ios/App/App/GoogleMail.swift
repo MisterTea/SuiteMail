@@ -122,7 +122,7 @@ final class GoogleMail {
     }()
 
     nonisolated static func request(_ url: URL, method: String = "GET", headers: [String: String], body: String? = nil,
-                                    timeout: TimeInterval = 15) async throws -> (data: Data, http: HTTPURLResponse) {
+                                    timeout: TimeInterval = 15, maxResponseBytes: Int? = nil) async throws -> (data: Data, http: HTTPURLResponse) {
         guard url.scheme == "https", url.host == "www.googleapis.com", url.user == nil, url.password == nil,
               url.port == nil, url.path.hasPrefix("/gmail/v1/users/me/") || (url.path == "/batch/gmail/v1" && method == "POST")
         else { throw MailError("Invalid Gmail URL.") }
@@ -134,6 +134,18 @@ final class GoogleMail {
             }
         }
         request.httpBody = body.map { Data($0.utf8) }
+        if let maxResponseBytes {
+            let (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            guard let http = response as? HTTPURLResponse else { throw MailError("Invalid Gmail response.") }
+            guard response.expectedContentLength <= Int64(maxResponseBytes) else { throw MailError("Gmail response is too large.") }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < maxResponseBytes else { throw MailError("Gmail response is too large.") }
+                data.append(byte)
+            }
+            return (data, http)
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw MailError("Invalid Gmail response.") }
         return (data, http)

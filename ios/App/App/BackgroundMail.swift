@@ -12,6 +12,8 @@ final class BackgroundMail {
     private static let notifiedIDsKey = "gmail-notified-message-ids"
     private static let maxNotifiedIDs = 200
     private static let maxIndividualNotifications = 3
+    // Background refresh and silent push both have up to 30 seconds total.
+    private static let refreshBudget: TimeInterval = 28
     private let identifier = "com.suitemail.app.gmail-refresh"
     private let backfillIdentifier = "com.suitemail.app.gmail-backfill"
     private static let backfillPageSize = 500
@@ -122,7 +124,7 @@ final class BackgroundMail {
         worker = Task {
             let result: UIBackgroundFetchResult
             do {
-                let changed = try await fetch(deadline: Date().addingTimeInterval(22), pushOnly: true)
+                let changed = try await fetch(deadline: Date().addingTimeInterval(Self.refreshBudget), pushOnly: true)
                 result = changed ? .newData : .noData
             } catch is CancellationError {
                 result = .noData
@@ -166,7 +168,7 @@ final class BackgroundMail {
 
     /// Everything a background refresh does.
     private func refreshWork() async throws {
-        let deadline = Date().addingTimeInterval(22)
+        let deadline = Date().addingTimeInterval(Self.refreshBudget)
         // Scheduled mail first: it is the time-sensitive part of the refresh window.
         _ = await sendDueScheduled()
         try Task.checkCancellation()
@@ -435,7 +437,7 @@ final class BackgroundMail {
                 let page = HistoryPage(request: request, saved: Date(), data: response.data)
                 try JSONEncoder().encode(page).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 changed = true
-                await notifyNewMessages(accountId: id, accountEmail: email, history: history, token: token.value)
+                await notifyNewMessages(accountId: id, accountEmail: email, history: history, token: token.value, deadline: deadline)
             } catch {
                 try Task.checkCancellation()
                 // A single revoked or unavailable account must not starve the other accounts.
@@ -452,7 +454,7 @@ final class BackgroundMail {
         ).first?["imap_folder_path"] as? String
         let formatter = ISO8601DateFormatter()
         let cutoff = Date().addingTimeInterval(-86400)
-        var ids = Set<String>()
+        var arrivals: [String: [String: Any]] = [:]
         for message in messages {
             guard !foreground, !Task.isCancelled, Date() < deadline else { break }
             let messageId: String
@@ -478,15 +480,15 @@ final class BackgroundMail {
             }
             guard sender.caseInsensitiveCompare(email) != .orderedSame,
                   await shouldNotifyForAccount(accountId: id, fromAddress: sender) else { continue }
-            ids.insert(messageId)
+            arrivals[messageId] = message
         }
-        guard !ids.isEmpty, !foreground, !Task.isCancelled, Date() < deadline else { return }
+        guard !arrivals.isEmpty, !foreground, !Task.isCancelled, Date() < deadline else { return }
         let claim = """
             INSERT OR IGNORE INTO background_mail_alerts (account_id, message_id)
             SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND is_active = 1 AND provider = $3)
             AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = $1 AND id = $2)
             """
-        let ordered = ids.sorted()
+        let ordered = arrivals.keys.sorted()
         let statements: [(String, [Any])] = ordered.map { (claim, [id, $0, provider]) }
         let prune: (String, [Any]) = ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND notified_at < unixepoch() - 604800", [id])
         guard let affected = try? await Self.committed([prune] + statements) else { return }
@@ -500,8 +502,13 @@ final class BackgroundMail {
             content.sound = .default
             content.threadIdentifier = "mailbox:\(id)"
             content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
-            let request = UNNotificationRequest(identifier: "suitemail-provider-\(id)", content: content, trigger: nil)
-            try await UNUserNotificationCenter.current().add(request)
+            let message = claimed.count == 1 ? arrivals[claimed[0]] : nil
+            let subject = message?["subject"] as? String ?? ""
+            let summarize = message != nil ? await shouldSummarize(accountId: id, deadline: deadline) : false
+            try await postNotification(identifier: "suitemail-provider-\(id)", content: content,
+                                       subject: subject, summarize: summarize, deadline: deadline) { _ in
+                message.flatMap { MailNotificationSummary.providerBody($0, provider: provider) }
+            }
         } catch {
             _ = try? await Self.committed(claimed.map {
                 ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND message_id = $2", [id, $0])
@@ -586,7 +593,71 @@ final class BackgroundMail {
         return true
     }
 
-    private func notifyNewMessages(accountId: String, accountEmail: String, history: [Any], token: String) async {
+    private func shouldSummarize(accountId: String, deadline: Date) async -> Bool {
+        guard !Task.isCancelled, !foreground, Date() < MailNotificationSummary.generationDeadline(endingBy: deadline),
+              MailNotificationSummary.modelAvailable,
+              let settings = try? await Self.select("""
+                SELECT COALESCE((SELECT value FROM settings WHERE key = $1),
+                                (SELECT value FROM settings WHERE key = 'ai_enabled'), 'true') AS enabled,
+                       COALESCE((SELECT value FROM settings WHERE key = $2),
+                                (SELECT value FROM settings WHERE key = 'ai_auto_summarize'), 'true') AS summarize
+                """, ["ai_enabled:\(accountId)", "ai_auto_summarize:\(accountId)"]).first else { return false }
+        return settings["enabled"] as? String != "false" && settings["summarize"] as? String != "false"
+    }
+
+    private func postNotification(identifier: String, content: UNMutableNotificationContent, subject: String,
+                                  summarize: Bool, deadline: Date,
+                                  loadBody: @escaping @MainActor (Date) async -> String?) async throws {
+        try Task.checkCancellation()
+        let center = UNUserNotificationCenter.current()
+        let postingDeadline = deadline.addingTimeInterval(-2)
+        let remaining = postingDeadline.timeIntervalSinceNow
+        guard summarize, !foreground, remaining > 0 else {
+            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+            return
+        }
+
+        // Leave a pending preview with the system in case the app is suspended during inference.
+        // Replace it while it is still pending so the notification only alerts once.
+        let fallback = UNTimeIntervalNotificationTrigger(timeInterval: remaining + 1, repeats: false)
+        try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: fallback))
+        let text = await MailNotificationSummary.result(before: postingDeadline) {
+            await loadBody(postingDeadline)
+        }
+        var summary: String?
+        if let text {
+            let generationDeadline = MailNotificationSummary.generationDeadline(endingBy: deadline)
+            summary = await MailNotificationSummary.result(before: generationDeadline) {
+                try? await MailNotificationSummary.generate(subject: subject, text: text)
+            }
+        }
+        if foreground {
+            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+            throw CancellationError()
+        }
+        guard !Task.isCancelled, Date() < postingDeadline else { return }
+        if let summary { content.body = summary }
+        // If replacement fails, the pending preview can still be delivered.
+        try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+    }
+
+    private func gmailSummaryBody(for item: NotifiableMessage, token: String, deadline: Date) async -> String? {
+        guard let encoded = item.messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              var components = URLComponents(string: GoogleMail.base + "/messages/" + encoded) else { return nil }
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 1 else { return nil }
+        components.queryItems = [URLQueryItem(name: "format", value: "full"),
+                                 URLQueryItem(name: "fields", value: "payload")]
+        guard let url = components.url,
+              let response = try? await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token],
+                                                           timeout: min(4, remaining), maxResponseBytes: 512_000),
+              !Task.isCancelled, response.http.statusCode == 200,
+              let message = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any],
+              let payload = message["payload"] as? [String: Any] else { return nil }
+        return MailNotificationSummary.gmailBody(payload)
+    }
+
+    private func notifyNewMessages(accountId: String, accountEmail: String, history: [Any], token: String, deadline: Date) async {
         guard await canPostNotifications() else { return }
 
         var notifiedList = loadNotifiedIDs()
@@ -633,7 +704,7 @@ final class BackgroundMail {
 
         var arrivals: [NotifiableMessage] = []
         for msgId in ordered {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, Date() < deadline else { break }
             guard let encoded = msgId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
                   var components = URLComponents(string: GoogleMail.base + "/messages/" + encoded) else { continue }
             components.queryItems = [
@@ -643,7 +714,8 @@ final class BackgroundMail {
             ]
             guard let url = components.url else { continue }
             do {
-                let response = try await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token], timeout: 5)
+                let response = try await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token],
+                                                           timeout: min(5, max(0.1, deadline.timeIntervalSinceNow)))
                 guard response.http.statusCode == 200,
                       let json = try JSONSerialization.jsonObject(with: response.data) as? [String: Any] else { continue }
                 let labels = json["labelIds"] as? [String] ?? []
@@ -681,7 +753,9 @@ final class BackgroundMail {
             }
         }
 
+        let summarize = !arrivals.isEmpty ? await shouldSummarize(accountId: accountId, deadline: deadline) : false
         for item in arrivals {
+            guard !Task.isCancelled else { break }
             guard await shouldNotifyForAccount(accountId: accountId, fromAddress: item.fromAddress) else { continue }
             let content = UNMutableNotificationContent()
             content.title = item.fromName
@@ -703,9 +777,15 @@ final class BackgroundMail {
                 "subject": item.subject,
                 "cap_extra": extra,
             ]
-            let request = UNNotificationRequest(identifier: "suitemail-\(accountId)-\(item.messageId)", content: content, trigger: nil)
-            try? await UNUserNotificationCenter.current().add(request)
-            if notifiedSet.insert(item.messageId).inserted { notifiedList.append(item.messageId) }
+            do {
+                try await postNotification(identifier: "suitemail-\(accountId)-\(item.messageId)", content: content,
+                                           subject: item.subject, summarize: summarize, deadline: deadline) { limit in
+                    await self.gmailSummaryBody(for: item, token: token, deadline: limit)
+                }
+                if notifiedSet.insert(item.messageId).inserted { notifiedList.append(item.messageId) }
+            } catch {
+                continue
+            }
         }
         saveNotifiedIDs(notifiedList)
     }
