@@ -2,7 +2,7 @@ import { platformInvoke } from "@/platform";
 import { getAccount } from "@/services/db/accounts";
 import { ensureFreshToken } from "@/services/oauth/oauthTokenManager";
 import type {
-  CalendarProvider, CalendarInfo, CalendarEventData, CalendarSyncResult,
+  AttendanceResult, AttendanceUpdate, CalendarProvider, CalendarInfo, CalendarEventData, CalendarSyncResult,
   CreateEventInput, UpdateEventInput,
 } from "./types";
 
@@ -44,6 +44,29 @@ export class EwsCalendarProvider implements CalendarProvider {
       const second = await this.fetchEvents(calendarId, middle, end);
       return [...new Map([...first, ...second].map((event) => [event.remoteEventId, event])).values()];
     }
+  }
+
+  async setAttendance(calendarId: string, eventId: string, update: AttendanceUpdate): Promise<AttendanceResult> {
+    const result = await this.call<{ organizerNotified: boolean; event: CalendarEventData | null }>("respond", {
+      calendarId, eventId, etag: update.etag ?? undefined, response: update.response, notifyOrganizer: update.notifyOrganizer,
+    });
+    const event = result.event ?? {
+      remoteEventId: eventId,
+      uid: update.uid,
+      etag: update.etag ?? null,
+      summary: update.summary,
+      description: null,
+      location: null,
+      startTime: Math.floor(Date.parse(update.startTime) / 1000) || 0,
+      endTime: Math.floor(Date.parse(update.endTime) / 1000) || 0,
+      isAllDay: update.isAllDay === true,
+      status: "confirmed",
+      organizerEmail: update.organizerEmail ?? null,
+      attendeesJson: JSON.stringify([{ email: update.email, displayName: update.displayName, responseStatus: update.response }]),
+      htmlLink: null,
+      icalData: null,
+    };
+    return { event, organizerNotified: result.organizerNotified };
   }
 
   createEvent(calendarId: string, event: CreateEventInput): Promise<CalendarEventData> {

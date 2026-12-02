@@ -1,6 +1,7 @@
 import { GoogleCalendarProvider } from "./googleCalendarProvider";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { GmailApiError } from "@/services/gmail/client";
+import { CalendarEventAlreadyExists } from "./types";
 
 vi.mock("@/services/gmail/tokenManager", () => ({
   getGmailClient: vi.fn(),
@@ -229,6 +230,78 @@ describe("GoogleCalendarProvider", () => {
       const body = JSON.parse(mockClient.request.mock.calls[0][1].body as string);
       expect(body.attendees).toEqual([{ email: "bob@example.com" }]);
       expect(mockClient.request.mock.calls[0][0]).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events?sendUpdates=all`);
+    });
+
+    it("sends the iCalendar UID and reports an existing event instead of duplicating it", async () => {
+      mockClient.request
+        .mockRejectedValueOnce(new GmailApiError(409, "duplicate"))
+        .mockResolvedValueOnce({
+          items: [{
+            id: "existing-evt",
+            iCalUID: "appt-1@clinic.example",
+            summary: "Dental appointment",
+            start: { dateTime: "2026-12-15T17:00:00Z" },
+            end: { dateTime: "2026-12-15T18:00:00Z" },
+          }],
+        });
+
+      const error = await provider.createEvent("cal-1", {
+        summary: "Dental appointment",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        uid: "appt-1@clinic.example",
+      }).catch((err: unknown) => err);
+
+      const body = JSON.parse(mockClient.request.mock.calls[0][1].body as string);
+      expect(body.iCalUID).toBe("appt-1@clinic.example");
+      expect(error).toBeInstanceOf(CalendarEventAlreadyExists);
+      expect((error as CalendarEventAlreadyExists).event?.remoteEventId).toBe("existing-evt");
+      expect(mockClient.request.mock.calls[1][0]).toContain("iCalUID=appt-1%40clinic.example");
+    });
+
+    it("stores an attendee response without notifying guests when asked not to", async () => {
+      mockClient.request.mockResolvedValue({
+        id: "evt-quiet",
+        summary: "Visit",
+        start: { dateTime: "2026-12-15T17:00:00Z" },
+        end: { dateTime: "2026-12-15T18:00:00Z" },
+      });
+      await provider.createEvent("cal-1", {
+        summary: "Visit",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        notifyAttendees: false,
+        attendees: [{ email: "me@example.com", responseStatus: "needsAction" }],
+      });
+      const [url, options] = mockClient.request.mock.calls[0]!;
+      expect(url).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events?sendUpdates=none`);
+      expect(JSON.parse(options.body as string).attendees).toEqual([{ email: "me@example.com", responseStatus: "needsAction" }]);
+    });
+  });
+
+  describe("setAttendance", () => {
+    it("patches this mailbox responseStatus and leaves organizer mail to the caller", async () => {
+      mockClient.request.mockResolvedValue({
+        id: "evt-1",
+        summary: "Visit",
+        start: { dateTime: "2026-12-15T17:00:00Z" },
+        end: { dateTime: "2026-12-15T18:00:00Z" },
+        attendees: [{ email: "me@example.com", responseStatus: "accepted" }],
+      });
+      const result = await provider.setAttendance("cal-1", "evt-1", {
+        email: "me@example.com",
+        response: "accepted",
+        uid: "appt-1",
+        summary: "Visit",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        notifyOrganizer: true,
+      });
+      const [url, options] = mockClient.request.mock.calls[0]!;
+      expect(url).toBe(`${CALENDAR_API_BASE}/calendars/cal-1/events/evt-1?sendUpdates=none`);
+      expect(options.method).toBe("PATCH");
+      expect(JSON.parse(options.body as string).attendees[0].responseStatus).toBe("accepted");
+      expect(result.organizerNotified).toBe(false);
     });
   });
 

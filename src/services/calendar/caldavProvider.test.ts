@@ -125,6 +125,20 @@ describe("CalDAVProvider", () => {
       expect(event.summary).toBe("New Meeting");
       expect(event.remoteEventId).toBe("/cal/personal/generated-uuid.ics");
     });
+
+    it("reuses the iCalendar UID so the same file maps to one object", async () => {
+      await provider.createEvent("/cal/personal/", {
+        summary: "Dental appointment",
+        startTime: "2026-12-15T17:00:00Z",
+        endTime: "2026-12-15T18:00:00Z",
+        uid: "appt-1@clinic.example",
+      });
+
+      expect(mockCreateCalendarObject).toHaveBeenCalledWith(expect.objectContaining({
+        filename: "appt-1@clinic.example.ics",
+        iCalString: expect.stringContaining("UID:appt-1@clinic.example"),
+      }));
+    });
   });
 
   describe("updateEvent", () => {

@@ -1,12 +1,15 @@
 import type { DAVClient, DAVCalendar, DAVObject } from "tsdav";
-import type {
-  CalendarProvider,
-  CalendarProviderType,
-  CalendarInfo,
-  CalendarEventData,
-  CalendarSyncResult,
-  CreateEventInput,
-  UpdateEventInput,
+import {
+  CalendarEventAlreadyExists,
+  type AttendanceResult,
+  type AttendanceUpdate,
+  type CalendarProvider,
+  type CalendarProviderType,
+  type CalendarInfo,
+  type CalendarEventData,
+  type CalendarSyncResult,
+  type CreateEventInput,
+  type UpdateEventInput,
 } from "./types";
 import { generateVEvent, parseVEvent } from "./icalHelper";
 import { getAccount } from "@/services/db/accounts";
@@ -97,25 +100,60 @@ export class CalDAVProvider implements CalendarProvider {
 
   async createEvent(calendarRemoteId: string, event: CreateEventInput): Promise<CalendarEventData> {
     const client = await this.getClient();
-    if (event.attendees?.length) {
+    if (event.attendees?.length && event.notifyAttendees !== false) {
       const capabilities = this.capabilities.get(calendarRemoteId) ?? await this.getCapabilities(calendarRemoteId);
       if (!capabilities.canInvite) throw new Error("This calendar cannot send invitations. Choose another calendar.");
       const account = await getAccount(this.accountId);
       event = { ...event, organizerEmail: account?.email };
     }
-    const uid = crypto.randomUUID();
+    const uid = event.uid?.trim() || crypto.randomUUID();
     const icalData = generateVEvent(event, uid);
-    const filename = `${uid}.ics`;
+    const filename = `${uid.replace(/[^A-Za-z0-9._@-]+/g, "_")}.ics`;
 
     const response = await client.createCalendarObject({
       calendar: { url: calendarRemoteId } as DAVCalendar,
       filename,
       iCalString: icalData,
     });
-    if (!response.ok) throw new Error(`Calendar could not create the event (${response.status}).`);
+    if (!response.ok) {
+      if (response.status === 409 || response.status === 412) throw new CalendarEventAlreadyExists();
+      throw new Error(`Calendar could not create the event (${response.status}).`);
+    }
 
     const parsed = parseVEvent(icalData, `${calendarRemoteId}${filename}`);
     return parsed;
+  }
+
+  async setAttendance(calendarRemoteId: string, remoteEventId: string, update: AttendanceUpdate): Promise<AttendanceResult> {
+    const client = await this.getClient();
+    const objects = await client.fetchCalendarObjects({
+      calendar: { url: calendarRemoteId } as DAVCalendar,
+      objectUrls: [remoteEventId],
+    });
+    const existing = objects[0];
+    const parsed = existing?.data ? parseVEvent(existing.data, remoteEventId) : null;
+    const icalData = generateVEvent({
+      summary: update.summary || parsed?.summary || "Untitled event",
+      description: parsed?.description ?? undefined,
+      location: parsed?.location ?? undefined,
+      startTime: update.startTime,
+      endTime: update.endTime,
+      isAllDay: update.isAllDay,
+      organizerEmail: update.organizerEmail ?? parsed?.organizerEmail ?? undefined,
+      attendees: [{ email: update.email, displayName: update.displayName, responseStatus: update.response }],
+      notifyAttendees: false,
+    }, update.uid || parsed?.uid || undefined);
+    const headers: Record<string, string> = {};
+    const etag = update.etag ?? existing?.etag;
+    if (etag) headers["If-Match"] = etag;
+    await client.updateCalendarObject({
+      calendarObject: { url: remoteEventId, data: icalData, etag: etag ?? undefined } as DAVObject,
+      headers,
+    });
+    const event = parseVEvent(icalData, remoteEventId);
+    event.etag = etag ?? null;
+    // This provider stores PARTSTAT. It does not ask the server to schedule the reply.
+    return { event, organizerNotified: false };
   }
 
   async updateEvent(

@@ -69,6 +69,85 @@ fn event(node: &Node) -> Result<Value, String> {
     }))
 }
 
+/// CalendarItem body for CreateItem. A supplied UID is the iCalendar UID so a
+/// later import of the same file refers to the same Exchange appointment.
+fn calendar_item_xml(input: &Value) -> Result<String, String> {
+    let mut xml = fields(input)?.into_iter().map(|(_, xml)| xml).collect::<String>();
+    if let Some(uid) = input.get("uid").and_then(|value| value.as_str()).filter(|uid| !uid.is_empty()) {
+        xml.push_str(&format!("<t:UID>{}</t:UID>", xml_escape(uid)));
+    }
+    if let Some(attendees) = input.get("attendees") {
+        let attendees = attendees.as_array().ok_or("Invalid attendees.")?;
+        if !attendees.is_empty() {
+            xml.push_str("<t:RequiredAttendees>");
+            for attendee in attendees {
+                let email = attendee["email"].as_str().ok_or("Invalid attendee email.")?;
+                let response = attendee.get("responseStatus").and_then(|value| value.as_str()).and_then(ews_response_type)
+                    .map(|kind| format!("<t:ResponseType>{kind}</t:ResponseType>")).unwrap_or_default();
+                xml.push_str(&format!("<t:Attendee><t:Mailbox><t:EmailAddress>{}</t:EmailAddress></t:Mailbox>{response}</t:Attendee>", xml_escape(email)));
+            }
+            xml.push_str("</t:RequiredAttendees>");
+        }
+    }
+    xml.push_str("<t:StartTimeZone Id=\"UTC\"/><t:EndTimeZone Id=\"UTC\"/>");
+    Ok(xml)
+}
+
+fn invitation_mode(input: &Value) -> &'static str {
+    if input.get("notifyAttendees").and_then(|value| value.as_bool()) == Some(false) {
+        "SendToNone"
+    } else {
+        "SendToAllAndSaveCopy"
+    }
+}
+
+fn ews_response_type(status: &str) -> Option<&'static str> {
+    match status {
+        "accepted" => Some("Accept"),
+        "declined" => Some("Decline"),
+        "tentative" => Some("Tentative"),
+        "needsAction" => Some("NoResponseReceived"),
+        _ => None,
+    }
+}
+
+fn response_item_name(response: &str) -> Result<&'static str, String> {
+    match response {
+        "accepted" => Ok("AcceptItem"),
+        "declined" => Ok("DeclineItem"),
+        "tentative" => Ok("TentativelyAcceptItem"),
+        _ => Err("Unknown attendance response.".into()),
+    }
+}
+
+/// Accept, decline, or tentatively accept a calendar item. SendAndSaveCopy is
+/// Exchange's meeting response; a failed response falls back to storing
+/// MyResponseType without mailing the organizer.
+pub async fn respond(token: &str, anchor: &str, id: &str, change_key: Option<&str>, response: &str, notify: bool) -> Result<Value, String> {
+    let body = attendance_request(id, change_key, response, notify)?;
+    let delivered = match ews_call(token, anchor, "CreateItem", body).await {
+        Ok(root) if checked(&root).is_ok() => notify,
+        _ => {
+            let kind = ews_response_type(response).ok_or_else(|| "Unknown attendance response.".to_string())?;
+            let id = xml_escape(&assert_id(id, "Event ID")?);
+            let key = change_key.filter(|key| !key.is_empty()).map(|key| format!(" ChangeKey=\"{}\"", xml_escape(key))).unwrap_or_default();
+            let update = format!("<m:UpdateItem ConflictResolution=\"NeverOverwrite\" MessageDisposition=\"SaveOnly\" SendMeetingInvitationsOrCancellations=\"SendToNone\"><m:ItemChanges><t:ItemChange><t:ItemId Id=\"{id}\"{key}/><t:Updates><t:SetItemField><t:FieldURI FieldURI=\"calendar:MyResponseType\"/><t:CalendarItem><t:MyResponseType>{kind}</t:MyResponseType></t:CalendarItem></t:SetItemField></t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>");
+            let root = ews_call(token, anchor, "UpdateItem", update).await?;
+            checked(&root)?;
+            false
+        }
+    };
+    Ok(json!({ "organizerNotified": delivered, "event": null }))
+}
+
+fn attendance_request(id: &str, change_key: Option<&str>, response: &str, notify: bool) -> Result<String, String> {
+    let tag = response_item_name(response)?;
+    let id = xml_escape(&assert_id(id, "Event ID")?);
+    let key = change_key.filter(|key| !key.is_empty()).map(|key| format!(" ChangeKey=\"{}\"", xml_escape(key))).unwrap_or_default();
+    let disposition = if notify { "SendAndSaveCopy" } else { "SaveOnly" };
+    Ok(format!("<m:CreateItem MessageDisposition=\"{disposition}\"><m:Items><t:{tag}><t:ReferenceItemId Id=\"{id}\"{key}/></t:{tag}></m:Items></m:CreateItem>"))
+}
+
 fn folder_ref(id: &str) -> Result<String, String> {
     Ok(format!("<t:FolderId Id=\"{}\"/>", xml_escape(&assert_id(id, "Calendar ID")?)))
 }
@@ -182,20 +261,9 @@ pub async fn save(token: &str, anchor: &str, calendar_id: &str, id: Option<&str>
             if input[key].as_str().is_none() { return Err(format!("Missing calendar {key}.")); }
         }
         let folder = folder_ref(calendar_id)?;
-        let mut xml = fields.into_iter().map(|(_, xml)| xml).collect::<String>();
-        if let Some(attendees) = input.get("attendees") {
-            let attendees = attendees.as_array().ok_or("Invalid attendees.")?;
-            if !attendees.is_empty() {
-                xml.push_str("<t:RequiredAttendees>");
-                for attendee in attendees {
-                    let email = attendee["email"].as_str().ok_or("Invalid attendee email.")?;
-                    xml.push_str(&format!("<t:Attendee><t:Mailbox><t:EmailAddress>{}</t:EmailAddress></t:Mailbox></t:Attendee>", xml_escape(email)));
-                }
-                xml.push_str("</t:RequiredAttendees>");
-            }
-        }
-        xml.push_str("<t:StartTimeZone Id=\"UTC\"/><t:EndTimeZone Id=\"UTC\"/>");
-        ("CreateItem", format!("<m:CreateItem SendMeetingInvitations=\"SendToAllAndSaveCopy\"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:CalendarItem>{xml}</t:CalendarItem></m:Items></m:CreateItem>"))
+        let xml = calendar_item_xml(input)?;
+        let send = invitation_mode(input);
+        ("CreateItem", format!("<m:CreateItem SendMeetingInvitations=\"{send}\"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:CalendarItem>{xml}</t:CalendarItem></m:Items></m:CreateItem>"))
     };
     let root = ews_call(token, anchor, action, body).await?;
     checked(&root)?;
@@ -244,6 +312,51 @@ mod tests {
         let attendees: Value = serde_json::from_str(mapped["attendeesJson"].as_str().unwrap()).unwrap();
         assert_eq!(attendees[0]["responseStatus"], "accepted");
         assert_eq!(mapped["organizerEmail"], "organizer@example.com");
+    }
+
+    #[test]
+    fn attendance_request_uses_exchange_reply_items() {
+        let xml = attendance_request("abc", Some("v1"), "tentative", true).unwrap();
+        assert!(xml.contains("<t:TentativelyAcceptItem>"));
+        assert!(xml.contains("MessageDisposition=\"SendAndSaveCopy\""));
+        assert!(xml.contains("ChangeKey=\"v1\""));
+        let quiet = attendance_request("abc", None, "declined", false).unwrap();
+        assert!(quiet.contains("MessageDisposition=\"SaveOnly\""));
+        assert!(quiet.contains("<t:DeclineItem>"));
+        assert!(attendance_request("abc", None, "maybe", true).is_err());
+    }
+
+    #[test]
+    fn imported_attendee_is_needs_action_and_does_not_send_invitations() {
+        let input = json!({
+            "summary": "Visit",
+            "startTime": "2026-12-15T17:00:00Z",
+            "endTime": "2026-12-15T18:00:00Z",
+            "notifyAttendees": false,
+            "attendees": [{"email": "me@example.com", "responseStatus": "needsAction"}],
+        });
+        assert_eq!(invitation_mode(&input), "SendToNone");
+        let xml = calendar_item_xml(&input).unwrap();
+        assert!(xml.contains("me@example.com"));
+        assert!(xml.contains("<t:ResponseType>NoResponseReceived</t:ResponseType>"));
+    }
+
+    #[test]
+    fn create_item_keeps_and_escapes_ics_uid() {
+        let xml = calendar_item_xml(&json!({
+            "summary": "Visit",
+            "startTime": "2026-12-15T17:00:00Z",
+            "endTime": "2026-12-15T18:00:00Z",
+            "uid": "appt-1@clinic.example",
+        })).unwrap();
+        assert!(xml.contains("<t:UID>appt-1@clinic.example</t:UID>"));
+        let escaped = calendar_item_xml(&json!({
+            "summary": "Visit",
+            "startTime": "2026-12-15T17:00:00Z",
+            "endTime": "2026-12-15T18:00:00Z",
+            "uid": "a<b>&c",
+        })).unwrap();
+        assert!(escaped.contains("<t:UID>a&lt;b&gt;&amp;c</t:UID>"));
     }
 
     #[test]

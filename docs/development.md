@@ -66,7 +66,7 @@ Run the release workflow manually to verify both architectures before publishing
 - **Setup:** `src/test/setup.ts` (imports `@testing-library/jest-dom/vitest`)
 - **Config:** `globals: true` -- no imports needed for `describe`, `it`, `expect`
 - **Location:** Tests are colocated with source files (e.g., `uiStore.test.ts` next to `uiStore.ts`)
-- **Count:** 199 test files across stores (9), services (102), utils (20), components (56), constants (3), router (1), hooks (2), config (1), plus 4 system tests in `src/test` and 1 platform test
+- **Count:** 200 test files across stores (9), services (103), utils (20), components (56), constants (3), router (1), hooks (2), config (1), plus 4 system tests in `src/test` and 1 platform test
 
 ### Zustand test pattern
 

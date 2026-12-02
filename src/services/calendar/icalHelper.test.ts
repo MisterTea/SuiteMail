@@ -1,4 +1,4 @@
-import { generateVEvent, generateVEventReply, parseVEvent } from "./icalHelper";
+import { generateVEvent, generateVEventReply, parseICalendar, parseVEvent } from "./icalHelper";
 import type { CreateEventInput } from "./types";
 
 beforeEach(() => {
@@ -147,6 +147,18 @@ describe("generateVEvent", () => {
     expect(result).not.toContain("DESCRIPTION:");
     expect(result).not.toContain("LOCATION:");
     expect(result).not.toContain("ATTENDEE");
+  });
+
+  it("writes the mailbox attendee PARTSTAT", () => {
+    const result = generateVEvent({
+      summary: "Visit",
+      startTime: "2026-12-15T17:00:00Z",
+      endTime: "2026-12-15T18:00:00Z",
+      organizerEmail: "clinic@example.com",
+      attendees: [{ email: "me@example.com", displayName: "Me", responseStatus: "needsAction" }],
+    }, "appt-1");
+    expect(result).toContain("ORGANIZER:mailto:clinic@example.com");
+    expect(result).toContain("ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=Me;RSVP=TRUE:mailto:me@example.com");
   });
 
   it("includes DTSTAMP with current UTC time", () => {
@@ -564,5 +576,154 @@ describe("round-trip: generateVEvent -> parseVEvent", () => {
     expect(parsed.summary).toBe("Review; Q2, Results\\Final");
     expect(parsed.description).toBe("Line one\nLine two\nLine three");
     expect(parsed.location).toBe("Building A; Room 3, Floor 2");
+  });
+});
+
+describe("parseICalendar", () => {
+  const zoneBlock = [
+    "BEGIN:VTIMEZONE",
+    "TZID:Office/DST",
+    "BEGIN:DAYLIGHT",
+    "DTSTART:20070311T020000",
+    "TZOFFSETFROM:-0600",
+    "TZOFFSETTO:-0500",
+    "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU",
+    "END:DAYLIGHT",
+    "BEGIN:STANDARD",
+    "DTSTART:20071104T020000",
+    "TZOFFSETFROM:-0500",
+    "TZOFFSETTO:-0600",
+    "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU",
+    "END:STANDARD",
+    "END:VTIMEZONE",
+  ];
+
+  it("parses summary, location, description, and an IANA time zone", () => {
+    const ical = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "UID:appt-1@clinic.example",
+      "SUMMARY:Dental appointment",
+      "LOCATION:Austin Dental Care",
+      "DESCRIPTION:Cleaning and exam",
+      "DTSTART;TZID=America/Chicago:20261215T110000",
+      "DTEND;TZID=America/Chicago:20261215T120000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    const [event] = parseICalendar(ical);
+
+    expect(event!.uid).toBe("appt-1@clinic.example");
+    expect(event!.summary).toBe("Dental appointment");
+    expect(event!.location).toBe("Austin Dental Care");
+    expect(event!.description).toBe("Cleaning and exam");
+    expect(event!.isAllDay).toBe(false);
+    expect(event!.startTime).toBe(Math.floor(Date.parse("2026-12-15T17:00:00Z") / 1000));
+    expect(event!.endTime).toBe(Math.floor(Date.parse("2026-12-15T18:00:00Z") / 1000));
+  });
+
+  it("applies daylight saving for an IANA time zone", () => {
+    const ical = [
+      "BEGIN:VEVENT",
+      "UID:summer-1",
+      "SUMMARY:Summer visit",
+      "DTSTART;TZID=America/Chicago:20260715T110000",
+      "DTEND;TZID=America/Chicago:20260715T120000",
+      "END:VEVENT",
+    ].join("\r\n");
+
+    const [event] = parseICalendar(ical);
+
+    expect(event!.startTime).toBe(Math.floor(Date.parse("2026-07-15T16:00:00Z") / 1000));
+    expect(event!.endTime).toBe(Math.floor(Date.parse("2026-07-15T17:00:00Z") / 1000));
+  });
+
+  it("maps a Windows time zone name onto the IANA zone", () => {
+    const ical = [
+      "BEGIN:VEVENT",
+      "UID:windows-1",
+      "SUMMARY:Visit",
+      'DTSTART;TZID="Central Standard Time":20261215T110000',
+      "DTEND;TZID=Central Standard Time:20261215T120000",
+      "END:VEVENT",
+    ].join("\r\n");
+
+    const [event] = parseICalendar(ical);
+
+    expect(event!.startTime).toBe(Math.floor(Date.parse("2026-12-15T17:00:00Z") / 1000));
+  });
+
+  it("uses VTIMEZONE offsets, including daylight and standard rules", () => {
+    const winter = [
+      "BEGIN:VCALENDAR",
+      ...zoneBlock,
+      "BEGIN:VEVENT",
+      "UID:winter-1",
+      "SUMMARY:Winter visit",
+      "DTSTART;TZID=Office/DST:20261215T110000",
+      "DTEND;TZID=Office/DST:20261215T120000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const summer = [
+      "BEGIN:VCALENDAR",
+      ...zoneBlock,
+      "BEGIN:VEVENT",
+      "UID:summer-zone",
+      "SUMMARY:Summer visit",
+      "DTSTART;TZID=Office/DST:20260715T110000",
+      "DTEND;TZID=Office/DST:20260715T120000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    expect(parseICalendar(winter)[0]!.startTime).toBe(Math.floor(Date.parse("2026-12-15T17:00:00Z") / 1000));
+    expect(parseICalendar(summer)[0]!.startTime).toBe(Math.floor(Date.parse("2026-07-15T16:00:00Z") / 1000));
+    expect(parseICalendar(winter)[0]!.startTime).toBeGreaterThan(Math.floor(Date.parse("2020-01-01T00:00:00Z") / 1000));
+  });
+
+  it("keeps an all-day event on its calendar dates", () => {
+    const ical = [
+      "BEGIN:VEVENT",
+      "UID:all-day-1",
+      "SUMMARY:Office closed",
+      "DTSTART;VALUE=DATE:20261215",
+      "DTEND;VALUE=DATE:20261216",
+      "END:VEVENT",
+    ].join("\r\n");
+
+    const [event] = parseICalendar(ical);
+
+    expect(event!.isAllDay).toBe(true);
+    expect(event!.startTime).toBe(Math.floor(new Date(2026, 11, 15).getTime() / 1000));
+    expect(event!.endTime).toBe(Math.floor(new Date(2026, 11, 16).getTime() / 1000));
+  });
+
+  it("returns every VEVENT separately", () => {
+    const ical = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "UID:one@example.com",
+      "SUMMARY:First",
+      "DTSTART:20261215T170000Z",
+      "DTEND:20261215T180000Z",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:two@example.com",
+      "SUMMARY:Second",
+      "LOCATION:Room 2",
+      "DTSTART:20261216T150000Z",
+      "DTEND:20261216T160000Z",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    const events = parseICalendar(ical);
+
+    expect(events.map((event) => event.summary)).toEqual(["First", "Second"]);
+    expect(events.map((event) => event.uid)).toEqual(["one@example.com", "two@example.com"]);
+    expect(events[1]!.location).toBe("Room 2");
+    expect(parseVEvent(ical).summary).toBe("First");
   });
 });
