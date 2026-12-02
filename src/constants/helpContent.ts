@@ -307,11 +307,13 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "Compose a new email",
         summary: "Rich text editor with formatting and attachments.",
         description:
-          "The composer uses a full rich text editor powered by TipTap. You can format text (bold, italic, lists, links, code blocks), add file attachments, insert a signature, and pick a template — all from one place. The composer opens as a panel at the bottom of the screen. Add recipients with autocomplete (ranked by how often you email them), set a subject, and compose your message.",
+          "The composer uses a full rich text editor powered by TipTap. You can format text (bold, italic, lists, links, code blocks), add file attachments, insert a signature, and pick a template — all from one place. The composer opens as a panel at the bottom of the screen. In To, Cc, Bcc, or when forwarding, type a few letters to see matching people from this mailbox and your contacts. Set a subject and compose your message.",
         tips: [
           { text: "Open the composer", shortcut: "c" },
           { text: "Send the email", shortcut: "Ctrl+Enter" },
-          { text: "Recipient autocomplete is ranked by contact frequency." },
+          { text: "Suggestions match the start of a name or email. People you email come first." },
+          { text: "Highlight a suggestion with the arrow keys, then press Enter or Tab. Tap or click works too." },
+          { text: "Press Enter with nothing highlighted to keep the address you typed." },
           { text: "Use the toolbar or markdown-style shortcuts for formatting." },
           { text: "Close the composer with Escape (draft is auto-saved)." },
         ],

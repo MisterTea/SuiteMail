@@ -1,5 +1,11 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import { hideRecipientSuggestion, searchContacts, type DbContact } from "@/services/db/contacts";
+import { useState, useRef, useCallback, useEffect, useId } from "react";
+import { hideRecipientSuggestion } from "@/services/db/contacts";
+import {
+  searchRecipientSuggestions,
+  warmRecipientIndex,
+  type RecipientSuggestion,
+} from "@/services/db/recipientIndex";
+import { RECIPIENT_SUGGESTION_LIMIT } from "@/services/recipients/addressDirectory";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { X } from "lucide-react";
 
@@ -7,6 +13,8 @@ interface AddressInputProps {
   label: string;
   addresses: string[];
   onChange: (addresses: string[]) => void;
+  /** Mailbox the message is sent from. Suggestions stay scoped to it. */
+  accountId?: string | null;
   placeholder?: string;
   rightAction?: React.ReactNode;
   autoFocus?: boolean;
@@ -49,15 +57,17 @@ export function AddressInput({
   label,
   addresses,
   onChange,
+  accountId = null,
   placeholder = "Add recipients...",
   rightAction,
   autoFocus = false,
   isForwardMode = false,
 }: AddressInputProps) {
   const androidMobile = useNativePhone();
+  const listId = useId();
   const [error, setError] = useState("");
   const [inputValue, setInputValue] = useState("");
-  const [suggestions, setSuggestions] = useState<DbContact[]>([]);
+  const [suggestions, setSuggestions] = useState<RecipientSuggestion[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +90,11 @@ export function AddressInput({
   }, [autoFocus, addresses.length]);
 
   useEffect(() => {
+    if (!accountId) return;
+    void warmRecipientIndex(accountId);
+  }, [accountId]);
+
+  useEffect(() => {
     return () => {
       if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
       cancelPendingSearch();
@@ -92,22 +107,33 @@ export function AddressInput({
       setError("");
       inputRef.current?.setCustomValidity("");
       cancelPendingSearch();
-      if (value.length >= 2) {
+      if (value.trim().length >= 2) {
         const seq = searchSeqRef.current;
         searchTimerRef.current = setTimeout(async () => {
           searchTimerRef.current = null;
-          const results = await searchContacts(value, 5);
-          if (seq !== searchSeqRef.current) return;
-          setSuggestions(results);
-          setShowSuggestions(results.length > 0);
-          setSelectedIdx(-1);
+          try {
+            const results = await searchRecipientSuggestions({
+              accountId,
+              query: value,
+              limit: RECIPIENT_SUGGESTION_LIMIT,
+              excludeEmails: addresses,
+            });
+            if (seq !== searchSeqRef.current) return;
+            setSuggestions(results);
+            setShowSuggestions(results.length > 0);
+            setSelectedIdx(-1);
+          } catch {
+            if (seq !== searchSeqRef.current) return;
+            setSuggestions([]);
+            setShowSuggestions(false);
+          }
         }, 200);
       } else {
         setSuggestions([]);
         setShowSuggestions(false);
       }
     },
-    [cancelPendingSearch],
+    [accountId, addresses, cancelPendingSearch],
   );
 
   const addAddress = useCallback(
@@ -120,6 +146,7 @@ export function AddressInput({
       }
       setError("");
       inputRef.current?.setCustomValidity("");
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
       if (trimmed && !addresses.some((a) => a.toLowerCase() === trimmed.toLowerCase())) {
         onChange([...addresses, trimmed]);
       }
@@ -131,6 +158,16 @@ export function AddressInput({
     },
     [addresses, onChange, cancelPendingSearch],
   );
+
+  const hideSuggestion = useCallback(async (email: string) => {
+    try {
+      await hideRecipientSuggestion(email);
+      setSuggestions((previous) => previous.filter((item) => item.email !== email));
+      setSelectedIdx(-1);
+    } catch {
+      setError("Couldn’t hide this suggestion.");
+    }
+  }, []);
 
   const removeAddress = useCallback(
     (index: number) => {
@@ -248,8 +285,13 @@ export function AddressInput({
           }}
           placeholder={addresses.length === 0 ? placeholder : ""}
           data-recipient-input="true"
+          autoComplete="off"
           aria-invalid={!!error}
           aria-label={label}
+          aria-autocomplete="list"
+          aria-expanded={showSuggestions}
+          aria-controls={showSuggestions ? listId : undefined}
+          aria-activedescendant={selectedIdx >= 0 ? `${listId}-option-${selectedIdx}` : undefined}
           className={`flex-1 min-w-[80px] bg-transparent text-base sm:text-sm ${addresses.length > 0 ? "min-h-[32px]" : "min-h-[40px]"} sm:min-h-[28px] text-text-primary outline-none placeholder:text-text-tertiary/70 py-0.5`}
         />
 
@@ -257,16 +299,37 @@ export function AddressInput({
 
         {/* Autocomplete dropdown */}
         {showSuggestions && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-bg-primary/95 backdrop-blur-md border border-border-primary rounded-xl shadow-xl z-50 py-1 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-150 max-h-56 overflow-y-auto overscroll-contain">
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={`${label} suggestions`}
+            className="absolute top-full left-0 right-0 mt-1 bg-bg-primary/95 backdrop-blur-md border border-border-primary rounded-xl shadow-xl z-50 py-1 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-150 max-h-56 overflow-y-auto overscroll-contain"
+          >
             {suggestions.map((contact, i) => {
-              const displayName = contact.display_name ?? contact.email;
+              // display_name is the shape the existing suggestion tests still return.
+              const legacyName = "display_name" in contact
+                ? (contact as RecipientSuggestion & { display_name?: string | null }).display_name
+                : null;
+              const named = (contact.displayName ?? legacyName)?.trim() ?? "";
+              const displayName = named || contact.email;
+              const showEmail = named.length > 0 && named.toLowerCase() !== contact.email.toLowerCase();
               const initial = displayName.charAt(0).toUpperCase();
               const isSelected = i === selectedIdx;
               return (
-                <div key={contact.id} className="flex items-center">
+                <div key={contact.email} className="flex items-center">
                 <button
                   type="button"
-                  onMouseDown={(e) => e.preventDefault()}
+                  id={`${listId}-option-${i}`}
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setSelectedIdx(i)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onPointerDown={(event) => {
+                    // Keep the field focused so a tap is not lost to blur, and insert on press
+                    // because cancelling the pointer can swallow the later click.
+                    event.preventDefault();
+                    addAddress(contact.email);
+                  }}
                   onClick={() => addAddress(contact.email)}
                   className={`flex-1 min-w-0 text-left px-3.5 py-3 sm:py-2 text-sm flex items-center gap-2.5 transition-colors cursor-pointer touch-manipulation active:bg-accent/15 min-h-[48px] ${
                     isSelected ? "bg-accent/10 text-accent font-medium" : "hover:bg-bg-hover text-text-primary"
@@ -279,7 +342,7 @@ export function AddressInput({
                     <div className="text-sm font-medium text-text-primary truncate">
                       {displayName}
                     </div>
-                    {contact.display_name && (
+                    {showEmail && (
                       <div className="text-xs text-text-tertiary truncate">
                         {contact.email}
                       </div>
@@ -289,15 +352,14 @@ export function AddressInput({
                 <button type="button" className="mr-2 p-2 rounded-md hover:bg-bg-hover" title="Hide autocomplete suggestion"
                   aria-label={`Hide suggestion for ${contact.email}`}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={async (event) => {
+                  onPointerDown={(event) => {
+                    event.preventDefault();
                     event.stopPropagation();
-                    try {
-                      await hideRecipientSuggestion(contact.email);
-                      setSuggestions((previous) => previous.filter((item) => item.id !== contact.id));
-                      setSelectedIdx(-1);
-                    } catch {
-                      setError("Couldn’t hide this suggestion.");
-                    }
+                    void hideSuggestion(contact.email);
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void hideSuggestion(contact.email);
                   }}>
                   <X size={14} />
                 </button>

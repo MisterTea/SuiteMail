@@ -2,10 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, act } from "@testing-library/react";
 import { AddressInput } from "./AddressInput";
 
-// Mock the contacts search
 const mockSearchContacts = vi.fn().mockResolvedValue([]);
 vi.mock("@/services/db/contacts", () => ({
-  searchContacts: (...args: unknown[]) => mockSearchContacts(...args),
+  hideRecipientSuggestion: vi.fn(),
+}));
+vi.mock("@/services/db/recipientIndex", () => ({
+  searchRecipientSuggestions: (...args: unknown[]) => mockSearchContacts(...args),
+  warmRecipientIndex: vi.fn(() => Promise.resolve()),
 }));
 
 describe("AddressInput debounce behavior", () => {
@@ -42,7 +45,12 @@ describe("AddressInput debounce behavior", () => {
 
     // Advance past 200ms debounce
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    expect(mockSearchContacts).toHaveBeenCalledWith("jo", 5);
+    expect(mockSearchContacts).toHaveBeenCalledWith({
+      accountId: null,
+      query: "jo",
+      limit: 8,
+      excludeEmails: [],
+    });
   });
 
   it("should not search when input is too short", async () => {
@@ -79,7 +87,12 @@ describe("AddressInput debounce behavior", () => {
     // Now advance past debounce from last keystroke
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(mockSearchContacts).toHaveBeenCalledTimes(1);
-    expect(mockSearchContacts).toHaveBeenCalledWith("john", 5);
+    expect(mockSearchContacts).toHaveBeenCalledWith({
+      accountId: null,
+      query: "john",
+      limit: 8,
+      excludeEmails: [],
+    });
   });
   it("commits on blur without stealing focus from Subject", () => {
     const onChange = vi.fn();
@@ -110,7 +123,7 @@ describe("AddressInput debounce behavior", () => {
   });
 
   it("cancels the pending search when Enter commits an address before the debounce fires", async () => {
-    mockSearchContacts.mockResolvedValue([{ id: "c1", email: "alex@example.com", display_name: "Alex" }]);
+    mockSearchContacts.mockResolvedValue([{ email: "alex@example.com", displayName: "Alex" }]);
     const onChange = vi.fn();
     const { getByRole, queryByText } = render(<AddressInput label="To" addresses={[]} onChange={onChange} />);
     const input = getByRole("textbox", { name: "To" });
@@ -133,7 +146,7 @@ describe("AddressInput debounce behavior", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(mockSearchContacts).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(input, { key: "Enter" });
-    await act(async () => { resolveSearch([{ id: "c1", email: "alex@example.com", display_name: "Alex" }]); });
+    await act(async () => { resolveSearch([{ email: "alex@example.com", displayName: "Alex" }]); });
     expect(queryByText("Alex")).toBeNull();
     expect(input).toHaveValue("");
   });
@@ -144,6 +157,52 @@ describe("AddressInput debounce behavior", () => {
     fireEvent.change(getByRole("textbox", { name: "To" }), { target: { value: "al" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(queryByText("Alex")).not.toBeNull();
+  });
+
+  it("inserts a tapped suggestion and leaves a typed address alone until it is highlighted", async () => {
+    mockSearchContacts.mockResolvedValue([{ email: "alex@example.com", displayName: "Alex" }]);
+    const onChange = vi.fn();
+    const { getByRole } = render(<AddressInput label="To" addresses={[]} onChange={onChange} />);
+    const input = getByRole("textbox", { name: "To" });
+
+    fireEvent.change(input, { target: { value: "alex@other.com" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith(["alex@other.com"]);
+
+    onChange.mockClear();
+    fireEvent.change(input, { target: { value: "al" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith(["alex@example.com"]);
+
+    onChange.mockClear();
+    fireEvent.change(input, { target: { value: "al" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(onChange).toHaveBeenCalledWith(["alex@example.com"]);
+
+    onChange.mockClear();
+    fireEvent.change(input, { target: { value: "al" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.click(getByRole("option", { name: /Alex/ }));
+    expect(onChange).toHaveBeenCalledWith(["alex@example.com"]);
+  });
+
+  it("scopes suggestions to the mailbox being composed from", async () => {
+    const { getByRole } = render(
+      <AddressInput label="Cc" addresses={["kept@example.com"]} onChange={vi.fn()} accountId="acc-1" />,
+    );
+    fireEvent.change(getByRole("textbox", { name: "Cc" }), { target: { value: "am" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(mockSearchContacts).toHaveBeenCalledWith({
+      accountId: "acc-1",
+      query: "am",
+      limit: 8,
+      excludeEmails: ["kept@example.com"],
+    });
   });
 
 });
