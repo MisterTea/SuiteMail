@@ -203,6 +203,45 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             handleAppleModel(command, args: args, call: call)
             return
         }
+        if command == "get_startup_telemetry" {
+            call.resolve(["value": IOSCrashReporter.shared.isEnabled])
+            return
+        }
+        if command == "set_startup_telemetry" {
+            guard let enabled = args["enabled"] as? Bool else {
+                call.reject("Expected a telemetry consent boolean.")
+                return
+            }
+            call.resolve(["value": IOSCrashReporter.shared.setEnabled(enabled)])
+            return
+        }
+        if command == "record_breadcrumb" {
+            let category = args["category"] as? String ?? "event"
+            let detail = args["detail"] as? String ?? ""
+            IOSCrashReporter.shared.recordBreadcrumb(category: category, detail: detail)
+            call.resolve(["value": true])
+            return
+        }
+        if command == "report_js_error" {
+            let summary = args["summary"] as? String ?? ""
+            let stack = args["stack"] as? String ?? ""
+            IOSCrashReporter.shared.recordJsError(summary: summary, stack: stack)
+            call.resolve(["value": true])
+            return
+        }
+        if command == "is_debug_build" {
+            call.resolve(["value": IOSCrashReporter.isDebugBuild])
+            return
+        }
+        if command == "trigger_test_crash" {
+            do {
+                try IOSCrashReporter.shared.triggerTestCrash()
+                call.resolve(["value": true])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+            return
+        }
         let queue = command.hasPrefix("db_") ? MailCore.database :
             command == "credential_key" ? MailCore.keychain : DispatchQueue.global(qos: .userInitiated)
         queue.async {

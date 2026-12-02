@@ -54,6 +54,7 @@ import {
 } from "@/services/globalShortcut";
 import {
   ArrowLeft,
+  Bug,
   RefreshCw,
   Settings,
   PenLine,
@@ -105,7 +106,7 @@ import { testConnection } from "@/services/ai/aiService";
 import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
 import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
 
-type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about";
+type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about" | "developer";
 
 const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings },
@@ -119,6 +120,7 @@ const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "ai", label: "AI", icon: Sparkles },
   { id: "mailbox-ai", label: "AI", icon: Sparkles },
   { id: "about", label: "About", icon: Info },
+  { id: "developer", label: "Developer", icon: Bug },
 ];
 
 export function SettingsPage() {
@@ -141,10 +143,18 @@ export function SettingsPage() {
   const setReduceMotion = useUIStore((s) => s.setReduceMotion);
   const accounts = useAccountStore((s) => s.accounts);
   const removeAccountFromStore = useAccountStore((s) => s.removeAccount);
+  const [isDebugBuild, setIsDebugBuild] = useState(false);
+  const [testCrashError, setTestCrashError] = useState<string | null>(null);
   const { tab } = useParams({ strict: false }) as { tab?: string };
-  const activeTab = (tab && tabs.some((t) => t.id === tab) ? tab : "general") as SettingsTab;
+  const activeTab = (
+    tab && tabs.some((t) => t.id === tab) && (tab !== "developer" || isDebugBuild)
+      ? tab
+      : "general"
+  ) as SettingsTab;
   const settingsGroup = getSettingsGroup(activeTab);
-  const visibleTabs = tabs.filter((item) => getSettingsGroup(item.id) === settingsGroup);
+  const visibleTabs = tabs.filter(
+    (item) => getSettingsGroup(item.id) === settingsGroup && (item.id !== "developer" || isDebugBuild),
+  );
   const setActiveTab = (t: SettingsTab) => navigateToSettings(t);
   const [lastSync, setLastSync] = useState<Record<string, number | null>>({});
   useEffect(() => {
@@ -203,6 +213,24 @@ export function SettingsPage() {
   const [pgpIdentity, setPgpIdentity] = useState<{ publicKey: string; fingerprint: string } | null>(null);
   const [pgpCopied, setPgpCopied] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    async function detectDebugBuild() {
+      if (android || ios || isElectron()) {
+        try {
+          const debug = await platformInvoke<boolean>("is_debug_build");
+          if (!cancelled) setIsDebugBuild(debug === true);
+        } catch {
+          if (!cancelled) setIsDebugBuild(false);
+        }
+      } else if (!cancelled) {
+        setIsDebugBuild(import.meta.env.DEV);
+      }
+    }
+    void detectDebugBuild();
+    return () => { cancelled = true; };
+  }, [android, ios]);
+
   // Load settings from DB
   useEffect(() => {
     async function load() {
@@ -233,7 +261,7 @@ export function SettingsPage() {
         try { setAutostartEnabled(await platformInvoke<boolean>("get_autostart")); }
         catch (error) { setAutostartError(String(error)); }
       }
-      if (android || isElectron()) {
+      if (android || ios || isElectron()) {
         try { setStartupTelemetry(await platformInvoke<boolean>("get_startup_telemetry")); }
         catch { setStartupTelemetryError(true); }
       }
@@ -590,8 +618,8 @@ export function SettingsPage() {
                   <Section title="Privacy & Security">
                     {startupTelemetry !== null && (
                       <ToggleRow
-                        label="Share startup diagnostics"
-                        description="From your next launch, share the app version, operating system, and whether startup succeeded."
+                        label="Share diagnostics & crash reports"
+                        description="From your next launch, share app version, OS, startup status, and redacted crash reports (never email content)."
                         checked={startupTelemetry}
                         onToggle={async () => {
                           try {
@@ -749,6 +777,38 @@ export function SettingsPage() {
                     </SettingRow>
                   </Section>
 
+                </>
+              )}
+
+              {activeTab === "developer" && isDebugBuild && (
+                <>
+                  <Section title="Crash Reporting">
+                    <div className="flex items-center justify-between gap-4 py-1.5">
+                      <div>
+                        <p className="text-sm text-text-primary">Crash app</p>
+                        <p className="text-xs text-text-tertiary">
+                          Trigger a test crash to verify crash capture and telemetry dashboard reporting. Hidden in release builds.
+                        </p>
+                        {testCrashError && (
+                          <p role="alert" className="text-xs text-danger mt-1">{testCrashError}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setTestCrashError(null);
+                          try {
+                            await platformInvoke("trigger_test_crash");
+                          } catch (err) {
+                            setTestCrashError(err instanceof Error ? err.message : "Could not trigger test crash.");
+                          }
+                        }}
+                        className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20"
+                      >
+                        Crash app
+                      </button>
+                    </div>
+                  </Section>
                 </>
               )}
 

@@ -7,6 +7,7 @@ import { loadSupermailCore } from './loadAddon.js';
 import { showStartupError } from './startupError.js';
 import { setupUpdater, checkForUpdates, installUpdate } from './updater.js';
 import { createStartupTelemetry } from './telemetry.js';
+import { createCrashReporter } from './crashReporter.js';
 import { createRendererSecurity, isExternalUrl } from './rendererSecurity.js';
 import { invokeAppleModel } from './appleModel.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
@@ -66,6 +67,15 @@ const telemetry = createStartupTelemetry({
   platform: process.platform,
   packaged: app.isPackaged && !isDevMode(),
 });
+const crashReporter = createCrashReporter({
+  userData: app.getPath('userData'),
+  version: app.getVersion(),
+  platform: process.platform,
+  packaged: app.isPackaged && !isDevMode(),
+  isEnabled: () => telemetry.enabled,
+});
+crashReporter.install(app);
+void crashReporter.uploadPending();
 const autostart = createAutostart(app);
 function showMainWindow() {
   startHidden = false;
@@ -460,7 +470,21 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
   if (cmd === 'unregister_compose_shortcut') return shortcutRegistration.cancel();
   if (cmd === 'get_app_version') return app.getVersion();
   if (cmd === 'get_startup_telemetry') return telemetry.enabled;
-  if (cmd === 'set_startup_telemetry') return telemetry.setEnabled(args.enabled);
+  if (cmd === 'set_startup_telemetry') {
+    const enabled = telemetry.setEnabled(args.enabled);
+    if (enabled) void crashReporter.uploadPending();
+    return enabled;
+  }
+  if (cmd === 'record_breadcrumb') {
+    crashReporter.recordBreadcrumb(args.category, args.detail);
+    return true;
+  }
+  if (cmd === 'report_js_error') {
+    crashReporter.recordJsError(args.summary, args.stack);
+    return true;
+  }
+  if (cmd === 'is_debug_build') return !app.isPackaged || isDevMode();
+  if (cmd === 'trigger_test_crash') return crashReporter.triggerTestCrash();
   if (cmd === 'show_main_window') return showMainWindow();
   if (cmd === 'show_grouped_mail_notification') {
     if ((process.platform !== 'darwin' && process.platform !== 'win32') || !Notification.isSupported()) return false;

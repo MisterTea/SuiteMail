@@ -162,6 +162,59 @@ describe("filter preview and execution", () => {
 
       expect(affected).toHaveLength(0);
     });
+
+    it("pushes criteria into SQL WHERE without selecting body columns and paginates bounded chunks", async () => {
+      const page1 = Array.from({ length: 200 }, (_, i) => ({
+        id: `msg-${i}`,
+        thread_id: `thread-${i}`,
+        from_name: "GitHub",
+        from_address: "notifications@github.com",
+        to_addresses: "user@example.com",
+        subject: `PR #${i}`,
+        snippet: "Merged",
+        date: 1774000000000 - i,
+        is_read: 0,
+        is_starred: 0,
+        attachment_count: 1,
+      }));
+      const page2 = [
+        {
+          id: "msg-200",
+          thread_id: "thread-200",
+          from_name: "GitHub",
+          from_address: "notifications@github.com",
+          to_addresses: "user@example.com",
+          subject: "PR #200",
+          snippet: "Merged",
+          date: 1773999000000,
+          is_read: 0,
+          is_starred: 0,
+          attachment_count: 1,
+        },
+      ];
+      mockDb.select.mockResolvedValueOnce(page1).mockResolvedValueOnce(page2);
+
+      const affected = await getAffectedEmailsForFilter(
+        "acc-1",
+        { from: "github.com", body: "merged", hasAttachment: true },
+        { archive: true },
+        Number.POSITIVE_INFINITY,
+      );
+
+      expect(affected).toHaveLength(201);
+      expect(mockDb.select).toHaveBeenCalledTimes(2);
+      const [firstSql, firstParams] = mockDb.select.mock.calls[0] as [string, unknown[]];
+      const selectClause = firstSql.slice(0, firstSql.indexOf("FROM messages"));
+      expect(selectClause).not.toContain("body_text");
+      expect(selectClause).not.toContain("body_html");
+      expect(firstSql).toContain("INSTR(LOWER(COALESCE(m.from_name, '') || ' ' || COALESCE(m.from_address, '')), LOWER($2)) > 0");
+      expect(firstSql).toContain("INSTR(LOWER(COALESCE(m.body_text, '') || ' ' || COALESCE(m.body_html, '')), LOWER($3)) > 0");
+      expect(firstSql).toContain("EXISTS (SELECT 1 FROM attachments");
+      expect(firstSql).toContain("LIMIT $4 OFFSET $5");
+      expect(firstParams).toEqual(["acc-1", "github.com", "merged", 200, 0]);
+      const [, secondParams] = mockDb.select.mock.calls[1] as [string, unknown[]];
+      expect(secondParams).toEqual(["acc-1", "github.com", "merged", 200, 200]);
+    });
   });
 
   describe("applyFilterActionsToThreads", () => {

@@ -206,6 +206,7 @@ public class SuiteMailPlugin extends Plugin {
                     } else {
                         if (!(args.opt("enabled") instanceof Boolean)) throw new IllegalArgumentException("Expected a telemetry consent boolean");
                         value = startupTelemetry.setEnabled(args.getBoolean("enabled"));
+                        if (value) CrashReporter.uploadPendingAsync(getContext());
                     }
                     JSObject result = new JSObject();
                     result.put("value", value);
@@ -221,6 +222,33 @@ public class SuiteMailPlugin extends Plugin {
                     value.put("generated", summary.generated());
                     JSObject result = new JSObject();
                     result.put("value", value);
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("record_breadcrumb")) {
+                    CrashReporter.recordBreadcrumb(getContext(), args.optString("category", "event"), args.optString("detail", ""));
+                    JSObject result = new JSObject();
+                    result.put("value", true);
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("report_js_error")) {
+                    CrashReporter.recordJsError(getContext(), args.optString("summary", ""), args.optString("stack", ""));
+                    JSObject result = new JSObject();
+                    result.put("value", true);
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("is_debug_build")) {
+                    JSObject result = new JSObject();
+                    result.put("value", CrashReporter.isDebugBuild(getContext()));
+                    call.resolve(result);
+                    return;
+                }
+                if (command.equals("trigger_test_crash")) {
+                    CrashReporter.triggerTestCrash(getContext());
+                    JSObject result = new JSObject();
+                    result.put("value", true);
                     call.resolve(result);
                     return;
                 }
@@ -331,27 +359,32 @@ public class SuiteMailPlugin extends Plugin {
     }
 
     private String readRecentNativeLogs() {
+        StringBuilder combined = new StringBuilder();
+        String lastCrash = CrashReporter.readLastCrashSummary(getContext());
+        if (lastCrash != null && !lastCrash.isEmpty()) {
+            combined.append("=== Last Recorded Crash ===\n").append(lastCrash).append("\n\n");
+        }
         Process process = null;
         try {
             int pid = android.os.Process.myPid();
             process = new ProcessBuilder(
                 "logcat", "-d", "-v", "time", "-t", "400", "--pid=" + pid,
                 "-s", "SuiteMailJs", "SuiteMailProton", "SuiteMailImap", "SuiteMailBackfill",
-                "BackgroundMailWorker", "AndroidRuntime", "WM-WorkerWrapper"
+                "BackgroundMailWorker", "AndroidRuntime", "WM-WorkerWrapper", "SuiteMailCrash"
             ).redirectErrorStream(true).start();
-            StringBuilder out = new StringBuilder();
             try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    if (out.length() + line.length() + 1 > 100_000) break;
-                    out.append(line).append('\n');
+                    if (combined.length() + line.length() + 1 > 100_000) break;
+                    combined.append(line).append('\n');
                 }
             }
             process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-            return out.toString();
+            return combined.toString();
         } catch (Exception e) {
-            return "Failed to read logcat: " + e.getMessage();
+            combined.append("Failed to read logcat: ").append(e.getMessage());
+            return combined.toString();
         } finally {
             if (process != null) process.destroy();
         }

@@ -399,98 +399,147 @@ export async function getAffectedEmailsForFilter(
     ? labelMap.get(actions.applyLabel) ?? actions.applyLabel
     : undefined;
 
-  const rows = await db.select<{
-    id: string;
-    thread_id: string;
-    from_name: string | null;
-    from_address: string | null;
-    to_addresses: string | null;
-    subject: string | null;
-    snippet: string | null;
-    date: number;
-    is_read: number;
-    is_starred: number;
-    body_text: string | null;
-    body_html: string | null;
-    attachment_count: number;
-  }[]>(
-    `SELECT m.id, m.thread_id, m.from_name, m.from_address, m.to_addresses,
-            m.subject, m.snippet, m.date, m.is_read, m.is_starred,
-            m.body_text, m.body_html,
-            (SELECT COUNT(*) FROM attachments a WHERE a.message_id = m.id AND a.account_id = m.account_id AND a.is_inline = 0) as attachment_count
-     FROM messages m
-     WHERE m.account_id = $1
-     ORDER BY m.date DESC`,
-    [accountId],
-  );
+  const conditions: string[] = ["m.account_id = $1"];
+  const baseParams: unknown[] = [accountId];
+  const pushParam = (value: unknown): string => {
+    baseParams.push(value);
+    return `$${baseParams.length}`;
+  };
 
+  if (criteria.from) {
+    const p = pushParam(criteria.from);
+    conditions.push(`INSTR(LOWER(COALESCE(m.from_name, '') || ' ' || COALESCE(m.from_address, '')), LOWER(${p})) > 0`);
+  }
+  if (criteria.to) {
+    const p = pushParam(criteria.to);
+    conditions.push(`INSTR(LOWER(COALESCE(m.to_addresses, '')), LOWER(${p})) > 0`);
+  }
+  if (criteria.subject) {
+    const p = pushParam(criteria.subject);
+    conditions.push(`INSTR(LOWER(COALESCE(m.subject, '')), LOWER(${p})) > 0`);
+  }
+  if (criteria.body) {
+    const p = pushParam(criteria.body);
+    conditions.push(`INSTR(LOWER(COALESCE(m.body_text, '') || ' ' || COALESCE(m.body_html, '')), LOWER(${p})) > 0`);
+  }
+  if (criteria.hasAttachment) {
+    conditions.push(
+      `EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.account_id = m.account_id AND a.is_inline = 0)`,
+    );
+  }
+
+  const whereClause = conditions.join(" AND ");
+  const PAGE_SIZE = 200;
   const affected: AffectedEmail[] = [];
+  let offset = 0;
 
-  for (const row of rows) {
-    const hasAttachments = (row.attachment_count ?? 0) > 0;
-    const msg: ParsedMessage = {
-      id: row.id,
-      threadId: row.thread_id,
-      fromAddress: row.from_address,
-      fromName: row.from_name,
-      toAddresses: row.to_addresses,
-      ccAddresses: null,
-      bccAddresses: null,
-      replyTo: null,
-      subject: row.subject,
-      snippet: row.snippet ?? "",
-      date: row.date,
-      isRead: row.is_read === 1,
-      isStarred: row.is_starred === 1,
-      bodyHtml: row.body_html,
-      bodyText: row.body_text,
-      rawSize: 0,
-      internalDate: 0,
-      labelIds: [],
-      hasAttachments,
-      attachments: [],
-      listUnsubscribe: null,
-      listUnsubscribePost: null,
-      authResults: null,
-    };
+  while (affected.length < limit) {
+    const remaining = Number.isFinite(limit) ? Math.max(0, limit - affected.length) : PAGE_SIZE;
+    if (remaining === 0) break;
+    const pageLimit = Math.min(PAGE_SIZE, remaining);
+    const limitParam = `$${baseParams.length + 1}`;
+    const offsetParam = `$${baseParams.length + 2}`;
 
-    if (messageMatchesFilter(msg, criteria)) {
-      const changes: string[] = [];
-      if (actions.applyLabel) {
-        changes.push(`Apply label '${targetLabelName}'`);
-      }
-      if (actions.archive) {
-        changes.push("Archive from Inbox");
-      }
-      if (actions.trash) {
-        changes.push("Move to Trash");
-      }
-      if (actions.star) {
-        changes.push(row.is_starred === 1 ? "Keep starred" : "Star email");
-      }
-      if (actions.markRead) {
-        changes.push(row.is_read === 1 ? "Already read" : "Mark as read");
-      }
+    const rows = await db.select<{
+      id: string;
+      thread_id: string;
+      from_name: string | null;
+      from_address: string | null;
+      to_addresses: string | null;
+      subject: string | null;
+      snippet: string | null;
+      date: number;
+      is_read: number;
+      is_starred: number;
+      body_text?: string | null;
+      body_html?: string | null;
+      attachment_count: number;
+    }[]>(
+      `SELECT m.id, m.thread_id, m.from_name, m.from_address, m.to_addresses,
+              m.subject, m.snippet, m.date, m.is_read, m.is_starred,
+              (SELECT COUNT(*) FROM attachments a WHERE a.message_id = m.id AND a.account_id = m.account_id AND a.is_inline = 0) as attachment_count
+       FROM messages m
+       WHERE ${whereClause}
+       ORDER BY m.date DESC
+       LIMIT ${limitParam} OFFSET ${offsetParam}`,
+      [...baseParams, pageLimit, offset],
+    );
 
-      affected.push({
+    if (!rows || rows.length === 0) break;
+
+    for (const row of rows) {
+      const hasAttachments = (row.attachment_count ?? 0) > 0;
+      const hasBodyFields = row.body_text !== undefined || row.body_html !== undefined;
+      const msg: ParsedMessage = {
         id: row.id,
         threadId: row.thread_id,
-        fromName: row.from_name,
         fromAddress: row.from_address,
+        fromName: row.from_name,
         toAddresses: row.to_addresses,
+        ccAddresses: null,
+        bccAddresses: null,
+        replyTo: null,
         subject: row.subject,
-        snippet: row.snippet,
+        snippet: row.snippet ?? "",
         date: row.date,
         isRead: row.is_read === 1,
         isStarred: row.is_starred === 1,
+        bodyHtml: row.body_html ?? null,
+        bodyText: row.body_text ?? null,
+        rawSize: 0,
+        internalDate: 0,
+        labelIds: [],
         hasAttachments,
-        actionChanges: changes,
-      });
+        attachments: [],
+        listUnsubscribe: null,
+        listUnsubscribePost: null,
+        authResults: null,
+      };
 
-      if (affected.length >= limit) {
-        break;
+      // SQL already applied criteria.body when body columns are omitted; still verify header criteria
+      // (and body when present on mock rows in unit tests).
+      const effectiveCriteria = hasBodyFields ? criteria : { ...criteria, body: undefined };
+      if (messageMatchesFilter(msg, effectiveCriteria)) {
+        const changes: string[] = [];
+        if (actions.applyLabel) {
+          changes.push(`Apply label '${targetLabelName}'`);
+        }
+        if (actions.archive) {
+          changes.push("Archive from Inbox");
+        }
+        if (actions.trash) {
+          changes.push("Move to Trash");
+        }
+        if (actions.star) {
+          changes.push(row.is_starred === 1 ? "Keep starred" : "Star email");
+        }
+        if (actions.markRead) {
+          changes.push(row.is_read === 1 ? "Already read" : "Mark as read");
+        }
+
+        affected.push({
+          id: row.id,
+          threadId: row.thread_id,
+          fromName: row.from_name,
+          fromAddress: row.from_address,
+          toAddresses: row.to_addresses,
+          subject: row.subject,
+          snippet: row.snippet,
+          date: row.date,
+          isRead: row.is_read === 1,
+          isStarred: row.is_starred === 1,
+          hasAttachments,
+          actionChanges: changes,
+        });
+
+        if (affected.length >= limit) {
+          break;
+        }
       }
     }
+
+    if (rows.length < pageLimit) break;
+    offset += rows.length;
   }
 
   return affected;
@@ -507,26 +556,30 @@ export async function applyFilterActionsToThreads(
   const result = computeFilterActions(actions);
   const uniqueThreadIds = [...new Set(threadIds)];
 
-  await Promise.allSettled(
-    uniqueThreadIds.map(async (threadId) => {
-      try {
-        for (const labelId of result.addLabelIds) {
-          await addThreadLabel(accountId, threadId, labelId);
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < uniqueThreadIds.length; i += BATCH_SIZE) {
+    const batch = uniqueThreadIds.slice(i, i + BATCH_SIZE);
+    await Promise.allSettled(
+      batch.map(async (threadId) => {
+        try {
+          for (const labelId of result.addLabelIds) {
+            await addThreadLabel(accountId, threadId, labelId);
+          }
+          for (const labelId of result.removeLabelIds) {
+            await removeThreadLabel(accountId, threadId, labelId);
+          }
+          if (result.markRead) {
+            await markThreadRead(accountId, threadId, [], true);
+          }
+          if (result.star) {
+            await starThread(accountId, threadId, [], true);
+          }
+        } catch (err) {
+          console.error(`Failed to apply filter actions to thread ${threadId}:`, err);
         }
-        for (const labelId of result.removeLabelIds) {
-          await removeThreadLabel(accountId, threadId, labelId);
-        }
-        if (result.markRead) {
-          await markThreadRead(accountId, threadId, [], true);
-        }
-        if (result.star) {
-          await starThread(accountId, threadId, [], true);
-        }
-      } catch (err) {
-        console.error(`Failed to apply filter actions to thread ${threadId}:`, err);
-      }
-    }),
-  );
+      }),
+    );
+  }
 }
 
 /** Retry persisted unfinished work even when the provider has no new messages. */

@@ -32,15 +32,15 @@ export function StartupTelemetryPopover({ onClose }: { onClose: () => void }) {
     <Modal
       isOpen
       onClose={() => { if (!saving) onClose(); }}
-      title="Share startup diagnostics?"
+      title="Share diagnostics & crash reports?"
       width="sm:w-[26rem]"
       zIndex="z-[70]"
     >
       <div className="space-y-3 p-4 text-sm text-text-secondary">
         <p ref={description} tabIndex={-1}>
-          Would you share basic startup diagnostics to help us improve SuiteMail? From your
-          next launch, reports include only your app version, operating system, and whether
-          startup succeeded.
+          Would you share basic diagnostics to help us improve SuiteMail? From your
+          next launch, reports include your app version, operating system, whether
+          startup succeeded, and redacted crash reports when the app crashes.
         </p>
         <p>
           <strong className="text-text-primary">We never include any content from your emails.</strong>{" "}

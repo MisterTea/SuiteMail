@@ -5,7 +5,7 @@ const dashboardHeaders = {
   'X-Content-Type-Options': 'nosniff',
 };
 const periods = [7, 30, 90];
-const platformNames = { win32: 'Windows', darwin: 'macOS', linux: 'Linux', android: 'Android' };
+const platformNames = { win32: 'Windows', darwin: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
 const numberFormat = new Intl.NumberFormat('en-US');
 const percentFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const encoder = new TextEncoder();
@@ -38,7 +38,36 @@ function failureRate(failed, reported) {
   return reported > 0 ? percentFormat.format(failed / reported) : '—';
 }
 
-function renderDashboard(rows, days) {
+function renderCrashSection(crashes) {
+  if (!crashes.length) {
+    return '<div class="panel crash-panel"><p class="empty">No crash reports in this period.</p></div>';
+  }
+  const items = crashes.map((crash) => {
+    const detailsParts = [];
+    if (crash.stack) {
+      detailsParts.push(`<h4>Stack / Trace</h4><pre>${escapeHtml(crash.stack)}</pre>`);
+    }
+    if (crash.breadcrumbs) {
+      detailsParts.push(`<h4>Breadcrumbs</h4><pre>${escapeHtml(crash.breadcrumbs)}</pre>`);
+    }
+    return `
+      <details class="crash-item">
+        <summary>
+          <span class="badge">${escapeHtml(crash.kind)}</span>
+          <span class="crash-summary">${escapeHtml(crash.summary)}</span>
+          <span class="crash-meta">${escapeHtml(crash.version)} · ${escapeHtml(platformNames[crash.platform] ?? crash.platform)}${crash.os_version ? ` (${escapeHtml(crash.os_version)})` : ''} · ${escapeHtml(crash.created_at)}</span>
+        </summary>
+        <div class="crash-body">${detailsParts.join('') || '<p class="empty">No additional details.</p>'}</div>
+      </details>`;
+  }).join('');
+  return `
+    <div class="panel crash-panel" role="region" aria-label="Recent crash reports">
+      <div class="panel-heading">Recent crash reports (latest ${crashes.length})</div>
+      ${items}
+    </div>`;
+}
+
+function renderDashboard(rows, crashes, crashTotal, days) {
   const totals = rows.reduce((totals, row) => ({
     reported: totals.reported + row.reported,
     failed: totals.failed + row.failed,
@@ -61,7 +90,7 @@ function renderDashboard(rows, days) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Startup diagnostics · SuiteMail</title>
+  <title>Diagnostics · SuiteMail</title>
   <style>
     :root { color-scheme: light; font: 100%/1.5 system-ui, sans-serif; background: #f3f7f6; color: #142d2a; }
     * { box-sizing: border-box; }
@@ -81,6 +110,18 @@ function renderDashboard(rows, days) {
     dt { color: #48615e; }
     dd { margin: .15rem 0 0; font-size: 1.65rem; font-weight: 650; }
     .panel { overflow-x: auto; }
+    .crash-panel { margin-top: 1.5rem; }
+    .panel-heading { padding: .85rem 1rem; font-weight: 650; border-bottom: 1px solid #d8e3df; background: #e8f0ee; color: #254c46; }
+    .crash-item { border-top: 1px solid #d8e3df; }
+    .crash-item:first-of-type { border-top: none; }
+    .crash-item summary { cursor: pointer; padding: .75rem 1rem; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+    .crash-item summary:hover { background: #f7faf9; }
+    .badge { font-size: .75rem; font-weight: 650; padding: .1rem .45rem; border-radius: .35rem; background: #fde8e8; color: #9b1c1c; font-family: ui-monospace, monospace; }
+    .crash-summary { font-weight: 600; flex: 1 1 18rem; word-break: break-word; }
+    .crash-meta { font-size: .8rem; color: #48615e; }
+    .crash-body { padding: 0 1rem 1rem; }
+    .crash-body h4 { margin: .75rem 0 .25rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: #48615e; }
+    .crash-body pre { margin: 0; padding: .75rem; background: #f3f7f6; border: 1px solid #d8e3df; border-radius: .45rem; overflow-x: auto; font-size: .8rem; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
     table { border-collapse: collapse; width: 100%; white-space: nowrap; }
     caption { padding: .85rem 1rem; text-align: left; font-weight: 650; }
     th, td { text-align: left; padding: .65rem 1rem; border-top: 1px solid #d8e3df; }
@@ -94,8 +135,8 @@ function renderDashboard(rows, days) {
   <main>
     <header>
       <div>
-        <h1>SuiteMail startup diagnostics</h1>
-        <p>Opt-in startup reports for the last ${days} days, including today (UTC).</p>
+        <h1>SuiteMail diagnostics</h1>
+        <p>Opt-in startup and crash reports for the last ${days} days, including today (UTC).</p>
       </div>
       <nav aria-label="Reporting period">${periodLinks}</nav>
     </header>
@@ -103,6 +144,7 @@ function renderDashboard(rows, days) {
       <div><dt>Reported launches</dt><dd>${numberFormat.format(totals.reported)}</dd></div>
       <div><dt>Failed launches</dt><dd>${numberFormat.format(totals.failed)}</dd></div>
       <div><dt>Failure rate</dt><dd>${failureRate(totals.failed, totals.reported)}</dd></div>
+      <div><dt>Crash reports</dt><dd>${numberFormat.format(crashTotal)}</dd></div>
     </dl>
     ${rows.length ? `
     <div class="panel" role="region" aria-label="Startup reports by version and OS" tabindex="0">
@@ -115,6 +157,7 @@ function renderDashboard(rows, days) {
         <tbody>${tableRows}</tbody>
       </table>
     </div>` : '<div class="panel"><p class="empty">No startup reports in this period.</p></div>'}
+    ${renderCrashSection(crashes)}
   </main>
 </body>
 </html>`;
@@ -144,13 +187,28 @@ export async function dashboard(request, env, url) {
   if (request.method === 'HEAD') return respond(200, headers);
 
   const days = periods.find((period) => String(period) === url.searchParams.get('days')) ?? 30;
-  const { results } = await env.DB.prepare(`
-    SELECT version, platform, SUM(count) AS reported,
-      SUM(CASE WHEN result = 'failed' THEN count ELSE 0 END) AS failed
-    FROM daily_startups
-    WHERE day >= date('now', ?)
-    GROUP BY version, platform
-    ORDER BY reported DESC, version DESC, platform
-  `).bind(`-${days - 1} days`).all();
-  return respond(200, headers, renderDashboard(results, days));
+  const windowArg = `-${days - 1} days`;
+  const [{ results }, crashList, crashCountRow] = await Promise.all([
+    env.DB.prepare(`
+      SELECT version, platform, SUM(count) AS reported,
+        SUM(CASE WHEN result = 'failed' THEN count ELSE 0 END) AS failed
+      FROM daily_startups
+      WHERE day >= date('now', ?)
+      GROUP BY version, platform
+      ORDER BY reported DESC, version DESC, platform
+    `).bind(windowArg).all(),
+    env.DB.prepare(`
+      SELECT id, created_at, version, platform, kind, os_version, summary, stack, breadcrumbs
+      FROM crash_reports
+      WHERE created_at >= strftime('%Y-%m-%dT00:00:00Z', 'now', ?)
+      ORDER BY id DESC
+      LIMIT 50
+    `).bind(windowArg).all(),
+    env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM crash_reports
+      WHERE created_at >= strftime('%Y-%m-%dT00:00:00Z', 'now', ?)
+    `).bind(windowArg).first(),
+  ]);
+  return respond(200, headers, renderDashboard(results, crashList.results ?? [], Number(crashCountRow?.total ?? 0), days));
 }

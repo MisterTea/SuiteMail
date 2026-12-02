@@ -31,6 +31,7 @@ import {
 } from "@/services/filters/filterEngine";
 import { insertFilter, type FilterCriteria, type FilterActions } from "@/services/db/filters";
 import { getLabelsForAccount, ensureLabelOrFolder, type DbLabel } from "@/services/db/labels";
+import { recordCrashBreadcrumb } from "@/services/diagnostics/diagnosticLogs";
 
 export interface AiFilterSuggestModalProps {
   isOpen: boolean;
@@ -173,6 +174,7 @@ export function AiFilterSuggestModal({
       setAffectedEmails([]);
 
       try {
+        recordCrashBreadcrumb("filter_agent", "start");
         const agentResult = await suggestFilterWithPiAgent({
           prompt: q,
           accountId,
@@ -187,6 +189,7 @@ export function AiFilterSuggestModal({
         setFilterName(filter.name);
 
         // Fetch emails affected by this new filter (assuming highest priority)
+        recordCrashBreadcrumb("filter_agent", "affected_preview:start");
         const affected = await getAffectedEmailsForFilter(
           accountId,
           filter.criteria,
@@ -194,10 +197,12 @@ export function AiFilterSuggestModal({
           Number.POSITIVE_INFINITY,
         );
         if (version !== requestVersion.current) return;
+        recordCrashBreadcrumb("filter_agent", `affected_preview:done count=${affected.length}`);
         setAffectedEmails(affected);
         setPreviewReady(true);
       } catch (err) {
         if (version !== requestVersion.current) return;
+        recordCrashBreadcrumb("filter_agent", `error:${err instanceof Error ? err.name : "unknown"}`);
         console.error("Failed to suggest filter:", err);
         setError(
           err instanceof Error

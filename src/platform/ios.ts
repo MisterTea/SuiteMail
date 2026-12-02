@@ -51,7 +51,6 @@ if (isIOS()) {
   const invoke = async <T>(command: string, args: Record<string, unknown> = {}): Promise<T> => {
     if (localOnly.has(command)) return undefined as T;
     if (command === "get_app_version") return (await App.getInfo()).version as T;
-    if (command === "get_startup_telemetry") return false as T;
     // The web contract uses camelCase for IMAP operation arguments. Rust expects snake_case.
     const nativeArgs = command.startsWith("imap_") || command.startsWith("smtp_")
       ? Object.fromEntries(Object.entries(args).map(([key, value]) =>

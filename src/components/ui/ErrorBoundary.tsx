@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportFatalJsError } from "@/services/diagnostics/diagnosticLogs";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -22,7 +23,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    console.error(`[ErrorBoundary${this.props.name ? `: ${this.props.name}` : ""}]`, error, errorInfo);
+    const label = `[ErrorBoundary${this.props.name ? `: ${this.props.name}` : ""}]`;
+    console.error(label, error, errorInfo);
+    reportFatalJsError(
+      `${label} ${error.name}: ${error.message}`,
+      [error.stack, errorInfo.componentStack].filter(Boolean).join("\n"),
+    );
   }
 
   render(): ReactNode {

@@ -79,6 +79,30 @@ export function recordDiagnosticLog(level: LogLevel, args: unknown[]): void {
   }
 }
 
+function hasNativeCrashBridge(): boolean {
+  if (isAndroid()) return true;
+  try {
+    if (Capacitor.isNativePlatform()) return true;
+  } catch {
+    // ignore
+  }
+  return typeof window !== "undefined" && Boolean((window as { supermail?: unknown }).supermail);
+}
+
+export function recordCrashBreadcrumb(category: string, detail?: string): void {
+  if (!hasNativeCrashBridge()) return;
+  const cleanDetail = detail ? redactSensitiveText(detail) : "";
+  void platformInvoke("record_breadcrumb", { category, detail: cleanDetail }).catch(() => {});
+}
+
+export function reportFatalJsError(summary: string, stack?: string): void {
+  if (!hasNativeCrashBridge()) return;
+  void platformInvoke("report_js_error", {
+    summary: redactSensitiveText(summary),
+    stack: stack ? redactSensitiveText(stack) : "",
+  }).catch(() => {});
+}
+
 export function getDiagnosticLogEntries(): DiagnosticLogEntry[] {
   return [...logBuffer];
 }
@@ -125,14 +149,20 @@ export function installDiagnosticLogCapture(): void {
 
   if (typeof window !== "undefined") {
     window.addEventListener("error", (event) => {
+      const summary = `[window.error] ${event.message || "Uncaught error"}${event.filename ? ` (${event.filename}:${event.lineno}:${event.colno})` : ""}`;
       recordDiagnosticLog("error", [
-        `[window.error] ${event.message || "Uncaught error"}`,
-        event.filename ? `(${event.filename}:${event.lineno}:${event.colno})` : "",
+        summary,
         event.error ?? "",
       ]);
+      const stack = event.error instanceof Error ? event.error.stack : undefined;
+      reportFatalJsError(summary, stack);
     });
     window.addEventListener("unhandledrejection", (event) => {
       recordDiagnosticLog("error", ["[unhandledrejection]", event.reason]);
+      const reason = event.reason;
+      const summary = `[unhandledrejection] ${reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason)}`;
+      const stack = reason instanceof Error ? reason.stack : undefined;
+      reportFatalJsError(summary, stack);
     });
   }
 }

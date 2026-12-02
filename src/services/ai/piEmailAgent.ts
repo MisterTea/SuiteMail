@@ -9,6 +9,7 @@ import type { ConsentRequest } from "./consent/types";
 import { getAffectedEmailsForFilter } from "../filters/filterEngine";
 import { getActiveProviderName, getProvider } from "./providerManager";
 import { generateAppleFilterTool, supportsDesktopAppleIntelligence } from "./providers/appleProvider";
+import { recordCrashBreadcrumb } from "@/services/diagnostics/diagnosticLogs";
 
 const safeFetch: typeof fetch = async (input, init) => {
   try {
@@ -500,6 +501,7 @@ export async function suggestFilterWithPiAgent(
   const usePiModel = provider === "pi";
   const useAppleModel = provider === "apple" && supportsDesktopAppleIntelligence();
   const useTextCompletion = !usePiModel && !useAppleModel;
+  recordCrashBreadcrumb("filter_agent", `provider=${provider}`);
   const requestText = prompt.trim();
   const directAction = useAppleModel
     ? DIRECT_FILTER_ACTIONS.find(([, pattern]) => pattern.test(requestText))
@@ -534,6 +536,7 @@ export async function suggestFilterWithPiAgent(
       parameters: fn.parameters ?? { type: "object", properties: {} },
       execute: async (_id: string, rawArgs: unknown) => {
         const args = rawArgs as Record<string, unknown>;
+        recordCrashBreadcrumb("filter_agent", `step=${step} tool=${fn.name}`);
         onProgress?.(`Step ${step}: ${fn.name === "suggest_filter" ? "Checking proposed rule against your emails" : `Inspecting inbox with ${fn.name}`}`);
         let output: string;
         if (fn.name === "suggest_filter") {

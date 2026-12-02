@@ -21,6 +21,9 @@ Run these commands from the repository root with Wrangler and access to the Suit
 ```sh
 wrangler d1 execute DB --remote --config services/telemetry/wrangler.toml \
   --command "SELECT day, version, platform, result, count FROM daily_startups ORDER BY day DESC LIMIT 100"
+
+wrangler d1 execute DB --remote --config services/telemetry/wrangler.toml \
+  --command "SELECT id, created_at, version, platform, kind, os_version, summary, stack, breadcrumbs FROM crash_reports ORDER BY id DESC LIMIT 20"
 ```
 
 To publish changes, apply migrations before deploying the Worker. Both steps must be complete before Android reports can be accepted.
