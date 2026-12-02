@@ -1054,6 +1054,53 @@ export const MIGRATIONS = [
       FROM accounts a CROSS JOIN templates t WHERE a.provider IS NOT 'caldav' AND t.account_id IS NULL;
     `,
   },
+  {
+    version: 41,
+    description: "Index mailbox addresses and contact name words for recipient autocomplete",
+    sql: `
+      CREATE TABLE IF NOT EXISTS mailbox_addresses (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        display_name TEXT,
+        seen_count INTEGER NOT NULL DEFAULT 0,
+        sent_to_count INTEGER NOT NULL DEFAULT 0,
+        last_seen_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, email)
+      );
+
+      CREATE TABLE IF NOT EXISTS mailbox_address_tokens (
+        account_id TEXT NOT NULL,
+        token TEXT NOT NULL,
+        email TEXT NOT NULL,
+        PRIMARY KEY (account_id, token, email),
+        FOREIGN KEY (account_id, email) REFERENCES mailbox_addresses(account_id, email) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_mailbox_address_tokens_email
+        ON mailbox_address_tokens(account_id, email);
+
+      CREATE TABLE IF NOT EXISTS mailbox_address_sightings (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        sent_to INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, message_id, email)
+      );
+
+      CREATE TABLE IF NOT EXISTS mailbox_address_indexed_messages (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, message_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS contact_name_tokens (
+        token TEXT NOT NULL,
+        email TEXT NOT NULL,
+        PRIMARY KEY (token, email),
+        FOREIGN KEY (email) REFERENCES contacts(email) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_contact_name_tokens_email ON contact_name_tokens(email);
+    `,
+  },
 ];
 
 /**

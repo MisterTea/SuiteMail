@@ -919,6 +919,7 @@ export function Composer() {
                     label="To"
                     addresses={to}
                     onChange={setTo}
+                    accountId={activeAccountId ?? null}
                     autoFocus={!isIOS() && (mode === "forward" || (mode === "new" && to.length === 0))}
                   />
                 </div>
@@ -950,7 +951,7 @@ export function Composer() {
                 <div className="pt-2 border-t border-border-secondary/60 bg-bg-secondary/35 -mx-4 px-4 py-2 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
-                      <AddressInput label="Cc" addresses={cc} onChange={setCc} />
+                      <AddressInput label="Cc" addresses={cc} onChange={setCc} accountId={activeAccountId ?? null} />
                     </div>
                     {cc.length === 0 && bcc.length === 0 && (
                       <button
@@ -963,7 +964,7 @@ export function Composer() {
                       </button>
                     )}
                   </div>
-                  <AddressInput label="Bcc" addresses={bcc} onChange={setBcc} />
+                  <AddressInput label="Bcc" addresses={bcc} onChange={setBcc} accountId={activeAccountId ?? null} />
                 </div>
               )}
             </div>

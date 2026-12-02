@@ -192,7 +192,7 @@ Nine Zustand stores manage ephemeral UI state:
 
 ## Database
 
-SQLite via the Electron preload bridge and Rust core. 28 migrations, 35 tables total. `contract_key_sightings` stores each email address and public key seen on a signed contract.
+SQLite via the Electron preload bridge and Rust core. 28 migrations, 35 tables total. `contract_key_sightings` stores each email address and public key seen on a signed contract. Recipient autocomplete adds `mailbox_addresses`, `mailbox_address_tokens`, `mailbox_address_sightings`, `mailbox_address_indexed_messages`, and `contact_name_tokens` so To, Cc, Bcc, and forward can prefix-match people from that mailbox and the shared address book.
 
 Key tables: `accounts` (with `provider`, IMAP/SMTP fields), `messages` (with FTS5 index, `auth_results`, IMAP headers, `imap_uid`, `imap_folder`), `threads` (with `is_pinned`, `is_muted`), `thread_labels`, `labels` (with `imap_folder_path`, `imap_special_use`), `contacts`, `attachments` (with `imap_part_id`), `filter_rules`, `scheduled_emails`, `templates`, `signatures`, `image_allowlist`, `settings`, `ai_cache`, `thread_categories`, `calendar_events`, `follow_up_reminders`, `notification_vips`, `unsubscribe_actions`, `bundle_rules`, `bundled_threads`, `send_as_aliases`, `smart_folders`, `link_scan_results`, `phishing_allowlist`, `quick_steps`, `folder_sync_state` (IMAP sync tracking), `pending_operations` (offline action queue), `local_drafts` (offline draft persistence), `writing_style_profiles` (AI writing style per account), `tasks` (full task management with priorities, subtasks, recurrence), `task_tags` (custom task tag colors), `smart_label_rules` (AI-powered auto-labeling rules).
 

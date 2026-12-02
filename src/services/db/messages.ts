@@ -1,4 +1,5 @@
 import { getDb } from "./connection";
+import { indexStoredMessage } from "./recipientIndex";
 
 export interface DbMessage {
   id: string;
@@ -129,6 +130,17 @@ export async function upsertMessage(msg: {
       msg.imapFolder ?? null,
     ],
   );
+  await indexStoredMessage({
+    accountId: msg.accountId,
+    messageId: msg.id,
+    fromAddress: msg.fromAddress,
+    fromName: msg.fromName,
+    toAddresses: msg.toAddresses,
+    ccAddresses: msg.ccAddresses,
+    bccAddresses: msg.bccAddresses,
+    replyTo: msg.replyTo,
+    date: msg.date,
+  });
 }
 
 /** Point a stored message at the id Graph returned after a move. */

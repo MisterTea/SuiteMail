@@ -1,5 +1,6 @@
 import { getDb, selectFirstBy } from "./connection";
 import { normalizeEmail } from "@/utils/emailUtils";
+import { refreshContactNameTokens } from "./recipientIndex";
 
 export interface DbContact {
   id: string;
@@ -72,10 +73,16 @@ export async function updateContact(
   displayName: string | null,
 ): Promise<void> {
   const db = await getDb();
+  const existing = await db.select<{ email: string }[]>(
+    "SELECT email FROM contacts WHERE id = $1",
+    [id],
+  );
   await db.execute(
     `UPDATE contacts SET display_name = $1, updated_at = unixepoch() WHERE id = $2`,
     [displayName, id],
   );
+  const email = existing[0]?.email;
+  if (email) await refreshContactNameTokens(email, displayName);
 }
 
 /**
@@ -83,7 +90,13 @@ export async function updateContact(
  */
 export async function deleteContact(id: string): Promise<void> {
   const db = await getDb();
+  const existing = await db.select<{ email: string }[]>(
+    "SELECT email FROM contacts WHERE id = $1",
+    [id],
+  );
   await db.execute("DELETE FROM contacts WHERE id = $1", [id]);
+  const email = existing[0]?.email;
+  if (email) await refreshContactNameTokens(email, null);
 }
 
 /**
@@ -107,6 +120,12 @@ export async function upsertContact(
        updated_at = unixepoch()`,
     [id, normalizeEmail(email), displayName, avatarUrl],
   );
+  const normalized = normalizeEmail(email);
+  const stored = await db.select<{ display_name: string | null }[]>(
+    "SELECT display_name FROM contacts WHERE email = $1",
+    [normalized],
+  );
+  await refreshContactNameTokens(normalized, stored[0]?.display_name ?? displayName);
 }
 
 export async function getContactByEmail(
