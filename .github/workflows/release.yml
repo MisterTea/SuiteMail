@@ -48,15 +48,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Add Rust cross-compilation target
         if: matrix.rust_target != ''
-        run: rustup target add ${{ matrix.rust_target }}
+        shell: bash
+        run: bash .github/scripts/retry.sh rustup target add "${{ matrix.rust_target }}"
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}
       # Keep the stock Electron distribution intact for electron-builder.
+      # shell: bash so the retry helper runs on Windows, where the default shell is PowerShell.
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
       - name: Install Electron
-        run: node node_modules/electron/install.js
+        shell: bash
+        run: bash .github/scripts/retry.sh node node_modules/electron/install.js
       - name: Select Xcode for the Apple Intelligence helper
         if: matrix.platform == 'macos-arm64'
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
@@ -134,7 +138,10 @@ jobs:
           verify_app "$work_dir/SuiteMail.app"
       - name: Install Linux smoke-test dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 openbox desktop-file-utils xdotool libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libxtst6 libatk-bridge2.0-0
+        shell: bash
+        run: |
+          bash .github/scripts/retry.sh sudo apt-get update
+          bash .github/scripts/retry.sh sudo apt-get install -y xvfb dbus-x11 openbox desktop-file-utils xdotool libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libxtst6 libatk-bridge2.0-0
       - name: Verify Linux packages and updater manifest
         if: runner.os == 'Linux'
         run: |
@@ -176,14 +183,17 @@ jobs:
         with:
           packages: platform-tools
       - name: Install Android toolchain
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+        shell: bash
+        run: bash .github/scripts/retry.sh sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
-      - run: npm ci --ignore-scripts
+      - name: Install dependencies
+        shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
       - name: Build signed APK
         shell: bash
         env:
