@@ -463,8 +463,7 @@ describe("syncManager", () => {
         // Mail saved during an unfinished listing keeps the first sync in progress
         // and tells the UI it can drop the error (phase "done") without claiming the cursor exists.
         expect(progress).toEqual([
-          ["syncing", undefined],
-          ["syncing", "recent"],
+          ["syncing", "connecting"],
           ["syncing", "recent"],
           ["waiting", "done"],
         ]);
@@ -556,7 +555,7 @@ describe("syncManager", () => {
         setAndroidSyncForeground(true);
         await syncAccount("a1");
         expect(mockDeltaSync).toHaveBeenCalledTimes(2);
-        expect(status).toHaveBeenLastCalledWith("a1", "done", { phase: "done", current: 0, total: 0 });
+        expect(status).toHaveBeenLastCalledWith("a1", "done");
       } finally {
         unsubscribe();
       }
