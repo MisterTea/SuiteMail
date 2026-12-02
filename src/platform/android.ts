@@ -2,13 +2,15 @@ import { Capacitor } from "@capacitor/core";
 import { registerPluginOnce } from "./pluginRegistry";
 import { App } from "@capacitor/app";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
-import type { PlatformBridge } from "./index";
+import type { PlatformBridge, RenderPdfPagesResult } from "./index";
+import { base64Encode } from "@/utils/crypto";
 import { checkForUpdateAutomatically } from "../services/updateManager";
 import { installMobileViewport } from "./mobileViewport";
 
 interface NativeCore {
   invoke(options: { command: string; args: Record<string, unknown> }): Promise<{ value: unknown }>;
   openUrl(options: { url: string }): Promise<void>;
+  renderPdfPages(options: { data: string; startPage?: number; maxPages?: number; maxWidth?: number }): Promise<RenderPdfPagesResult>;
 }
 
 // The same platform contract as desktop; mail and SQLite execute locally in Rust.
@@ -41,6 +43,12 @@ if (Capacitor.getPlatform() === "android") {
       execute: (query, params = []) => invoke("db_execute", { query, params }),
     },
     openUrl: (url) => native.openUrl({ url }),
+    renderPdfPages: (bytes, options) => native.renderPdfPages({
+      data: base64Encode(bytes),
+      startPage: options?.startPage,
+      maxPages: options?.maxPages,
+      maxWidth: options?.maxWidth,
+    }),
     fs: {
       mkdir: async (path, options) => { await Filesystem.mkdir({ ...pathOptions(path), recursive: options?.recursive }); },
       exists: async (path) => { try { await Filesystem.stat(pathOptions(path)); return true; } catch { return false; } },

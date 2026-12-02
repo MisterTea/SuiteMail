@@ -56,7 +56,7 @@ export async function identifyGoogleMailbox(token, kind, audiences) {
   }
   if (kind !== 'email-token' || !token || token.length > 4096) return null;
   const headers = { Authorization: `Bearer ${token}` };
-  // Android obtains a separate OAuth token restricted to userinfo.email. Never accept Gmail scopes here.
+  // Older Android builds can register with a token restricted to identity scopes.
   const info = await fetch('https://oauth2.googleapis.com/tokeninfo', { method: 'POST', headers });
   if (!info.ok) return null;
   const { aud, scope } = await info.json();

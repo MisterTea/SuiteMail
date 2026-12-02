@@ -6,6 +6,7 @@ import { getMailboxAiBoolean } from "./mailboxAiSettings";
 import type { AiCompletionRequest } from "./types";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
 import type { Thread } from "@/stores/threadStore";
+import { platformInvoke } from "@/platform";
 import {
   SUMMARIZE_PROMPT,
   INBOX_SUMMARY_PROMPT,
@@ -66,6 +67,7 @@ function stripQuotedLines(text: string): string {
   const authored: string[] = [];
   for (const [index, line] of lines.entries()) {
     if (/^\s*>/.test(line)) continue;
+    if (line.trim() === "--") break;
     if (/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line) ||
         /^\s*Begin forwarded message:\s*$/i.test(line)) break;
 
@@ -108,19 +110,44 @@ function summaryMessageText(message: DbMessage): string {
 
 const THREAD_SUMMARY_CACHE_TYPE = "summary_v2";
 
+function summarizeAndroidMail(subject: string, body: string, useModel: boolean, preview: boolean) {
+  return platformInvoke<{ text: string; generated: boolean }>("summarize_mail", { subject, body, useModel, preview });
+}
+
+function recentSummaryMessages(messages: DbMessage[]) {
+  const recent = messages.slice(-4);
+  return recent.map((message, index) => ({
+    from: message.from_name || message.from_address,
+    body: summaryMessageText(message).slice(0, index === recent.length - 1 ? 3200 : 900),
+  }));
+}
+
 export async function summarizeThread(
   threadId: string,
   accountId: string,
   messages: DbMessage[],
   refresh = false,
 ): Promise<string> {
+  const android = Capacitor.getPlatform() === "android";
+  const useModel = android && await getMailboxAiBoolean("ai_mediapipe_summaries", accountId);
+  const cacheType = android
+    ? `${THREAD_SUMMARY_CACHE_TYPE}_${useModel ? "mediapipe" : "heuristic"}`
+    : THREAD_SUMMARY_CACHE_TYPE;
   if (!refresh) {
-    const cached = await getAiCache(accountId, threadId, THREAD_SUMMARY_CACHE_TYPE);
+    const cached = await getAiCache(accountId, threadId, cacheType);
     if (cached) return cached;
   }
 
   await requireIosMailboxAi(accountId);
   const subject = messages[0]?.subject ?? "No subject";
+  if (android) {
+    const body = recentSummaryMessages(messages).map((message) => message.body).filter(Boolean).join("\n\n");
+    const summary = await summarizeAndroidMail(subject, body, useModel, false);
+    if (summary.text && (!useModel || summary.generated)) {
+      await setAiCache(accountId, threadId, cacheType, summary.text);
+    }
+    return summary.text;
+  }
   const formatted = messages.map((message) => formatMessage(message, summaryMessageText(message))).join("\n---\n");
   const combined = `Subject: ${subject}\n\n${formatted}`.slice(0, 6000);
   const summary = await callAi(SUMMARIZE_PROMPT, combined);
@@ -137,9 +164,14 @@ export async function summarizeInboxThread(
   { accountId, id, subject, lastMessageAt, messageCount }: Pick<Thread, "accountId" | "id" | "subject" | "lastMessageAt" | "messageCount">,
   signal: AbortSignal,
 ): Promise<string | null> {
+  const android = Capacitor.getPlatform() === "android";
+  const useModel = android && await getMailboxAiBoolean("ai_mediapipe_summaries", accountId);
+  const cacheType = android
+    ? `${INBOX_SUMMARY_CACHE_TYPE}_${useModel ? "mediapipe" : "heuristic"}`
+    : INBOX_SUMMARY_CACHE_TYPE;
   const revision = `${lastMessageAt}:${messageCount}\n`;
   const readCachedSummary = async () => {
-    const cached = await getAiCache(accountId, id, INBOX_SUMMARY_CACHE_TYPE);
+    const cached = await getAiCache(accountId, id, cacheType);
     return cached?.startsWith(revision) ? cached.slice(revision.length) : null;
   };
 
@@ -155,13 +187,17 @@ export async function summarizeInboxThread(
     const messages = await getMessagesForThread(accountId, id);
     if (messages.length !== messageCount || !messages.length || signal.aborted) return null;
 
-    const recent = messages.slice(-4).map((message, index, selected) => ({
-      from: message.from_name || message.from_address,
-      body: summaryMessageText(message).slice(0, index === selected.length - 1 ? 3200 : 900),
-    }));
+    const recent = recentSummaryMessages(messages);
+    if (android) {
+      const summary = await summarizeAndroidMail(subject ?? "", recent.map(({ body }) => body).filter(Boolean).join("\n\n"), useModel, true);
+      if (summary.text && (!useModel || summary.generated)) {
+        await setAiCache(accountId, id, cacheType, revision + summary.text);
+      }
+      return summary.text || null;
+    }
     const content = JSON.stringify({ subject, messages: recent });
     const summary = (await callAi(INBOX_SUMMARY_PROMPT, content)).replace(/\s+/g, " ").trim();
-    if (summary) await setAiCache(accountId, id, INBOX_SUMMARY_CACHE_TYPE, revision + summary);
+    if (summary) await setAiCache(accountId, id, cacheType, revision + summary);
     return summary || null;
   });
   inboxSummaryQueue = request.then(() => undefined, () => undefined);

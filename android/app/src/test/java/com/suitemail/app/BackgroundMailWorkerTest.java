@@ -106,8 +106,8 @@ public class BackgroundMailWorkerTest {
             .put("snippet", "Good morning, Lake Travis!").put("payload", payload);
         BackgroundMailWorker.NotifiableMessage note = BackgroundMailWorker.extractNotifiableMessage(message, "me@example.com");
 
-        assertEquals(update, note.preview(true));
-        assertEquals("Good morning, Lake Travis!", note.preview(false));
+        assertEquals(update, note.preview(null, BackgroundMailWorker.SummaryMode.HEURISTIC));
+        assertEquals("Good morning, Lake Travis!", note.preview(null, BackgroundMailWorker.SummaryMode.NONE));
     }
 
     @Test public void fallsBackToTheProviderPreviewWhenTheBodyHasOnlyAGreeting() throws Exception {
@@ -115,7 +115,7 @@ public class BackgroundMailWorkerTest {
             .put("bodyPreview", "Hello, team!").put("bodyContent", "Hello, team!").put("bodyContentType", "text");
         BackgroundMailWorker.NotifiableMessage note =
             BackgroundMailWorker.extractGraphNotifiableMessage(message, "me@example.com", null);
-        assertEquals("Hello, team!", note.preview(true));
+        assertEquals("Hello, team!", note.preview(null, BackgroundMailWorker.SummaryMode.HEURISTIC));
     }
 
     @Test public void encryptsAndDecryptsCredentialsWithAesGcm() throws Exception {

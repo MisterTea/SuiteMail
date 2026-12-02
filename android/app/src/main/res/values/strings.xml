@@ -4,6 +4,7 @@
     <string name="title_activity_main">SuiteMail</string>
     <string name="package_name">com.suitemail.app</string>
     <string name="custom_url_scheme">com.suitemail.app</string>
+    <string name="gmail_push_google_client_id" translatable="false">629221757863-4rkfo76juoasl6gg7039qhgc5cbik7r8.apps.googleusercontent.com</string>
     <string name="notification_action_archive">Archive</string>
     <string name="notification_action_mark_read">Mark as read</string>
     <string name="notification_action_reply">Reply</string>

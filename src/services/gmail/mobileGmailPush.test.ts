@@ -28,7 +28,7 @@ beforeEach(() => {
   mocks.setting.mockResolvedValue(null);
   mocks.pushToken.mockResolvedValue({ platform: "android", token: "native-token" });
   mocks.permission.mockResolvedValue(true);
-  mocks.identity.mockResolvedValue({ kind: "email-token", token: "identity-only" });
+  mocks.identity.mockResolvedValue({ kind: "id-token", token: "identity-only" });
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -41,7 +41,9 @@ describe("mobile Gmail push", () => {
     await setGmailPushEnabled(accountId, true);
     expect(mocks.identity).toHaveBeenCalledWith("mailbox@gmail.com");
     expect(mocks.fetch.mock.calls[1]?.[1]?.headers.Authorization).toBe("Bearer identity-only");
-    expect(JSON.parse(mocks.fetch.mock.calls[1]?.[1]?.body)).toMatchObject({ platform: "android", token: "native-token" });
+    expect(JSON.parse(mocks.fetch.mock.calls[1]?.[1]?.body)).toMatchObject({
+      platform: "android", token: "native-token", email: "mailbox@gmail.com", identityKind: "id-token",
+    });
     expect(mocks.gmail).toHaveBeenCalledWith("/watch", { method: "POST", body: JSON.stringify({ topicName: topic, labelIds: ["INBOX"], labelFilterBehavior: "include" }) });
     expect(JSON.parse(mocks.setSetting.mock.lastCall?.[1])).toMatchObject({ enabled: true, expiration });
   });

@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { Sparkles, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import { isAiAvailable } from "@/services/ai/providerManager";
+import { getMailboxAiBoolean } from "@/services/ai/mailboxAiSettings";
 import { summarizeThread } from "@/services/ai/aiService";
 import type { DbMessage } from "@/services/db/messages";
 
@@ -19,7 +21,10 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
   useEffect(() => {
     if (messages.length < 2) return;
     let active = true;
-    isAiAvailable(accountId).then((avail) => {
+    const availability = Capacitor.getPlatform() === "android"
+      ? getMailboxAiBoolean("ai_enabled", accountId)
+      : isAiAvailable(accountId);
+    availability.then((avail) => {
       if (active) setAvailable(avail);
     });
     return () => { active = false; };
@@ -56,7 +61,7 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
         className="flex items-center gap-2 w-full text-left"
       >
         <Sparkles size={14} className="text-accent shrink-0" />
-        <span className="text-xs font-medium text-accent flex-1">AI Summary</span>
+        <span className="text-xs font-medium text-accent flex-1">{Capacitor.getPlatform() === "android" ? "Summary" : "AI Summary"}</span>
         {summary && (
           <span
             role="button"

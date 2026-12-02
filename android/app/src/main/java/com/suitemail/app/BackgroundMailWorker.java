@@ -161,10 +161,10 @@ public class BackgroundMailWorker extends Worker {
             this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;this.body=body;
         }
 
-        String preview(boolean summarize) {
-            if (summarize) {
+        String preview(Context context, SummaryMode mode) {
+            if (mode != SummaryMode.NONE) {
                 try {
-                    String summary = MailNotificationPreview.summarize(subject, body.get());
+                    String summary = MailSummarizer.summarize(context, subject, body.get(), mode == SummaryMode.MODEL, true).text();
                     if (!summary.isEmpty()) return summary;
                 } catch (RuntimeException malformedBody) {
                     // Preserve delivery if a provider sends a body the preview cannot parse.
@@ -270,18 +270,25 @@ public class BackgroundMailWorker extends Worker {
         return true;
     }
 
-    private boolean shouldSummarize(String accountId) {
+    enum SummaryMode { NONE, HEURISTIC, MODEL }
+
+    private SummaryMode summaryMode(String accountId) {
         try {
             JSONArray rows = AppDatabase.select(context,
                 "SELECT COALESCE((SELECT value FROM settings WHERE key=$1), "
                     + "(SELECT value FROM settings WHERE key='ai_enabled'), 'true') AS enabled, "
                     + "COALESCE((SELECT value FROM settings WHERE key=$2), "
-                    + "(SELECT value FROM settings WHERE key='ai_auto_summarize'), 'true') AS summarize",
-                "ai_enabled:" + accountId, "ai_auto_summarize:" + accountId);
+                    + "(SELECT value FROM settings WHERE key='ai_auto_summarize'), 'true') AS summarize, "
+                    + "COALESCE((SELECT value FROM settings WHERE key=$3), "
+                    + "(SELECT value FROM settings WHERE key='ai_mediapipe_summaries'), 'true') AS model",
+                "ai_enabled:" + accountId, "ai_auto_summarize:" + accountId, "ai_mediapipe_summaries:" + accountId);
             JSONObject settings = rows.getJSONObject(0);
-            return !"false".equals(settings.getString("enabled")) && !"false".equals(settings.getString("summarize"));
+            if ("false".equals(settings.getString("enabled")) || "false".equals(settings.getString("summarize"))) {
+                return SummaryMode.NONE;
+            }
+            return "false".equals(settings.getString("model")) ? SummaryMode.HEURISTIC : SummaryMode.MODEL;
         } catch (Exception unavailable) {
-            return false;
+            return SummaryMode.NONE;
         }
     }
 
@@ -299,9 +306,9 @@ public class BackgroundMailWorker extends Worker {
         if(fresh.isEmpty())return;
         String group="mailbox:"+accountId;
         if(fresh.size()<=MAX_INDIVIDUAL_NOTIFICATIONS){
-            boolean summarize = shouldSummarize(accountId);
+            SummaryMode mode = summaryMode(accountId);
             for(NotifiableMessage item:fresh){
-                String preview = item.preview(summarize);
+                String preview = item.preview(context, mode);
                 String body=preview.isEmpty()?item.subject:item.subject+" \u2014 "+preview;
                 String largeBody=preview.isEmpty()?null:item.subject+"\n"+preview;
                 JSObject extra=new JSObject();

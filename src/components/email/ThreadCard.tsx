@@ -27,7 +27,7 @@ const HORIZONTAL_SWIPE_RATIO = 1.5;
 
 interface ThreadCardProps {
   thread: Thread;
-  summarize?: boolean;
+  summarize?: boolean | "mediapipe" | "heuristic";
   isSelected: boolean;
   onClick: (thread: Thread) => void;
   onContextMenu?: (e: React.MouseEvent, threadId: string) => void;
@@ -79,7 +79,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const previewRef = useRef<HTMLSpanElement>(null);
   const canSummarize = summarize && emailDensity !== "compact" && !isSpam && !isDraft && !searchQuery?.trim();
   const { accountId, id, subject, lastMessageAt, messageCount } = thread;
-  const summaryKey = JSON.stringify([accountId, id, lastMessageAt, messageCount]);
+  const summaryKey = JSON.stringify([accountId, id, lastMessageAt, messageCount, summarize]);
   const [previewSummary, setPreviewSummary] = useState<{ key: string; text: string }>();
   const summary = canSummarize && previewSummary?.key === summaryKey ? previewSummary.text : null;
 

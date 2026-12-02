@@ -1,7 +1,7 @@
 import { readAttachmentBytes } from "@/services/attachments/readAttachmentBytes";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { platformSaveFile } from "@/platform";
+import { platformSaveFile, type RenderedPdfPage } from "@/platform";
 import { getAttachmentsForMessage, type DbAttachment } from "@/services/db/attachments";
 import { getEmailProvider } from "@/services/email/providerFactory";
 import { hasCalendarSupport } from "@/services/calendar/providerFactory";
@@ -365,6 +365,14 @@ function calendarAddedMessage(result: { added: number; skipped: number; summarie
   return addedText;
 }
 
+const PDF_PAGE_BATCH_SIZE = 10;
+
+function getPdfRenderWidth(): number {
+  if (typeof window === "undefined") return 1080;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  return Math.min(1440, Math.max(720, Math.round(window.innerWidth * dpr)));
+}
+
 export function AttachmentPreview({
   attachment,
   accountId,
@@ -380,10 +388,14 @@ export function AttachmentPreview({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [pdfPages, setPdfPages] = useState<RenderedPdfPage[] | null>(null);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [loadingMorePages, setLoadingMorePages] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bytesRef = useRef<Uint8Array | null>(null);
 
   const isPreviewable = canPreview(attachment.mime_type, attachment.filename);
+  const pdfAttachment = isPdf(attachment.mime_type, attachment.filename);
 
   const fetchData = useCallback(async (): Promise<Uint8Array> => {
     if (bytesRef.current) return bytesRef.current;
@@ -395,30 +407,69 @@ export function AttachmentPreview({
   }, [accountId, messageId, attachment]);
 
   const handlePreviewLoad = useCallback(async () => {
-    if (!isPreviewable || blobUrl) return;
+    if (!isPreviewable || blobUrl || pdfPages) return;
 
     setLoading(true);
     try {
       const bytes = await fetchData();
-      const effectiveMime = isPdf(attachment.mime_type, attachment.filename)
+      if (pdfAttachment && window.supermail?.renderPdfPages) {
+        const result = await window.supermail.renderPdfPages(bytes, {
+          startPage: 0,
+          maxPages: PDF_PAGE_BATCH_SIZE,
+          maxWidth: getPdfRenderWidth(),
+        });
+        if (result.pages.length === 0) {
+          setError("This PDF has no pages to display");
+        } else {
+          setPdfPages(result.pages);
+          setPdfPageCount(result.pageCount);
+        }
+        return;
+      }
+      const effectiveMime = pdfAttachment
         ? "application/pdf"
         : (attachment.mime_type ?? "application/octet-stream");
       const blob = new Blob([bytes.buffer as ArrayBuffer], { type: effectiveMime });
       setBlobUrl(URL.createObjectURL(blob));
     } catch (err) {
       console.error("Failed to load preview:", err);
-      setError("Failed to load preview");
+      const message = err instanceof Error && err.message.includes("password-protected")
+        ? err.message
+        : "Failed to load preview";
+      setError(message);
     } finally {
       setLoading(false);
     }
-  }, [attachment, isPreviewable, blobUrl, fetchData]);
+  }, [attachment, isPreviewable, pdfAttachment, blobUrl, pdfPages, fetchData]);
+
+  const handleLoadMorePages = useCallback(async () => {
+    if (!window.supermail?.renderPdfPages || loadingMorePages || !pdfPages || pdfPages.length >= pdfPageCount) {
+      return;
+    }
+    setLoadingMorePages(true);
+    try {
+      const bytes = await fetchData();
+      const result = await window.supermail.renderPdfPages(bytes, {
+        startPage: pdfPages.length,
+        maxPages: PDF_PAGE_BATCH_SIZE,
+        maxWidth: getPdfRenderWidth(),
+      });
+      setPdfPages((prev) => (prev ? [...prev, ...result.pages] : result.pages));
+      setPdfPageCount(result.pageCount);
+    } catch (err) {
+      console.error("Failed to load additional PDF pages:", err);
+      setError("Failed to load additional PDF pages");
+    } finally {
+      setLoadingMorePages(false);
+    }
+  }, [fetchData, loadingMorePages, pdfPages, pdfPageCount]);
 
   // Trigger preview load for previewable types
   useEffect(() => {
-    if (isPreviewable && !blobUrl && !loading && !error) {
+    if (isPreviewable && !blobUrl && !pdfPages && !loading && !error) {
       handlePreviewLoad();
     }
-  }, [isPreviewable, blobUrl, loading, error, handlePreviewLoad]);
+  }, [isPreviewable, blobUrl, pdfPages, loading, error, handlePreviewLoad]);
 
   const handleDownload = async () => {
     if (saving) return;
@@ -482,6 +533,8 @@ export function AttachmentPreview({
     </div>
   );
 
+  const showingNativePdf = !loading && !error && pdfPages !== null && pdfPages.length > 0;
+
   return (
     <Modal
       isOpen={true}
@@ -492,7 +545,10 @@ export function AttachmentPreview({
       renderHeader={header}
     >
       {/* Allow native right-click in preview (save image, copy, etc.) */}
-      <div className="flex-1 overflow-auto min-h-[200px] flex items-center justify-center p-4" data-native-context-menu>
+      <div
+        className={`flex-1 overflow-auto min-h-[200px] flex ${showingNativePdf ? "items-start justify-center p-2 sm:p-4" : "items-center justify-center p-4"}`}
+        data-native-context-menu
+      >
         {loading && (
           <p className="text-sm text-text-tertiary">Loading preview...</p>
         )}
@@ -506,7 +562,40 @@ export function AttachmentPreview({
             className="max-w-full max-h-[70vh] object-contain rounded"
           />
         )}
-        {!loading && !error && blobUrl && isPdf(attachment.mime_type, attachment.filename) && (
+        {showingNativePdf && (
+          <div className="w-full flex flex-col items-center gap-3 pb-2" data-testid="native-pdf-preview">
+            {pdfPages.map((page) => (
+              <figure key={page.pageNumber} className="w-full flex flex-col items-center gap-1">
+                <img
+                  src={page.dataUrl}
+                  alt={`${attachment.filename ?? "PDF"} - Page ${page.pageNumber}`}
+                  width={page.width}
+                  height={page.height}
+                  className="w-full h-auto rounded shadow-sm bg-white block"
+                />
+                {pdfPageCount > 1 && (
+                  <figcaption className="text-[11px] text-text-tertiary">
+                    Page {page.pageNumber} of {pdfPageCount}
+                  </figcaption>
+                )}
+              </figure>
+            ))}
+            {pdfPages.length < pdfPageCount && (
+              <button
+                type="button"
+                style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+                onClick={() => void handleLoadMorePages()}
+                disabled={loadingMorePages}
+                className="px-4 py-2 text-xs font-medium text-text-primary bg-bg-secondary hover:bg-bg-hover border border-border-primary rounded-lg transition-colors disabled:opacity-50"
+              >
+                {loadingMorePages
+                  ? "Loading pages..."
+                  : `Load more pages (${pdfPages.length} of ${pdfPageCount} shown)`}
+              </button>
+            )}
+          </div>
+        )}
+        {!loading && !error && blobUrl && !pdfPages && pdfAttachment && (
           <iframe
             src={blobUrl}
             title={attachment.filename ?? "PDF preview"}

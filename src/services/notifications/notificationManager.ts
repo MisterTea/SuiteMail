@@ -142,7 +142,9 @@ export async function requestMailNotificationPermission(): Promise<boolean> {
 
 async function getNotificationSummary(accountId: string, threadId: string, signal: AbortSignal): Promise<string | null> {
   if (!(await getMailboxAiBoolean("ai_auto_summarize", accountId)) || signal.aborted) return null;
-  const available = !signal.aborted && await isAiAvailable(accountId);
+  const available = Capacitor.getPlatform() === "android"
+    ? await getMailboxAiBoolean("ai_enabled", accountId)
+    : await isAiAvailable(accountId);
   if (!available || signal.aborted) return null;
   const thread = await getThreadById(accountId, threadId);
   if (!thread || signal.aborted) return null;

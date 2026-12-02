@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
       ? [{ id: "a1", account_id: "acc-1", sender_address: "trusted@work.com" }]
       : [{ id: "a2", account_id: "acc-2", sender_address: "trusted@personal.com" }],
   ),
+  addImageAllowlistChangeListener: vi.fn((_listener: (change: { accountId: string }) => void) => () => {}),
+  removeFromAllowlist: vi.fn(async (_accountId: string, _address: string) => {}),
   getAliasesForAccount: vi.fn(async (accountId: string) =>
     accountId === "acc-1"
       ? [{ id: "al1", account_id: "acc-1", email: "alias@work.com", display_name: "Work Alias", is_primary: 1, is_default: 1, verification_status: "accepted" }]
@@ -76,10 +78,10 @@ vi.mock("@/services/db/accounts", () => ({
 }));
 
 vi.mock("@/services/db/imageAllowlist", () => ({
-  addImageAllowlistChangeListener: () => () => {},
+  addImageAllowlistChangeListener: mocks.addImageAllowlistChangeListener,
   getAllowlistForAccount: mocks.getAllowlistForAccount,
   addToAllowlist: vi.fn(async () => {}),
-  removeFromAllowlist: vi.fn(async () => {}),
+  removeFromAllowlist: mocks.removeFromAllowlist,
 }));
 
 vi.mock("@/services/db/notificationVips", () => ({ getAllVipSenders: vi.fn(async () => []) }));
@@ -303,6 +305,10 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.getByRole("heading", { name: "Mailbox settings" })).toBeInTheDocument();
     expect(screen.getByRole("definition")).toHaveTextContent("work@example.com");
     expect(screen.queryByRole("combobox", { name: "Mailbox account" })).not.toBeInTheDocument();
+    const search = await screen.findByRole("searchbox", { name: "Search trusted image senders" });
+    await waitFor(() => expect(mocks.getAllowlistForAccount).toHaveBeenCalledWith("acc-1"));
+    expect(screen.queryByText("trusted@work.com")).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "trust" } });
     expect(await screen.findByText("trusted@work.com")).toBeInTheDocument();
     expect(await screen.findByText("Work Alias <alias@work.com>")).toBeInTheDocument();
     expect(screen.getByText("Metadata & Audit History")).toBeInTheDocument();
@@ -317,9 +323,35 @@ describe("Mailbox General and Accounts settings reorganization", () => {
 
     act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
     expect(screen.getByRole("definition")).toHaveTextContent("personal@example.com");
+    const personalSearch = await screen.findByRole("searchbox", { name: "Search trusted image senders" });
+    expect(personalSearch).toHaveValue("");
+    fireEvent.change(personalSearch, { target: { value: "trust" } });
     expect(await screen.findByText("trusted@personal.com")).toBeInTheDocument();
+    expect(screen.queryByText("trusted@work.com")).not.toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Calendar (CalDAV)", level: 3 })).toBeInTheDocument();
     expect(mocks.getMetadataHistory).toHaveBeenCalledWith("acc-2", { limit: 50 });
+  });
+
+  it("finds trusted senders by email prefix and removes a matching sender", async () => {
+    mocks.tab = "mailbox-general";
+    render(<SettingsPage />);
+    const search = await screen.findByRole("searchbox", { name: "Search trusted image senders" });
+
+    fireEvent.change(search, { target: { value: "work.com" } });
+    expect(await screen.findByText("No matching trusted image senders.")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: " TRuSt " } });
+    const remove = await screen.findByRole("button", { name: "Remove trusted@work.com" });
+    mocks.removeFromAllowlist.mockImplementationOnce(async (accountId) => {
+      mocks.getAllowlistForAccount.mockResolvedValueOnce([]);
+      mocks.addImageAllowlistChangeListener.mock.lastCall?.[0]({ accountId });
+    });
+    fireEvent.click(remove);
+
+    expect(mocks.removeFromAllowlist).toHaveBeenCalledExactlyOnceWith("acc-1", "trusted@work.com");
+    expect(await screen.findByText("No matching trusted image senders.")).toBeInTheDocument();
+    expect(remove).not.toBeInTheDocument();
+    expect(search).toHaveValue(" TRuSt ");
   });
 
   it("saves all composing preferences for the current mailbox and preserves legacy defaults for others", async () => {

@@ -64,7 +64,10 @@ async function register(request, env) {
       || !registrationKeyPattern.test(key) || !mailboxAddress(email)) return empty(400);
   if (!ready(env) || !providerReady(env, platform)) return empty(503);
   const proof = request.headers.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1];
-  const verified = await identifyGoogleMailbox(proof, identityKind, env.GOOGLE_CLIENT_IDS.trim().split(/\s+/));
+  const audiences = platform === 'android' && identityKind === 'id-token'
+    ? [env.GOOGLE_ANDROID_PUSH_CLIENT_ID].filter(Boolean)
+    : env.GOOGLE_CLIENT_IDS.trim().split(/\s+/);
+  const verified = await identifyGoogleMailbox(proof, identityKind, audiences);
   if (!verified || verified !== mailboxAddress(email)) return empty(403);
   const keyHash = await hashKey(key);
   const mailbox = await mailboxKey(env, verified);
@@ -112,7 +115,9 @@ async function acceptMailboxChange(request, env) {
   let event;
   try {
     const encoded = payload.message.data.replaceAll('-', '+').replaceAll('_', '/');
-    event = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), char => char.charCodeAt(0))));
+    // Gmail can send a JSON number. Keep its original digits for 64-bit history IDs.
+    event = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), char => char.charCodeAt(0))),
+      (key, value, context) => key === 'historyId' && typeof value === 'number' ? context.source : value);
   } catch {
     return empty();
   }

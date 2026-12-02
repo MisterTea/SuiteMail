@@ -48,6 +48,7 @@ import {
   TrashEmptyIllustration,
 } from "../ui/illustrations";
 import { getMailboxAiBoolean } from "@/services/ai/mailboxAiSettings";
+import { Capacitor } from "@capacitor/core";
 import { isAiAvailable } from "@/services/ai/providerManager";
 
 const PAGE_SIZE = 50;
@@ -101,18 +102,26 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const activeLabel = useActiveLabel();
   const deviceDrafts = useIOSDrafts(activeAccountId ?? "", isIOS() && activeLabel === "drafts");
   const isInboxView = activeLabel === "inbox" || activeLabel === "focused" || activeLabel === "other";
-  const [inboxSummariesEnabled, setInboxSummariesEnabled] = useState(false);
+  const [inboxSummaryMode, setInboxSummaryMode] = useState<boolean | "mediapipe" | "heuristic">(false);
 
   useEffect(() => {
     if (!activeAccountId || !isInboxView || typeof IntersectionObserver === "undefined") return;
     let check = 0;
     const update = async () => {
       const current = ++check;
-      setInboxSummariesEnabled(false);
+      setInboxSummaryMode(false);
       try {
         if (!(await getMailboxAiBoolean("ai_auto_summarize", activeAccountId)) || current !== check) return;
+        if (Capacitor.getPlatform() === "android") {
+          const [enabled, useModel] = await Promise.all([
+            getMailboxAiBoolean("ai_enabled", activeAccountId),
+            getMailboxAiBoolean("ai_mediapipe_summaries", activeAccountId),
+          ]);
+          if (current === check) setInboxSummaryMode(enabled && (useModel ? "mediapipe" : "heuristic"));
+          return;
+        }
         const available = await isAiAvailable(activeAccountId);
-        if (current === check) setInboxSummariesEnabled(available);
+        if (current === check) setInboxSummaryMode(available);
       } catch {
         // Keep the message preview if AI settings are unavailable.
       }
@@ -124,6 +133,8 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         key === `ai_enabled:${activeAccountId}` ||
         key === "ai_auto_summarize" ||
         key === `ai_auto_summarize:${activeAccountId}` ||
+        key === "ai_mediapipe_summaries" ||
+        key === `ai_mediapipe_summaries:${activeAccountId}` ||
         ["ai_provider", "pi_server_url", "ollama_server_url"].includes(key) ||
         key.endsWith("_api_key")
       ) {
@@ -842,7 +853,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
                     <div key={thread.id} className="pl-4">
                       <ThreadCard
                         thread={thread}
-                        summarize={isInboxView && inboxSummariesEnabled}
+                        summarize={isInboxView && inboxSummaryMode}
                         isSelected={thread.id === selectedThreadId}
                         onClick={handleThreadClick}
                         onContextMenu={handleThreadContextMenu}
@@ -891,7 +902,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
                   )}
                   <ThreadCard
                     thread={thread}
-                    summarize={isInboxView && inboxSummariesEnabled}
+                    summarize={isInboxView && inboxSummaryMode}
                     isSelected={thread.id === selectedThreadId}
                     onClick={handleThreadClick}
                     onContextMenu={handleThreadContextMenu}

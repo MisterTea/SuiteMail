@@ -467,4 +467,87 @@ describe("AttachmentList", () => {
     expect(screen.getByRole("dialog", { name: "Are you going?" })).toBeInTheDocument();
     useToastStore.getState().dismissToast();
   });
+
+  it("renders native PDF page images when window.supermail.renderPdfPages is available", async () => {
+    const renderPdfPages = vi.fn()
+      .mockResolvedValueOnce({
+        pageCount: 2,
+        pages: [
+          { pageNumber: 1, width: 612, height: 792, dataUrl: "data:image/webp;base64,PAGE1" },
+        ],
+      })
+      .mockResolvedValueOnce({
+        pageCount: 2,
+        pages: [
+          { pageNumber: 2, width: 612, height: 792, dataUrl: "data:image/webp;base64,PAGE2" },
+        ],
+      });
+    const originalSupermail = window.supermail;
+    window.supermail = { renderPdfPages };
+    mockFetchAttachment.mockResolvedValue({
+      data: btoa("%PDF-1.4 mock"),
+      size: 13,
+    });
+
+    try {
+      render(
+        <AttachmentList
+          accountId="acc-1"
+          messageId="msg-1"
+          attachments={[makeAttachment({ filename: "5763612733.pdf", mime_type: "application/pdf" })]}
+        />,
+      );
+
+      fireEvent.click(screen.getByText("5763612733.pdf"));
+
+      const page1Img = await screen.findByAltText("5763612733.pdf - Page 1");
+      expect(page1Img).toHaveAttribute("src", "data:image/webp;base64,PAGE1");
+      expect(document.querySelector("iframe")).toBeNull();
+      expect(renderPdfPages).toHaveBeenCalledWith(
+        expect.any(Uint8Array),
+        expect.objectContaining({ startPage: 0, maxPages: 10 }),
+      );
+
+      fireEvent.click(screen.getByText("Load more pages (1 of 2 shown)"));
+
+      const page2Img = await screen.findByAltText("5763612733.pdf - Page 2");
+      expect(page2Img).toHaveAttribute("src", "data:image/webp;base64,PAGE2");
+      expect(renderPdfPages).toHaveBeenLastCalledWith(
+        expect.any(Uint8Array),
+        expect.objectContaining({ startPage: 1, maxPages: 10 }),
+      );
+    } finally {
+      window.supermail = originalSupermail;
+    }
+  });
+
+  it("shows password-protected PDF error message from native renderer", async () => {
+    const renderPdfPages = vi.fn().mockRejectedValue(
+      new Error("This PDF is password-protected and cannot be previewed."),
+    );
+    const originalSupermail = window.supermail;
+    window.supermail = { renderPdfPages };
+    mockFetchAttachment.mockResolvedValue({
+      data: btoa("%PDF-1.4 encrypted"),
+      size: 18,
+    });
+
+    try {
+      render(
+        <AttachmentList
+          accountId="acc-1"
+          messageId="msg-1"
+          attachments={[makeAttachment({ filename: "locked.pdf", mime_type: "application/pdf" })]}
+        />,
+      );
+
+      fireEvent.click(screen.getByText("locked.pdf"));
+
+      expect(
+        await screen.findByText("This PDF is password-protected and cannot be previewed."),
+      ).toBeInTheDocument();
+    } finally {
+      window.supermail = originalSupermail;
+    }
+  });
 });

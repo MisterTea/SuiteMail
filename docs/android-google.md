@@ -72,4 +72,6 @@ Live sending, multiple actual device accounts, and consent revocation still requ
 
 References: [Google Android authorization guide](https://developer.android.com/identity/authorization), [AuthorizationRequest account selection](https://developers.google.com/android/reference/com/google/android/gms/auth/api/identity/AuthorizationRequest.Builder).
 
-Gmail downloads now also run through a native periodic WorkManager worker while the interface is closed. See [background Gmail sync](android-background-sync.md). The worker uses the same device-account grants without launching a consent screen in the background.
+Gmail downloads also run through a native periodic WorkManager worker while the interface is closed. The worker uses the same device-account grants without launching a consent screen in the background. See [background Gmail sync](android-background-sync.md).
+
+Faster Gmail alerts use Credential Manager to obtain a Google ID token for the relay's dedicated OAuth client. The selected Google account must match the mailbox. SuiteMail keeps the access token used for Gmail and Calendar on the device. See the [relay configuration](../services/push-relay/README.md).

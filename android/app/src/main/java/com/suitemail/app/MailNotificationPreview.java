@@ -24,7 +24,7 @@ final class MailNotificationPreview {
 
     private MailNotificationPreview() {}
 
-    // AICore requires a foreground Activity. Select a sentence locally while the app is asleep.
+    // Select a sentence when model inference is disabled or unavailable.
     static String summarize(String subject, String text) {
         if (text.trim().isEmpty()) return "";
         Set<String> subjectWords = keywords(subject);
@@ -33,7 +33,7 @@ final class MailNotificationPreview {
         int bestScore = Integer.MIN_VALUE;
         for (String line : text.substring(0, Math.min(MAX_BODY_LENGTH, text.length())).split("\\R")) {
             String trimmed = line.trim();
-            if (QUOTED_HISTORY.matcher(trimmed).matches()) break;
+            if (isQuotedHistory(trimmed)) break;
             if (trimmed.startsWith(">")) continue;
             sentences.setText(trimmed);
             int start = sentences.first();
@@ -52,12 +52,25 @@ final class MailNotificationPreview {
                 }
             }
         }
-        if (best.length() <= MAX_PREVIEW_LENGTH) return best;
-        int limit = MAX_PREVIEW_LENGTH - 1;
-        int breakAt = best.lastIndexOf(' ', limit);
+        return limit(best, MAX_PREVIEW_LENGTH);
+    }
+
+    static boolean isQuotedHistory(String line) {
+        return QUOTED_HISTORY.matcher(line).matches();
+    }
+
+    static String limit(String text, int maxLength) {
+        if (text.length() <= maxLength) return text;
+        int limit = maxLength - 1;
+        int breakAt = text.lastIndexOf(' ', limit);
         int end = breakAt >= limit / 2 ? breakAt : limit;
-        if (Character.isHighSurrogate(best.charAt(end - 1))) end--;
-        return best.substring(0, end) + "…";
+        return limitPrefix(text, end) + "…";
+    }
+
+    static String limitPrefix(String text, int limit) {
+        if (text.length() <= limit) return text;
+        int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
+        return text.substring(0, end);
     }
 
     private static Set<String> keywords(String text) {

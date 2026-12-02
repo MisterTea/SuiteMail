@@ -13,7 +13,7 @@ wrangler d1 migrations apply suitemail-push-relay --remote
 wrangler deploy
 ```
 
-On a new deployment, create a random `MAILBOX_HMAC_KEY` with at least 32 bytes of entropy and use `wrangler secret put MAILBOX_HMAC_KEY`. Keep the key stable across deployments to preserve existing registrations. Set `GOOGLE_CLIENT_IDS` to a space-separated list of the exact OAuth client IDs for each enabled platform in `suiteleaf`. The current deployment uses only the Android client IDs for the registered signing certificates.
+On a new deployment, create a random `MAILBOX_HMAC_KEY` with at least 32 bytes of entropy and use `wrangler secret put MAILBOX_HMAC_KEY`. Keep the key stable across deployments to preserve existing registrations. Set `GOOGLE_CLIENT_IDS` to a space-separated list of the iOS OAuth client IDs and any Android client IDs used by older builds. For current Android builds, set `GOOGLE_ANDROID_PUSH_CLIENT_ID` to the dedicated Web application OAuth client ID in `suiteleaf`. It must match `gmail_push_google_client_id` in Android's resources. The relay verifies Google's signed ID token against that audience. Android uses its Gmail access token locally when it starts or renews its Gmail watch.
 
 ### Google Cloud and Android
 

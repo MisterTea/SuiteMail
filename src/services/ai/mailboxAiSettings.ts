@@ -4,6 +4,7 @@ export type MailboxAiBooleanKey =
   | "ai_enabled"
   | "ai_auto_categorize"
   | "ai_auto_summarize"
+  | "ai_mediapipe_summaries"
   | "ai_auto_draft_enabled"
   | "ai_writing_style_enabled";
 
@@ -13,6 +14,7 @@ export interface MailboxAiSettings {
   aiEnabled: boolean;
   aiAutoCategorize: boolean;
   aiAutoSummarize: boolean;
+  aiMediaPipeSummaries: boolean;
   aiAutoDraftEnabled: boolean;
   aiWritingStyleEnabled: boolean;
   autoArchiveCategories: Set<string>;
@@ -89,6 +91,7 @@ export async function loadMailboxAiSettings(accountId: string): Promise<MailboxA
     aiEnabled,
     aiAutoCategorize,
     aiAutoSummarize,
+    aiMediaPipeSummaries,
     aiAutoDraftEnabled,
     aiWritingStyleEnabled,
     autoArchiveCategories,
@@ -96,6 +99,7 @@ export async function loadMailboxAiSettings(accountId: string): Promise<MailboxA
     getMailboxAiBoolean("ai_enabled", accountId),
     getMailboxAiBoolean("ai_auto_categorize", accountId),
     getMailboxAiBoolean("ai_auto_summarize", accountId),
+    getMailboxAiBoolean("ai_mediapipe_summaries", accountId),
     getMailboxAiBoolean("ai_auto_draft_enabled", accountId),
     getMailboxAiBoolean("ai_writing_style_enabled", accountId),
     getMailboxAutoArchiveCategories(accountId),
@@ -105,6 +109,7 @@ export async function loadMailboxAiSettings(accountId: string): Promise<MailboxA
     aiEnabled,
     aiAutoCategorize,
     aiAutoSummarize,
+    aiMediaPipeSummaries,
     aiAutoDraftEnabled,
     aiWritingStyleEnabled,
     autoArchiveCategories,

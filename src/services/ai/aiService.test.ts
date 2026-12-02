@@ -14,7 +14,46 @@ vi.mock("@/services/db/aiCache", () => ({
   setAiCache: vi.fn(),
 }));
 
-import { classifyThreadsBySmartLabels } from "./aiService";
+vi.mock("@/platform", () => ({ platformInvoke: vi.fn() }));
+vi.mock("@/services/db/messages", () => ({ getMessagesForThread: vi.fn() }));
+vi.mock("./mailboxAiSettings", () => ({ getMailboxAiBoolean: vi.fn() }));
+
+import { Capacitor } from "@capacitor/core";
+import { platformInvoke } from "@/platform";
+import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
+import { getMailboxAiBoolean } from "./mailboxAiSettings";
+import { classifyThreadsBySmartLabels, summarizeInboxThread, summarizeThread } from "./aiService";
+
+describe("Android email summaries", () => {
+  const thread = { accountId: "mailbox", id: "thread", subject: "Science fair", lastMessageAt: 1, messageCount: 1 };
+  const body = "The science fair starts Friday at 6 p.m.";
+  const messages = [{ subject: thread.subject, body_text: `${body}\n--\nSchool Office` }] as DbMessage[];
+
+  it("uses the built-in summarizer for inbox and full thread summaries, independent of the AI provider", async () => {
+    const platform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    try {
+      mockComplete.mockClear();
+      vi.mocked(getMessagesForThread).mockResolvedValue(messages);
+      vi.mocked(platformInvoke).mockResolvedValue({ text: body, generated: true });
+
+      vi.mocked(getMailboxAiBoolean).mockResolvedValue(true);
+      expect(await summarizeInboxThread(thread, new AbortController().signal)).toBe(body);
+      expect(platformInvoke).toHaveBeenLastCalledWith("summarize_mail", {
+        subject: thread.subject, body, useModel: true, preview: true,
+      });
+
+      vi.mocked(getMailboxAiBoolean).mockResolvedValue(false);
+      vi.mocked(platformInvoke).mockResolvedValue({ text: body, generated: false });
+      expect(await summarizeThread(thread.id, thread.accountId, messages)).toBe(body);
+      expect(platformInvoke).toHaveBeenLastCalledWith("summarize_mail", {
+        subject: thread.subject, body, useModel: false, preview: false,
+      });
+      expect(mockComplete).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+});
 
 describe("classifyThreadsBySmartLabels", () => {
   beforeEach(() => {

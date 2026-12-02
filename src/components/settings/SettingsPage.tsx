@@ -2512,6 +2512,7 @@ function MailboxNotificationSettings({ account }: { account: Account }) {
 
 function MailboxAiSettings({ account }: { account: Account }) {
   const accountId = account.id;
+  const android = Capacitor.getPlatform() === "android";
   const [settings, setSettings] = useState<MailboxAiSettingsState | null>(null);
   const [styleAnalyzing, setStyleAnalyzing] = useState(false);
   const [styleAnalyzeDone, setStyleAnalyzeDone] = useState(false);
@@ -2531,8 +2532,8 @@ function MailboxAiSettings({ account }: { account: Account }) {
   }, [accountId]);
 
   const updateBoolean = async (
-    key: "ai_enabled" | "ai_auto_categorize" | "ai_auto_summarize" | "ai_auto_draft_enabled" | "ai_writing_style_enabled",
-    field: "aiEnabled" | "aiAutoCategorize" | "aiAutoSummarize" | "aiAutoDraftEnabled" | "aiWritingStyleEnabled",
+    key: "ai_enabled" | "ai_auto_categorize" | "ai_auto_summarize" | "ai_mediapipe_summaries" | "ai_auto_draft_enabled" | "ai_writing_style_enabled",
+    field: "aiEnabled" | "aiAutoCategorize" | "aiAutoSummarize" | "aiMediaPipeSummaries" | "aiAutoDraftEnabled" | "aiWritingStyleEnabled",
   ) => {
     if (!settings) return;
     const newVal = !settings[field];
@@ -2566,10 +2567,29 @@ function MailboxAiSettings({ account }: { account: Account }) {
             />
             <ToggleRow
               label="Auto-summarize threads"
-              description="Generate short previews for inbox conversations"
+              description={android
+                ? "Show summaries in the inbox and individual mail notifications"
+                : "Generate short previews for inbox conversations"}
               checked={settings.aiAutoSummarize}
               onToggle={() => void updateBoolean("ai_auto_summarize", "aiAutoSummarize")}
             />
+            {android && (
+              <>
+                <ToggleRow
+                  label="Use on-device AI summaries"
+                  description="Summarize mail offline with MediaPipe. Turn off to show a selected sentence from the email."
+                  checked={settings.aiMediaPipeSummaries}
+                  onToggle={() => void updateBoolean("ai_mediapipe_summaries", "aiMediaPipeSummaries")}
+                />
+                <button
+                  type="button"
+                  onClick={() => void platformOpenUrl("https://gemma.ai/resources/terms/")}
+                  className="text-xs text-accent hover:underline"
+                >
+                  Gemma Terms of Use
+                </button>
+              </>
+            )}
           </Section>
 
           <Section title="Auto-Draft Replies">

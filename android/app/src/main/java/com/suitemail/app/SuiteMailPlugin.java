@@ -212,6 +212,18 @@ public class SuiteMailPlugin extends Plugin {
                     call.resolve(result);
                     return;
                 }
+                if (command.equals("summarize_mail")) {
+                    MailSummarizer.Summary summary = MailSummarizer.summarize(
+                        getContext(), args.optString("subject"), args.optString("body"),
+                        args.optBoolean("useModel", true), args.optBoolean("preview", false));
+                    JSObject value = new JSObject();
+                    value.put("text", summary.text());
+                    value.put("generated", summary.generated());
+                    JSObject result = new JSObject();
+                    result.put("value", value);
+                    call.resolve(result);
+                    return;
+                }
                 if (command.equals("aicore_is_available") || command.equals("aicore_generate") || command.equals("aicore_prepare")) {
                     JSObject result = new JSObject();
                     result.put("value", aiCore.invoke(command, args, getContext()));
@@ -382,6 +394,24 @@ public class SuiteMailPlugin extends Plugin {
             getActivity().startActivity(new Intent(Intent.ACTION_VIEW, uri));
             call.resolve();
         } catch (Exception e) { call.reject("Cannot open URL", e); }
+    }
+
+    @PluginMethod public void renderPdfPages(PluginCall call) {
+        String data = call.getString("data", "");
+        int startPage = call.getInt("startPage", 0);
+        int maxPages = call.getInt("maxPages", PdfPreviewRenderer.DEFAULT_MAX_PAGES);
+        int maxWidth = call.getInt("maxWidth", PdfPreviewRenderer.DEFAULT_MAX_WIDTH);
+        executor.execute(() -> {
+            try {
+                JSObject result = PdfPreviewRenderer.renderPages(getContext(), data, startPage, maxPages, maxWidth);
+                call.resolve(result);
+            } catch (SecurityException e) {
+                call.reject("This PDF is password-protected and cannot be previewed.", e);
+            } catch (Exception e) {
+                Logger.error("SuiteMail", "Failed to render PDF preview", e);
+                call.reject("Could not render PDF preview.", e);
+            }
+        });
     }
 
     @Override protected void handleOnDestroy() {

@@ -33,8 +33,27 @@ export interface PlatformWindow {
   openThreadWindow?: (threadId: string, accountId: string) => Promise<void>;
 }
 
+export interface RenderedPdfPage {
+  pageNumber: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+}
+
+export interface RenderPdfPagesResult {
+  pageCount: number;
+  pages: RenderedPdfPage[];
+}
+
+export interface RenderPdfPagesOptions {
+  startPage?: number;
+  maxPages?: number;
+  maxWidth?: number;
+}
+
 export interface PlatformBridge {
   presentFile?: (filename: string, bytes: Uint8Array, preview: boolean) => Promise<void>;
+  renderPdfPages?: (bytes: Uint8Array, options?: RenderPdfPagesOptions) => Promise<RenderPdfPagesResult>;
   captureScreenshot?: () => Promise<string>;
   db?: SqlDatabase;
   invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;

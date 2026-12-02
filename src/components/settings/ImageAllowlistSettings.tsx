@@ -44,9 +44,14 @@ export function ImageAllowlistSettings({ accountId, accounts = [], activeAccount
 
 function TrustedSenders({ accountId }: { accountId: string }) {
   const [entries, setEntries] = useState<AllowlistEntry[] | null>(null);
+  const [search, setSearch] = useState("");
   const [email, setEmail] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const prefix = search.trim().toLowerCase();
+  const matches = prefix
+    ? entries?.filter(({ sender_address }) => sender_address.toLowerCase().startsWith(prefix))
+    : undefined;
 
   useEffect(() => {
     let request = 0;
@@ -88,10 +93,25 @@ function TrustedSenders({ accountId }: { accountId: string }) {
 
   return (
     <>
-      {entries?.length === 0 && <p className="text-xs text-text-tertiary">No trusted image senders.</p>}
-      {!!entries?.length && (
+      <input
+        type="search"
+        aria-label="Search trusted image senders"
+        placeholder="Search by email prefix"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        autoCapitalize="none"
+        spellCheck={false}
+        className="w-full rounded-md border border-border-primary bg-bg-tertiary p-2"
+      />
+      {!prefix && entries?.length === 0 && (
+        <p className="text-xs text-text-tertiary">No trusted image senders.</p>
+      )}
+      {matches?.length === 0 && (
+        <p role="status" className="text-xs text-text-tertiary">No matching trusted image senders.</p>
+      )}
+      {matches && matches.length > 0 && (
         <ul className="space-y-1">
-          {entries.map(({ id, sender_address: address }) => (
+          {matches.map(({ id, sender_address: address }) => (
             <li key={id} className="flex items-center justify-between gap-2">
               <span className="min-w-0 break-all text-text-secondary">{address}</span>
               <Button

@@ -9,6 +9,7 @@ enabled = false
 
 [vars]
 GMAIL_TOPIC = "projects/suiteleaf/topics/suitemail-mailbox-changes"
+GOOGLE_ANDROID_PUSH_CLIENT_ID = "629221757863-4rkfo76juoasl6gg7039qhgc5cbik7r8.apps.googleusercontent.com"
 PUBSUB_SUBSCRIPTION = "projects/suiteleaf/subscriptions/suitemail-push-relay"
 PUBSUB_AUDIENCE = "https://suitemail-push-relay.jgmath2000.workers.dev/v1/pubsub"
 PUBSUB_SERVICE_ACCOUNT = "suitemail-pubsub-push@suiteleaf.iam.gserviceaccount.com"
