@@ -117,7 +117,7 @@ async function rememberParticipant(
      VALUES ($1, $2, $3, $4)`,
     [accountId, messageId, participant.email, participant.sentTo ? 1 : 0],
   );
-  if (inserted.rowsAffected === 0) return;
+  if (changedRows(inserted) === 0) return;
 
   const previous = await db.select<{ display_name: string | null; last_seen_at: number }[]>(
     "SELECT display_name, last_seen_at FROM mailbox_addresses WHERE account_id = $1 AND email = $2",
@@ -179,6 +179,16 @@ async function messageAlreadyIndexed(db: SqlDatabase, accountId: string, message
   return rows.length > 0;
 }
 
+/**
+ * Rows changed by INSERT OR IGNORE. Rust reports rowsAffected. node:sqlite
+ * reports changes. Missing either means the statement ran.
+ */
+function changedRows(result: { rowsAffected?: number; changes?: number }): number {
+  if (typeof result.rowsAffected === "number") return result.rowsAffected;
+  if (typeof result.changes === "number") return result.changes;
+  return 1;
+}
+
 /** Record addresses from a message that was just stored. Safe to call on every upsert. */
 export async function indexStoredMessage(message: {
   accountId: string;
@@ -192,22 +202,21 @@ export async function indexStoredMessage(message: {
   date: number;
 }): Promise<void> {
   try {
+    // Do not open a transaction here. Callers such as the sandbox seeder already
+    // hold one, and a nested transaction waits on that caller forever.
     const db = await getDb();
     if (await messageAlreadyIndexed(db, message.accountId, message.messageId)) return;
     const ownEmails = await loadOwnEmails(message.accountId, db);
-    await withTransaction(async (tx) => {
-      if (await messageAlreadyIndexed(tx, message.accountId, message.messageId)) return;
-      await writeMessageAddresses(tx, message.accountId, {
-        id: message.messageId,
-        from_address: message.fromAddress,
-        from_name: message.fromName,
-        to_addresses: message.toAddresses,
-        cc_addresses: message.ccAddresses,
-        bcc_addresses: message.bccAddresses,
-        reply_to: message.replyTo,
-        date: message.date,
-      }, ownEmails);
-    });
+    await writeMessageAddresses(db, message.accountId, {
+      id: message.messageId,
+      from_address: message.fromAddress,
+      from_name: message.fromName,
+      to_addresses: message.toAddresses,
+      cc_addresses: message.ccAddresses,
+      bcc_addresses: message.bccAddresses,
+      reply_to: message.replyTo,
+      date: message.date,
+    }, ownEmails);
   } catch (error) {
     console.warn("Failed to index message addresses for recipient suggestions", error);
   }
