@@ -16,6 +16,21 @@ const BATCH_MODIFY_LIMIT = 1000;
 const MODIFY_COALESCE_MS = 20;
 const MAX_RETRY_ATTEMPTS = 3;
 const INITIAL_BACKOFF_MS = 1000;
+/** A Gmail call that never returns must not pin the sync queue. */
+export const GMAIL_REQUEST_TIMEOUT_MS = 60_000;
+
+/** Statuses Gmail documents as temporary (and HTTP 408). 429 and quota 403s are handled separately. */
+export function isTransientGmailStatus(status: number): boolean {
+  return status === 408 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function isRetryableTransportError(error: unknown): boolean {
+  if (error instanceof GmailApiError) return isTransientGmailStatus(error.status);
+  if (!(error instanceof Error)) return false;
+  const message = `${error.name} ${error.message}`.toLowerCase();
+  return message.includes("abort") || message.includes("timed out") || message.includes("timeout")
+    || message.includes("failed to fetch") || message.includes("network");
+}
 
 export interface GmailBatchCall {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -173,27 +188,68 @@ export class GmailClient {
   }
 
   /**
-   * Pace requests and retry both Gmail quota 403s and HTTP 429 responses.
-   * Uses Retry-After header when available, otherwise exponential backoff.
+   * Bound one Gmail HTTP call. A response that never arrives used to leave the sync queue
+   * running with no further log line; follow-up cycles only queued behind it.
+   */
+  private async fetchBounded(url: string, options: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new GmailApiError(503, "The service is currently unavailable. (request timed out)"));
+      }, GMAIL_REQUEST_TIMEOUT_MS);
+    });
+    // If the timeout wins the race, the in-flight fetch may still reject. A never-settling
+    // stand-in swallows that late rejection so it does not become unhandled.
+    const request = this.fetch(url, { ...options, signal: controller.signal }).catch((error: unknown) => {
+      if (controller.signal.aborted) return new Promise<Response>(() => {});
+      throw error;
+    });
+    try {
+      return await Promise.race([request, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Pace requests and retry quota 403s, HTTP 429s, and temporary 5xx / UNAVAILABLE responses.
+   * Uses Retry-After when Gmail sends one, otherwise exponential backoff.
+   * Quota errors pause the whole account; a 503 only delays this call.
    */
   private async fetchWithRetry(
     url: string,
     options: RequestInit,
   ): Promise<Response> {
     let lastResponse: Response | undefined;
+    let lastError: unknown;
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
       await waitForGmailQuota(this.accountId, gmailRequestCost(url, options.method || "GET"));
-      const response = await this.fetch(url, options);
-      if (!(await isGmailRateLimit(response))) return response;
+      let response: Response;
+      try {
+        response = await this.fetchBounded(url, options);
+      } catch (error) {
+        lastError = error;
+        if (!isRetryableTransportError(error) || attempt === MAX_RETRY_ATTEMPTS - 1) throw error;
+        const delayMs = INITIAL_BACKOFF_MS * Math.pow(2, attempt);
+        console.warn(`[gmail] Request failed (${error instanceof Error ? error.message : error}); retrying in ${Math.round(delayMs / 1000)}s`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      const rateLimited = await isGmailRateLimit(response);
+      if (!rateLimited && !isTransientGmailStatus(response.status)) return response;
 
       lastResponse = response;
       const retryAfter = retryAfterMs(response.headers.get("Retry-After"));
       const delayMs = retryAfter ?? (response.status === 403 ? 60_000 : INITIAL_BACKOFF_MS) * Math.pow(2, attempt);
-      pauseGmailQuota(this.accountId, delayMs);
+      if (rateLimited) pauseGmailQuota(this.accountId, delayMs);
       if (attempt === MAX_RETRY_ATTEMPTS - 1) break;
+      console.warn(`[gmail] HTTP ${response.status}; retrying in ${Math.round(delayMs / 1000)}s (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS})`);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-    return lastResponse!;
+    if (lastResponse) return lastResponse;
+    throw lastError instanceof Error ? lastError : new GmailApiError(503, "The service is currently unavailable.");
   }
 
   async request<T>(
@@ -298,7 +354,7 @@ export class GmailClient {
       const body = buildBatchBody(boundary, pending.map((i) => ({ ...calls[i]!, id: `item-${i}` })));
       const cost = pending.reduce((sum, i) => sum + this.callCost(calls[i]!), 0);
       await waitForGmailQuota(this.accountId, cost);
-      const response = await this.fetch(GMAIL_BATCH_URL, {
+      const response = await this.fetchBounded(GMAIL_BATCH_URL, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/mixed; boundary=${boundary}` },
         body,
@@ -308,11 +364,13 @@ export class GmailClient {
         await this.forceRefresh(token);
         continue;
       }
-      if (await isGmailRateLimit(response)) {
+      if (await isGmailRateLimit(response) || isTransientGmailStatus(response.status)) {
         attempt++;
+        const rateLimited = response.status === 429 || response.status === 403;
         const delayMs = retryAfterMs(response.headers.get("Retry-After")) ?? (response.status === 403 ? 60_000 : INITIAL_BACKOFF_MS) * Math.pow(2, attempt - 1);
-        pauseGmailQuota(this.accountId, delayMs);
+        if (rateLimited) pauseGmailQuota(this.accountId, delayMs);
         if (attempt >= MAX_RETRY_ATTEMPTS) throw new GmailApiError(response.status, await response.text());
+        console.warn(`[gmail] Batch request of ${pending.length} calls failed with HTTP ${response.status}; retrying in ${Math.round(delayMs / 1000)}s`);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
@@ -322,12 +380,25 @@ export class GmailClient {
       }
       const parsed = parseBatchResponse(response.headers.get("Content-Type") ?? "", await response.text());
       const retry: number[] = [];
+      const retryErrors = new Map<number, GmailApiError>();
       let unauthorized = false;
       let quotaLimited = false;
+      let transientFailure = false;
       for (const i of pending) {
         const item = parsed.get(`item-${i}`);
         if (!item) { retry.push(i); continue; }
-        if (item.status === 429 || (item.status === 403 && isGmailRateLimitBody(parseJson(item.body)))) { quotaLimited = true; retry.push(i); continue; }
+        if (item.status === 429 || (item.status === 403 && isGmailRateLimitBody(parseJson(item.body)))) {
+          quotaLimited = true;
+          retryErrors.set(i, new GmailApiError(item.status, item.body));
+          retry.push(i);
+          continue;
+        }
+        if (isTransientGmailStatus(item.status)) {
+          transientFailure = true;
+          retryErrors.set(i, new GmailApiError(item.status, item.body));
+          retry.push(i);
+          continue;
+        }
         if (item.status === 401 && !refreshed) { unauthorized = true; retry.push(i); continue; }
         results[i] = item.status >= 200 && item.status < 300
           ? { status: item.status, body: parseJson(item.body) as T }
@@ -340,13 +411,16 @@ export class GmailClient {
       if (!retry.length) return;
       attempt++;
       if (attempt >= MAX_RETRY_ATTEMPTS) {
-        for (const i of retry) results[i] = { status: 429, error: new GmailApiError(429, "Rate limited inside a batch request") };
+        for (const i of retry) {
+          const error = retryErrors.get(i) ?? new GmailApiError(429, "Rate limited inside a batch request");
+          results[i] = { status: error.status, error };
+        }
         return;
       }
       if (unauthorized) { refreshed = true; await this.forceRefresh(token); }
-      if (quotaLimited) {
+      if (quotaLimited || transientFailure) {
         const delayMs = INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1);
-        pauseGmailQuota(this.accountId, delayMs);
+        if (quotaLimited) pauseGmailQuota(this.accountId, delayMs);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       pending = retry;

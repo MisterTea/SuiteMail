@@ -21,7 +21,7 @@
     "package:mac": "npm run build:rust:release && npm run build && electron-builder --mac --publish never --config electron-builder.macos-release.json",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:electron": "node --test electron/*.test.js",
+    "test:electron": "node --test electron/*.test.js scripts/merge-mac-update-manifest.test.mjs",
     "test:macos-afm": "npm run build:rust && vitest run --config vitest.macos-afm.config.ts",
     "test:linux": "node scripts/test-linux-desktop.mjs",
     "test:linux:wayland": "node scripts/test-linux-wayland.mjs",

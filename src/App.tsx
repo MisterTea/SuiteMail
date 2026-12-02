@@ -140,7 +140,9 @@ export default function App() {
   }, [initialized]);
   const [showStartupTelemetryPrompt, setShowStartupTelemetryPrompt] = useState<boolean | null>(null);
   const accountCount = useAccountStore((s) => s.accounts.length);
-  const [syncFailure, setSyncFailure] = useState<{ accountId: string; message: string } | null>(null);
+  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const syncError = useUIStore((s) => (activeAccountId ? s.accountSyncError[activeAccountId] : undefined));
+  const [hiddenSyncError, setHiddenSyncError] = useState<string | null>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [showAskInbox, setShowAskInbox] = useState(false);
@@ -573,7 +575,9 @@ export default function App() {
         }));
       }
       if (status === "done" || status === "waiting") {
-        setSyncFailure((failure) => failure?.accountId === accountId ? null : failure);
+        // "waiting" is an unfinished first sync. Keep the error so an empty mailbox
+        // still explains itself. "done" means the listing finished or mail was saved.
+        if (status === "done" || progress?.phase === "done") ui.setAccountSyncError(accountId, null);
         window.dispatchEvent(new Event("suitemail-sync-done"));
         updateBadgeCount();
 
@@ -586,7 +590,10 @@ export default function App() {
         }
       } else if (status === "error" || status === "interrupted") {
         if (status === "error") {
-          setSyncFailure({ accountId, message: error ? `Sync failed: ${formatSyncError(error)}` : "Sync failed" });
+          useUIStore.getState().setAccountSyncError(
+            accountId,
+            error ? `Sync failed: ${formatSyncError(error)}` : "Sync failed",
+          );
         }
         // Still dispatch sync-done so the UI refreshes with any partially stored data
         window.dispatchEvent(new Event("suitemail-sync-done"));
@@ -594,12 +601,6 @@ export default function App() {
     });
     return unsub;
   }, []);
-
-  useEffect(() => {
-    if (!syncFailure) return;
-    const timeout = setTimeout(() => setSyncFailure(null), 8_000);
-    return () => clearTimeout(timeout);
-  }, [syncFailure]);
 
   // Sync theme class to <html> element
   useEffect(() => {
@@ -736,7 +737,7 @@ export default function App() {
         </DndProvider>
       </div>
 
-      {syncFailure && (
+      {syncError && syncError !== hiddenSyncError && (
         <div
           data-sync-failure
           role="status"
@@ -744,7 +745,14 @@ export default function App() {
             sidebarCollapsed ? "md:left-16" : "md:left-60"
           }`}
         >
-          {syncFailure.message}
+          <span>{syncError}</span>
+          <button
+            type="button"
+            className="ml-3 underline underline-offset-2 cursor-pointer"
+            onClick={() => setHiddenSyncError(syncError)}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

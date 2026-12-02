@@ -380,6 +380,27 @@ describe("initialSync streaming and recovery",()=>{
 
   expect(onMessagesStored).toHaveBeenCalledExactlyOnceWith(1);
  });
+ it("keeps the checkpoint when Gmail returns 503 mid-listing and resumes the unfinished page", async () => {
+  const c = client();
+  vi.mocked(c.listThreads).mockImplementation(async ({ pageToken } = {}) => pageToken
+    ? { threads: [{ id: "second", snippet: "", historyId: "" }] }
+    : { threads: [{ id: "first", snippet: "", historyId: "" }], nextPageToken: "p2" });
+  const fetchThreads = vi.mocked(c.getThreads).getMockImplementation()!;
+  vi.mocked(c.getThreads).mockImplementation(async (ids, ...args) => {
+    if (ids.includes("second")) throw new GmailApiError(503, '{"error":{"code":503,"status":"UNAVAILABLE","message":"The service is currently unavailable."}}');
+    return fetchThreads(ids, ...args);
+  });
+  await expect(initialSync(c, "outage")).rejects.toThrow(/503/);
+  expect(updateAccountSyncState).not.toHaveBeenCalled();
+  const checkpoint = vi.mocked(setSetting).mock.calls.filter(([key]) => key === "gmail_initial_sync:outage").at(-1)![1];
+  expect(JSON.parse(checkpoint)).toMatchObject({ historyId: "100", pageToken: "p2", completed: 1, storedIds: [] });
+  vi.mocked(getSetting).mockImplementation(async (key) => key === "gmail_initial_sync:outage" ? checkpoint : null);
+  vi.mocked(c.getThreads).mockClear().mockImplementation(fetchThreads);
+  await initialSync(c, "outage");
+  expect(c.getThreads).toHaveBeenCalledExactlyOnceWith(["second"], "metadata");
+  expect(updateAccountSyncState).toHaveBeenCalledWith("outage", "100");
+  vi.mocked(getSetting).mockResolvedValue(null);
+ });
  it("does not skip a failed thread or mark a partially downloaded mailbox complete; resumes completed work",async()=>{
   const c=client();vi.mocked(c.listThreads).mockImplementation(async({pageToken}={})=>pageToken?{threads:[{id:"second",snippet:"",historyId:""}]}:{threads:[{id:"first",snippet:"",historyId:""}],nextPageToken:"p2"});
   const fetchThreads=vi.mocked(c.getThreads).getMockImplementation()!;

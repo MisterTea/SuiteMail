@@ -40,6 +40,8 @@ interface UIState {
   isOnline: boolean;
   pendingOpsCount: number;
   accountSyncProgress: Partial<Record<string, AccountSyncProgress | null>>;
+  /** Last sync failure for an account, kept until a later cycle saves mail or finishes the first sync. */
+  accountSyncError: Partial<Record<string, string>>;
   isSyncingFolder: string | null;
   mobileSidebarOpen: boolean;
   setTheme: (theme: Theme) => void;
@@ -65,6 +67,7 @@ interface UIState {
   setOnline: (online: boolean) => void;
   setPendingOpsCount: (count: number) => void;
   setAccountSyncing: (accountId: string, syncing: boolean, progress?: AccountSyncProgress) => void;
+  setAccountSyncError: (accountId: string, message: string | null) => void;
   setSyncingFolder: (folder: string | null) => void;
 }
 
@@ -86,6 +89,7 @@ export const useUIStore = create<UIState>((set) => ({
   isOnline: true,
   pendingOpsCount: 0,
   accountSyncProgress: {},
+  accountSyncError: {},
   isSyncingFolder: null,
   mobileSidebarOpen: false,
 
@@ -164,6 +168,15 @@ export const useUIStore = create<UIState>((set) => ({
       delete accountSyncProgress[accountId];
     }
     return { accountSyncProgress };
+  }),
+  setAccountSyncError: (accountId, message) => set((state) => {
+    const current = state.accountSyncError[accountId] ?? null;
+    const next = message && message.length > 0 ? message : null;
+    if (current === next) return state;
+    const accountSyncError = { ...state.accountSyncError };
+    if (next) accountSyncError[accountId] = next;
+    else delete accountSyncError[accountId];
+    return { accountSyncError };
   }),
   setSyncingFolder: (isSyncingFolder) => set({ isSyncingFolder }),
 }));

@@ -147,6 +147,23 @@ jobs:
         run: |
           test -s dist-electron/latest-linux.yml
           xvfb-run -a dbus-run-session -- npm run test:linux
+      - name: Stage the per-architecture macOS updater manifest
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s dist-electron/latest-mac.yml
+          case "${{ matrix.platform }}" in
+            macos-arm64) arch=arm64 ;;
+            macos-x64) arch=x64 ;;
+            *) echo "No macOS updater arch for ${{ matrix.platform }}" >&2; exit 1 ;;
+          esac
+          cp dist-electron/latest-mac.yml "dist-electron/latest-mac-${arch}.yml"
+          # Confirm this job's manifest names the zip and disk image that were just packaged.
+          node scripts/merge-mac-update-manifest.mjs \
+            --assets-dir dist-electron \
+            --out "dist-electron/latest-mac-${arch}.yml" \
+            "dist-electron/latest-mac-${arch}.yml"
       - uses: actions/upload-artifact@v4
         with:
           name: SuiteMail-${{ matrix.platform }}
@@ -159,6 +176,7 @@ jobs:
             dist-electron/*.deb
             dist-electron/*.blockmap
             dist-electron/latest-linux*.yml
+            dist-electron/latest-mac-*.yml
 
   android:
     name: Build Android
@@ -241,10 +259,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Merge macOS updater manifests
+        run: |
+          set -euo pipefail
+          node scripts/merge-mac-update-manifest.mjs \
+            --assets-dir artifacts \
+            --out artifacts/latest-mac.yml \
+            artifacts/latest-mac-arm64.yml \
+            artifacts/latest-mac-x64.yml
+          rm -f artifacts/latest-mac-arm64.yml artifacts/latest-mac-x64.yml
       - name: Publish GitHub Actions artifacts
         env:
           GH_TOKEN: ${{ github.token }}
