@@ -138,6 +138,15 @@ describe("AddressInput debounce behavior", () => {
     expect(input).toHaveValue("");
   });
 
+  it("matches the other compose rows and does not outline an empty recipient field", () => {
+    const { container, getByRole } = render(<AddressInput label="To" addresses={[]} onChange={vi.fn()} />);
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.className).toContain("items-center");
+    expect(row.className).not.toMatch(/\bring-|rounded-lg|focus-within:bg-/);
+    expect(row.textContent).not.toContain("Forward to");
+    expect(getByRole("textbox", { name: "To" })).toHaveAttribute("placeholder", "Add recipients...");
+  });
+
   it("still shows suggestions for a search that is not superseded", async () => {
     mockSearchContacts.mockResolvedValueOnce([{ id: "c1", email: "alex@example.com", display_name: "Alex" }]);
     const { getByRole, queryByText } = render(<AddressInput label="To" addresses={[]} onChange={vi.fn()} />);

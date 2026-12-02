@@ -920,8 +920,6 @@ export function Composer() {
                     addresses={to}
                     onChange={setTo}
                     autoFocus={!isIOS() && (mode === "forward" || (mode === "new" && to.length === 0))}
-                    placeholder={mode === "forward" ? "Enter recipient to forward to..." : "Add recipients..."}
-                    isForwardMode={mode === "forward"}
                   />
                 </div>
                 <div className="flex items-center gap-1 shrink-0 mt-0.5">

@@ -10,7 +10,6 @@ interface AddressInputProps {
   placeholder?: string;
   rightAction?: React.ReactNode;
   autoFocus?: boolean;
-  isForwardMode?: boolean;
 }
 
 const AVATAR_COLORS = [
@@ -52,7 +51,6 @@ export function AddressInput({
   placeholder = "Add recipients...",
   rightAction,
   autoFocus = false,
-  isForwardMode = false,
 }: AddressInputProps) {
   const androidMobile = useNativePhone();
   const [error, setError] = useState("");
@@ -162,23 +160,15 @@ export function AddressInput({
     }
   };
 
+  const singleLine = addresses.length === 0;
+
   return (
     <div
       onClick={() => inputRef.current?.focus()}
-      className={`flex items-start gap-2 group rounded-lg p-1.5 -m-1 transition-all duration-150 cursor-text ${
-        isForwardMode && addresses.length === 0
-          ? "bg-accent/5 ring-1 ring-accent/30 focus-within:ring-2 focus-within:ring-accent focus-within:bg-accent/10"
-          : "focus-within:bg-bg-hover/40"
-      }`}
+      className={`flex gap-2 group min-w-0 cursor-text ${singleLine ? "items-center" : "items-start"}`}
     >
-      <div className="flex items-center gap-1 pt-1.5 w-12 shrink-0 select-none">
-        <span
-          className={`text-xs font-medium transition-colors ${
-            isForwardMode && addresses.length === 0
-              ? "text-accent group-focus-within:text-accent font-semibold"
-              : "text-text-tertiary group-focus-within:text-accent"
-          }`}
-        >
+      <div className={`flex items-center gap-1 w-12 shrink-0 select-none ${singleLine ? "" : "pt-1.5"}`}>
+        <span className="text-xs font-medium text-text-tertiary transition-colors group-focus-within:text-accent">
           {label}
         </span>
         {addresses.length > 1 && (
@@ -191,11 +181,6 @@ export function AddressInput({
         )}
       </div>
       <div className="flex-1 flex flex-wrap items-center gap-1.5 min-h-[36px] sm:min-h-[32px] relative">
-        {isForwardMode && addresses.length === 0 && !inputValue && (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent bg-accent/15 border border-accent/25 px-2 py-0.5 rounded-full select-none shrink-0 animate-in fade-in duration-150">
-            Forward to
-          </span>
-        )}
         {addresses.map((addr) => {
           const parsed = parseEmail(addr);
           const colorClass = getAvatarColor(addr);
