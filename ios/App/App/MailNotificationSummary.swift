@@ -30,11 +30,12 @@ enum MailNotificationSummary {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), modelAvailable {
             let session = LanguageModelSession { instructions }
-            let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 64)
+            let options = GenerationOptions(temperature: 0, maximumResponseTokens: 64)
             let response = try await session.respond(options: options) {
                 "Subject: \(subject.prefix(300))\n\nBody:\n\(text)"
             }
-            let summary = response.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let content: String = response.content
+            let summary = content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             if summary.count <= 160 { return summary.isEmpty ? nil : summary }
             let prefix = summary.prefix(159)
             let end = prefix.lastIndex(of: " ").flatMap { prefix.distance(from: prefix.startIndex, to: $0) >= 80 ? $0 : nil }
