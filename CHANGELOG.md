@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.21 (2026-12-01)
+
+* Bundle MediaPipe for on-device inbox, thread, and notification summaries on Android, with a per-mailbox option to use a sentence from the email instead.
+* Use Apple Intelligence for individual iOS background mail alerts when the model is available and the summary finishes in time.
+* Preview PDF attachments inside the Android app and improve Gmail push setup.
+* Add calendar events from .ics attachments, search recipients by the beginning of their name or address, and improve the forward recipient row.
+* Add a mailbox setting for how far back to sync and improve the image allowlist settings.
+
 ## 0.1.20 (2026-12-01)
 
 * Show setup and import progress in the inbox while a new mailbox syncs.
