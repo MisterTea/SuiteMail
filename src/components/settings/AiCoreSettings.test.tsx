@@ -19,7 +19,7 @@ describe("AiCore device setup", () => {
     vi.mocked(platformInvoke).mockResolvedValueOnce({ available: true, status: "available", message: "AiCore FULL is ready." });
     fireEvent.click(setup);
     await screen.findByText("AiCore FULL is ready.");
-    expect(platformInvoke).toHaveBeenLastCalledWith("aicore_prepare", { allowMeteredDownload: false });
+    expect(platformInvoke).toHaveBeenLastCalledWith("aicore_prepare");
     expect(screen.queryByRole("button", { name: "Set up AiCore" })).toBeNull();
   });
   it("shows unsupported device status without offering a download", async () => {
@@ -82,18 +82,20 @@ describe("AiCore device setup", () => {
     await waitFor(() => expect(setup).not.toBeDisabled());
   });
 
-  it("requests consent before retrying setup on a metered connection", async () => {
+  it("shows queued setup while waiting for Wi-Fi and tracks the download when it starts", async () => {
     const invoke = vi.mocked(platformInvoke);
     invoke.mockResolvedValueOnce({ available: false, status: "downloadable" });
-    invoke.mockResolvedValueOnce({ available: false, status: "downloadable", downloadRequiresConsent: true });
+    invoke.mockResolvedValueOnce({ available: false, status: "queued", message: "AiCore setup will start on unmetered Wi-Fi." });
     render(<AiCoreSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Set up AiCore" }));
-    await screen.findByRole("dialog", { name: "Download AiCore using this connection?" });
-    expect(invoke).toHaveBeenLastCalledWith("aicore_prepare", { allowMeteredDownload: false });
+    await screen.findByText("AiCore setup will start on unmetered Wi-Fi.");
+    expect(invoke).toHaveBeenLastCalledWith("aicore_prepare");
+    expect(screen.queryByRole("progressbar")).toBeNull();
 
+    invoke.mockResolvedValueOnce({ available: false, status: "downloading", downloadPercentage: 25 });
     invoke.mockResolvedValueOnce({ available: true, status: "available", message: "AiCore FULL is ready." });
-    fireEvent.click(screen.getByRole("button", { name: "Download model" }));
-    await screen.findByText("AiCore FULL is ready.");
-    expect(invoke).toHaveBeenLastCalledWith("aicore_prepare", { allowMeteredDownload: true });
+    expect(await screen.findByRole("progressbar", {}, { timeout: 2000 })).toHaveAttribute("value", "25");
+    await screen.findByText("AiCore FULL is ready.", {}, { timeout: 2000 });
+    expect(invoke.mock.calls.filter(([command]) => command === "aicore_prepare")).toHaveLength(1);
   });
 });

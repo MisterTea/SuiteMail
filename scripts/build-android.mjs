@@ -25,7 +25,7 @@ function run(command, args, extra = {}) {
   const result = spawnSync(command, args, {cwd:root, env: {...env,...extra}, stdio:'inherit'});
   if (result.status !== 0) throw new Error(`${command} failed (${result.status}): ${result.error || ''}`);
 }
-const abis = (process.env.ANDROID_ABIS || 'arm64-v8a').split(',');
+const abis = [...new Set((process.env.ANDROID_ABIS || 'arm64-v8a').split(','))];
 const targets = { 'arm64-v8a': ['aarch64-linux-android','aarch64-linux-android'], 'x86_64': ['x86_64-linux-android','x86_64-linux-android'] };
 for (const abi of abis) {
   const target = targets[abi];
@@ -61,14 +61,29 @@ const config = JSON.parse(fs.readFileSync(configPath));
 config.android.allowMixedContent = !release;
 fs.writeFileSync(configPath,JSON.stringify(config));
 const protonMode = release ? 'release' : protonFixture ? 'fixture' : 'device';
-const gradleArgs = ['-p','android',`-PsuiteMailAbis=${abis.join(',')}`, ...(proton ? [`-PsuiteMailProtonPrototype=${protonMode}`] : []),...(release ? ['testDebugUnitTest', 'assembleRelease'] : ['assembleDebug'])];
-if (process.platform === 'win32') {
-  run(javaHome ? path.join(javaHome, 'bin/java.exe') : 'java', ['-classpath',path.join(root,'android/gradle/wrapper/gradle-wrapper.jar'),'org.gradle.wrapper.GradleWrapperMain',...gradleArgs]);
-} else {
-  run(path.join(root,'android/gradlew'),gradleArgs);
-}
 const output = path.join(root,'dist-android');
 fs.mkdirSync(output,{recursive:true});
-const fileName = `SuiteMail-${version}-android${proton && !release ? (protonFixture ? '-proton-fixture' : '-proton') : ''}${release ? '' : '-debug'}.apk`;
-fs.copyFileSync(path.join(root,`android/app/build/outputs/apk/${release ? 'release/app-release.apk' : 'debug/app-debug.apk'}`),path.join(output,fileName));
-console.log(`APK: ${output}/${fileName}`);
+
+function assemble(apkAbis, tasks, variant, fileName) {
+  const gradleArgs = ['-p', 'android', `-PsuiteMailAbis=${apkAbis.join(',')}`,
+    ...(proton ? [`-PsuiteMailProtonPrototype=${protonMode}`] : []), ...tasks];
+  if (process.platform === 'win32') {
+    run(javaHome ? path.join(javaHome, 'bin/java.exe') : 'java',
+      ['-classpath', path.join(root, 'android/gradle/wrapper/gradle-wrapper.jar'), 'org.gradle.wrapper.GradleWrapperMain', ...gradleArgs]);
+  } else {
+    run(path.join(root, 'android/gradlew'), gradleArgs);
+  }
+  const apk = path.join(output, fileName);
+  fs.copyFileSync(path.join(root, `android/app/build/outputs/apk/${variant}/app-${variant}.apk`), apk);
+  console.log(`APK: ${apk}`);
+}
+
+if (release) {
+  for (const [index, abi] of abis.entries()) {
+    assemble([abi], index === 0 ? ['testDebugUnitTest', 'assembleRelease'] : ['assembleRelease'],
+      'release', `SuiteMail-${version}-android-${abi}.apk`);
+  }
+} else {
+  const suffix = proton ? (protonFixture ? '-proton-fixture' : '-proton') : '';
+  assemble(abis, ['assembleDebug'], 'debug', `SuiteMail-${version}-android${suffix}-debug.apk`);
+}

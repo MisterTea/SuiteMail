@@ -4,17 +4,16 @@ import type { AiProviderClient, AiCompletionRequest } from "../types";
 export interface AiCoreStatus {
   available: boolean;
   supported_models: string[];
-  status?: "available" | "downloadable" | "downloading" | "unavailable";
+  status?: "available" | "downloadable" | "queued" | "downloading" | "unavailable";
   message?: string;
   downloadPercentage?: number;
   downloadedBytes?: number;
-  downloadRequiresConsent?: boolean;
 }
 
 export const AICORE_READY_EVENT = "suitemail-aicore-ready";
 
-export async function prepareAiCore(allowMeteredDownload = false): Promise<AiCoreStatus> {
-  const status = await invoke<AiCoreStatus>("aicore_prepare", { allowMeteredDownload });
+export async function prepareAiCore(): Promise<AiCoreStatus> {
+  const status = await invoke<AiCoreStatus>("aicore_prepare");
   if (status.available) window.dispatchEvent(new Event(AICORE_READY_EVENT));
   return status;
 }

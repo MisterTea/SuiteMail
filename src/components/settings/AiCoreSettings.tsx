@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { platformInvoke } from "@/platform";
 import { prepareAiCore, type AiCoreStatus } from "@/services/ai/providers/aicoreProvider";
-import { AiCoreDownloadConsent } from "@/components/ai/AiCoreDownloadConsent";
 import { Button } from "@/components/ui/Button";
 
 const PROGRESS_POLL_MS = 1_000;
@@ -10,11 +9,10 @@ export function AiCoreSettings() {
   const [status, setStatus] = useState<AiCoreStatus | null>(null);
   const [busy, setBusy] = useState<"setup" | "check" | null>(null);
   const [error, setError] = useState("");
-  const [requiresConsent, setRequiresConsent] = useState(false);
   const requestRevision = useRef(0);
   const preparing = busy === "setup";
   const downloading = status?.status === "downloading";
-  const pollProgress = preparing || (downloading && !busy);
+  const pollProgress = preparing || ((status?.status === "queued" || downloading) && !busy);
 
   useEffect(() => {
     let active = true;
@@ -50,14 +48,13 @@ export function AiCoreSettings() {
     };
   }, [pollProgress, preparing]);
 
-  const check = async (prepare: boolean, allowMeteredDownload = false) => {
+  const check = async (prepare: boolean) => {
     requestRevision.current++;
     setBusy(prepare ? "setup" : "check");
     setError("");
     try {
-      const next = prepare ? await prepareAiCore(allowMeteredDownload) : await platformInvoke<AiCoreStatus>("aicore_is_available");
+      const next = prepare ? await prepareAiCore() : await platformInvoke<AiCoreStatus>("aicore_is_available");
       setStatus(next);
-      setRequiresConsent(prepare && next.downloadRequiresConsent === true);
     } catch (err) {
       if (prepare) setStatus(status);
       setError(err instanceof Error ? err.message : String(err));
@@ -88,12 +85,5 @@ export function AiCoreSettings() {
       {status?.status === "downloadable" && <Button disabled={!!busy} onClick={() => void check(true)}>Set up AiCore</Button>}
       <Button variant="secondary" disabled={!!busy} onClick={() => void check(false)}>Check availability</Button>
     </div>
-    {requiresConsent && <AiCoreDownloadConsent
-      onCancel={() => setRequiresConsent(false)}
-      onConfirm={() => {
-        setRequiresConsent(false);
-        void check(true, true);
-      }}
-    />}
   </div>;
 }

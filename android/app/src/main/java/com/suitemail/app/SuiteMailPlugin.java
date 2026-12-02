@@ -21,7 +21,7 @@ public class SuiteMailPlugin extends Plugin {
     private static volatile WeakReference<SuiteMailPlugin> activeInstance = new WeakReference<>(null);
     private OAuthLoginDialog oauthLogin;
     private StartupTelemetry startupTelemetry;
-    private final AiCoreBridge aiCore = new AiCoreBridge();
+    private final AiCoreBridge aiCore = AiCoreBridge.INSTANCE;
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     private static final Object DATABASE = new Object();

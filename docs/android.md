@@ -6,11 +6,17 @@ The `codex/android` branch adds an installable Android application using Capacit
 
 ### Signed GitHub releases and app updates
 
-The release workflow builds a signed `SuiteMail-X.Y.Z-android.apk` containing ARM64 and x86_64 libraries alongside desktop artifacts. Version names come from `package.json`, and tag builds require a matching `vX.Y.Z` tag. Android version codes use `1 + major * 1000000 + minor * 1000 + patch`; minor and patch must each be at most 999, and major at most 2146. Always increase the version when publishing an update. Manual workflow runs upload artifacts without creating a release; select `android_only` to validate just Android.
+The release workflow builds two signed APKs alongside the desktop installers. Choose `SuiteMail-X.Y.Z-android-arm64-v8a.apk` for most phones and tablets or `SuiteMail-X.Y.Z-android-x86_64.apk` for x86-64 devices and emulators. Each APK contains native libraries for its own architecture.
 
-The app checks public `MisterTea/SuiteMail` GitHub releases on startup, including after a force-stop. While the app is open, it checks every four hours and on resume when due. Startup and manual checks in Settings skip the four-hour cooldown. All checks respect GitHub's rate-limit backoff. Drafts, prereleases, old versions, and releases without the named APK are ignored. No GitHub credentials are shipped to devices. Checks do not run through a scheduled background worker.
+Version names come from `package.json`, and tag builds require a matching `vX.Y.Z` tag. Android version codes use `1 + major * 1000000 + minor * 1000 + patch` for both architectures. Minor and patch must each be at most 999, and major at most 2146. Always increase the version when publishing an update. For an Android-only build without publishing a release, run the workflow manually with `android_only` selected.
+
+The app checks public `MisterTea/SuiteMail` GitHub releases on startup, including after a force-stop. While the app is open, it checks every four hours and on resume when due. Startup and manual checks in Settings skip the four-hour cooldown. All checks respect GitHub's rate-limit backoff. The updater selects an APK for the device's architecture and can still use a universal APK from an older release.
+
+If your installed release only looks for a universal APK, download the matching APK from GitHub once and install it over the existing signed app to keep your data. The updated app will select the matching APK automatically on subsequent updates.
 
 Tap **Update Now** to download into private cache. SuiteMail checks the APK's package ID, newer version code, and certificate against the installed app, then opens Android's installer. Android may first ask you to allow SuiteMail to install from this source. You must confirm installation. Updates preserve existing app data; cancelling leaves the current version installed and allows retry.
+
+On startup, SuiteMail schedules a one-time download of the 118 MB MediaPipe mail summary model when it is missing. Android starts the download when unmetered Wi-Fi is available, even if SuiteMail is in the background. SuiteMail verifies the download and keeps the model in private storage across app updates. Until the download completes, mail summaries use the sentence preview.
 
 **One-time migration:** the old preview APK is debug-signed and cannot be updated with the new release key. Uninstalling it erases local accounts, downloaded mail, settings, and drafts. Save anything needed before uninstalling, install the signed release APK manually, and reconnect accounts. Subsequent signed releases update in place. Gmail in release APKs requires the additional certificate registration described in [Google account setup](android-google.md#direct-release-certificate).
 
@@ -22,7 +28,7 @@ For a local signed build, set those signing variables plus `ANDROID_KEYSTORE_PAT
 ANDROID_ABIS=arm64-v8a,x86_64 npm run build:android -- --release
 ```
 
-The default command below remains a debug build for development. The direct APK updater must be removed or disabled before distributing a build through Google Play.
+The command produces one signed APK per requested architecture in `dist-android/`. The default command below remains a debug build for development. The direct APK updater must be removed or disabled before distributing a build through Google Play.
 
 Validation on 2026-11-22: TypeScript checks, the Android web build, 16 targeted UI/service tests, four native release-selection unit tests, and signed release assembly passed. On an isolated API 33 x86_64 emulator, tests verified live public GitHub checks, automatic-check throttling, malformed APK rejection, certificate/version mismatch rejection, installer cancellation, the source-permission flow, and a signed 0.1.0 → 0.1.1 installation retaining a private-data sentinel. The newer APK was supplied as a local fixture to exercise native verification and installer handoff; downloading a published Android release from GitHub remains a first-release smoke check. The Gmail release certificate was registered on 2026-11-22; live release-APK authorization still needs validation after Google propagates the registration.
 
@@ -205,7 +211,7 @@ Native periodic Gmail checks are now available while the app is closed. See [bac
 
 Android offers **AiCore** instead of the remote Ollama and Pi providers. It uses ML Kit `genai-prompt` with `ModelPreference.FULL` and `ModelReleaseStage.STABLE`. Android chooses the actual model; legacy model names in settings do not select arbitrary Gemma models.
 
-Settings → AI checks device support. If a model download is needed, choose **Set up AiCore**. Downloads can take several minutes. Unsupported devices show an unavailable message; inference never silently switches to a cloud provider or FAST model. Most emulators cannot run AiCore inference, so validate generation on a supported physical device.
+SuiteMail queues setup at startup when AiCore is the selected AI provider and its model is missing. You can also choose **Set up AiCore** under Settings → AI. SuiteMail requests the model only on unmetered Wi-Fi. Either model download can take several minutes, and each shows its own progress notification when SuiteMail notifications are enabled. Unsupported devices show an unavailable message. Most emulators cannot run AiCore inference, so validate generation on a supported physical device.
 
 ### Host AI in the emulator
 

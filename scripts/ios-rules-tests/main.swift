@@ -14,6 +14,20 @@ func decodeBase64URL(_ raw: String) -> String {
 
 typealias R = NotificationActionRules
 
+var pendingReadyAlert = false
+check(!AppleModelReadiness.ready.updateReadyAlert(pending: &pendingReadyAlert, inBackground: true), "already-ready model has no alert")
+check(!AppleModelReadiness.preparing.updateReadyAlert(pending: &pendingReadyAlert, inBackground: false) && pendingReadyAlert,
+      "preparation arms the ready alert")
+check(AppleModelReadiness.ready.updateReadyAlert(pending: &pendingReadyAlert, inBackground: true) && !pendingReadyAlert,
+      "background readiness consumes the alert")
+check(!AppleModelReadiness.ready.updateReadyAlert(pending: &pendingReadyAlert, inBackground: true), "ready alert is deduplicated")
+_ = AppleModelReadiness.preparing.updateReadyAlert(pending: &pendingReadyAlert, inBackground: false)
+check(!AppleModelReadiness.ready.updateReadyAlert(pending: &pendingReadyAlert, inBackground: false) && !pendingReadyAlert,
+      "foreground readiness clears the pending alert")
+_ = AppleModelReadiness.preparing.updateReadyAlert(pending: &pendingReadyAlert, inBackground: true)
+check(!AppleModelReadiness.disabled.updateReadyAlert(pending: &pendingReadyAlert, inBackground: true) && !pendingReadyAlert,
+      "disabling Apple Intelligence clears the pending alert")
+
 // Wording is the Android three-state wording.
 check(R.feedbackTitle(.archive, .success) == "Archived", "archive success")
 check(R.feedbackTitle(.archive, .queued) == "Will archive when online", "archive queued")

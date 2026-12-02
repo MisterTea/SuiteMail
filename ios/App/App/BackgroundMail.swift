@@ -124,7 +124,9 @@ final class BackgroundMail {
         worker = Task {
             let result: UIBackgroundFetchResult
             do {
-                let changed = try await fetch(deadline: Date().addingTimeInterval(Self.refreshBudget), pushOnly: true)
+                let deadline = Date().addingTimeInterval(Self.refreshBudget)
+                let changed = try await fetch(deadline: deadline, pushOnly: true)
+                if Date() < deadline { await AppleModelReadyAlert.checkInBackground() }
                 result = changed ? .newData : .noData
             } catch is CancellationError {
                 result = .noData
@@ -171,6 +173,8 @@ final class BackgroundMail {
         let deadline = Date().addingTimeInterval(Self.refreshBudget)
         // Scheduled mail first: it is the time-sensitive part of the refresh window.
         _ = await sendDueScheduled()
+        try Task.checkCancellation()
+        if Date() < deadline { await AppleModelReadyAlert.checkInBackground() }
         try Task.checkCancellation()
         // Archive / mark-read / reply taps that could not reach Gmail earlier.
         await NotificationActions.shared.retryPending()

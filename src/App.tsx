@@ -758,7 +758,7 @@ export default function App() {
 
       <MobileNavBar />
       {Capacitor.getPlatform() === "android" && (
-        <AiCoreStartup canPrompt={!showAddAccount && showStartupTelemetryPrompt === false} />
+        <AiCoreStartup />
       )}
       {showStartupTelemetryPrompt && (
         <StartupTelemetryPopover onClose={() => setShowStartupTelemetryPrompt(false)} />

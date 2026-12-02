@@ -68,7 +68,7 @@ Grab the latest release for your platform from **[GitHub Releases](https://githu
 - **Windows:** `.exe` / `.msi`
 - **macOS:** `.dmg`
 - **Linux:** `.AppImage` / `.deb` (see [docs/linux.md](docs/linux.md))
-- **Android:** APK preview (see [docs/android.md](docs/android.md))
+- **Android:** ARM64 APK for most phones and tablets, or x86-64 APK for x86-64 devices and emulators (see [Android guide](docs/android.md))
 
 ---
 

@@ -40,7 +40,7 @@
     "capacitor:sync:after": "node scripts/fix-ios-spm-platform.mjs",
     "ios:test-bg": "bash scripts/ios-test-bg.sh",
     "ios:test-actions": "bash scripts/ios-test-notification-actions.sh",
-    "test:ios-rules": "swiftc -o /tmp/suitemail-ios-rules-tests ios/App/App/NotificationActionRules.swift ios/App/App/MailNotificationSummary.swift scripts/ios-rules-tests/main.swift && /tmp/suitemail-ios-rules-tests",
+    "test:ios-rules": "swiftc -o /tmp/suitemail-ios-rules-tests ios/App/App/NotificationActionRules.swift ios/App/App/MailNotificationSummary.swift ios/App/App/AppleModelReadiness.swift scripts/ios-rules-tests/main.swift && /tmp/suitemail-ios-rules-tests",
     "dev:ios": "npm run build:ios && cap open ios",
     "run:ios-mac": "bash scripts/run-ios-mac.sh",
     "logs:ios-mac": "bash scripts/ios-logs.sh mac",

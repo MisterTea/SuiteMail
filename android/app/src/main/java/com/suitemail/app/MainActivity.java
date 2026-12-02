@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GoogleAccountsPlugin.class);
         registerPlugin(BackgroundMailPlugin.class);
         super.onCreate(savedInstanceState);
+        MailSummaryModelWorker.schedule(this);
     }
     @Override public void onResume() {
         super.onResume();

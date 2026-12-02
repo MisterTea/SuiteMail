@@ -1,8 +1,7 @@
 package com.suitemail.app;
 
 import android.content.Context;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
+import android.os.SystemClock;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.google.mlkit.genai.common.DownloadCallback;
@@ -12,9 +11,12 @@ import com.google.mlkit.genai.prompt.*;
 import com.google.mlkit.genai.prompt.java.GenerativeModelFutures;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 /** On-device inference only. Never substitutes a cloud provider or a smaller model. */
 final class AiCoreBridge {
+    static final AiCoreBridge INSTANCE = new AiCoreBridge();
+    private static final long DOWNLOAD_BUDGET_MS = TimeUnit.MINUTES.toMillis(8);
     private GenerativeModelFutures model;
     private final Object modelOperations = new Object();
     private volatile ModelDownload activeDownload;
@@ -34,10 +36,26 @@ final class AiCoreBridge {
     }
 
     Object invoke(String command, JSObject args, Context context) throws Exception {
+        if (command.equals("aicore_prepare")) {
+            ModelDownload download = activeDownload;
+            if (download != null) return download.status;
+            int status = client().checkStatus().get(30, TimeUnit.SECONDS);
+            if (status == FeatureStatus.DOWNLOADABLE || status == FeatureStatus.DOWNLOADING) {
+                AiCoreModelWorker.schedule(context);
+                download = activeDownload;
+                if (download != null) return download.status;
+                return status == FeatureStatus.DOWNLOADING ? describe(status) : queued(context);
+            }
+            return describe(status);
+        }
         if (command.equals("aicore_is_available")) {
             ModelDownload download = activeDownload;
             if (download != null) return download.status;
-            try { return describe(client().checkStatus().get(30, TimeUnit.SECONDS)); }
+            try {
+                int status = client().checkStatus().get(30, TimeUnit.SECONDS);
+                return status == FeatureStatus.DOWNLOADABLE && AiCoreModelWorker.isPending(context)
+                    ? queued(context) : describe(status);
+            }
             catch (Exception e) {
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 JSObject result = describe(FeatureStatus.UNAVAILABLE);
@@ -46,38 +64,47 @@ final class AiCoreBridge {
             }
         }
         synchronized (modelOperations) {
-            return invokeModel(command, args, context);
+            return generate(args);
         }
     }
 
-    private Object invokeModel(String command, JSObject args, Context context) throws Exception {
+    boolean downloadModel(Context context, BooleanSupplier canDownload) throws Exception {
+        if (!canDownload.getAsBoolean()) return false;
         int status = client().checkStatus().get(30, TimeUnit.SECONDS);
-        if (command.equals("aicore_prepare")) {
-            if (status == FeatureStatus.DOWNLOADABLE) {
-                JSObject blocked = checkDownloadConnection(context, Boolean.TRUE.equals(args.getBool("allowMeteredDownload")));
-                if (blocked != null) return blocked;
-                ModelDownload download = new ModelDownload();
-                activeDownload = download;
+        if (status == FeatureStatus.AVAILABLE || status == FeatureStatus.UNAVAILABLE) return true;
+        if (status != FeatureStatus.DOWNLOADABLE || !canDownload.getAsBoolean()) return false;
+
+        try (ModelDownloadNotification progress = new ModelDownloadNotification(
+                context, ModelDownloadNotification.AICORE, "Downloading AiCore model")) {
+            ModelDownload download = new ModelDownload(progress);
+            activeDownload = download;
+            progress.update(-1);
+            try {
+                if (!canDownload.getAsBoolean()) return false;
+                var future = client().download(download);
                 try {
-                    var future = client().download(download);
-                    try {
-                        future.get(20, TimeUnit.MINUTES);
-                    } catch (TimeoutException e) {
-                        future.cancel(true);
-                        throw new IllegalStateException("AiCore setup timed out. Check availability and try again.");
-                    } catch (InterruptedException e) {
-                        future.cancel(true);
-                        Thread.currentThread().interrupt();
-                        throw e;
+                    long deadline = SystemClock.elapsedRealtime() + DOWNLOAD_BUDGET_MS;
+                    while (canDownload.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) {
+                        try {
+                            future.get(1, TimeUnit.SECONDS);
+                        } catch (TimeoutException waiting) {
+                            continue;
+                        }
+                        if (download.failure != null) throw download.failure;
+                        return client().checkStatus().get(30, TimeUnit.SECONDS) == FeatureStatus.AVAILABLE;
                     }
-                    if (download.failure != null) throw download.failure;
-                    status = client().checkStatus().get(30, TimeUnit.SECONDS);
+                    return false;
                 } finally {
-                    activeDownload = null;
+                    if (!future.isDone()) future.cancel(true);
                 }
+            } finally {
+                activeDownload = null;
             }
-            return describe(status);
         }
+    }
+
+    private Object generate(JSObject args) throws Exception {
+        int status = client().checkStatus().get(30, TimeUnit.SECONDS);
         if (status != FeatureStatus.AVAILABLE) throw new IllegalStateException(message(status));
         String system = args.getString("systemPrompt", "");
         String prompt = args.getString("prompt", "");
@@ -97,29 +124,25 @@ final class AiCoreBridge {
         return response.getCandidates().get(0).getText();
     }
 
-    private static JSObject checkDownloadConnection(Context context, boolean allowMeteredDownload) {
-        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
-        NetworkCapabilities network = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
-        if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-            JSObject offline = describe(FeatureStatus.DOWNLOADABLE);
-            offline.put("message", "Connect to the internet to download the AiCore model.");
-            return offline;
-        }
-        if (!allowMeteredDownload && !(network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))) {
-            JSObject consent = describe(FeatureStatus.DOWNLOADABLE);
-            consent.put("downloadRequiresConsent", true);
-            return consent;
-        }
-        return null;
+    private static JSObject queued(Context context) {
+        JSObject result = describe(FeatureStatus.DOWNLOADABLE);
+        result.put("status", "queued");
+        result.put("message", ModelDownloadNetwork.activeWifi(context) == null
+            ? "AiCore setup will start on unmetered Wi-Fi." : "AiCore setup is queued.");
+        return result;
     }
 
     private static final class ModelDownload implements DownloadCallback {
+        private final ModelDownloadNotification notification;
         private volatile JSObject status = describe(FeatureStatus.DOWNLOADING);
         private volatile GenAiException failure;
         private long totalBytes;
         private long downloadedBytes;
         private boolean completed;
+
+        ModelDownload(ModelDownloadNotification notification) {
+            this.notification = notification;
+        }
 
         @Override public synchronized void onDownloadStarted(long bytesToDownload) {
             totalBytes = bytesToDownload;
@@ -136,6 +159,7 @@ final class AiCoreBridge {
             finishing.put("downloadPercentage", 100);
             finishing.put("message", "Finishing AiCore setup…");
             status = finishing;
+            notification.update(100);
         }
 
         @Override public void onDownloadFailed(GenAiException error) {
@@ -148,7 +172,9 @@ final class AiCoreBridge {
             JSObject progress = describe(FeatureStatus.DOWNLOADING);
             progress.put("downloadedBytes", downloadedBytes);
             if (totalBytes > 0) {
-                progress.put("downloadPercentage", (int) Math.min(100, downloadedBytes * 100.0 / totalBytes));
+                int percentage = (int) Math.min(100, downloadedBytes * 100.0 / totalBytes);
+                progress.put("downloadPercentage", percentage);
+                notification.update(percentage);
             }
             status = progress;
         }

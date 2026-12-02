@@ -138,7 +138,8 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let notification = Unchecked(value: notification)
         let done = Unchecked(value: completionHandler)
         Task { @MainActor in
-            if notification.value.request.content.userInfo["suitemail_feedback"] != nil {
+            if notification.value.request.identifier == AppleModelReadyAlert.identifier ||
+                notification.value.request.content.userInfo["suitemail_feedback"] != nil {
                 done.value([.list])
             } else if notification.value.request.trigger is UNPushNotificationTrigger {
                 // SuiteMail has no APNs. Only `simctl push` test payloads look like this, and Capacitor would
@@ -160,6 +161,10 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func receive(_ response: UNNotificationResponse, _ done: @escaping () -> Void) {
+        if response.notification.request.identifier == AppleModelReadyAlert.identifier {
+            done()
+            return
+        }
         let content = response.notification.request.content
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let context = NotificationActionRules.openContext(from: content.userInfo) {

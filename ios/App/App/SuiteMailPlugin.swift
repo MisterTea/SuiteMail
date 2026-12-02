@@ -233,31 +233,24 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
     }
 
     private func handleAppleModel(_ command: String, args: [String: Any], call: CAPPluginCall) {
+        let readiness = AppleModelReadiness.current
+        if command == "apple_model_status" {
+            var status: [String: Any] = ["available": false, "readiness": readiness.rawValue, "message": readiness.message]
+            #if compiler(>=6.4)
+            if #available(iOS 27.0, *), readiness == .ready {
+                status["available"] = true
+                let name = SystemLanguageModel.default.variant.displayName
+                if !name.isEmpty { status["model"] = name }
+            }
+            #endif
+            call.resolve(["value": status])
+            return
+        }
         #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             let model = SystemLanguageModel.default
-            let availability = model.availability
-            var status: [String: Any] = ["available": availability == .available]
-            switch availability {
-            case .available:
-                let name = model.variant.displayName
-                if !name.isEmpty { status["model"] = name }
-            case .unavailable(.deviceNotEligible):
-                status["message"] = "This device does not support Apple Intelligence."
-            case .unavailable(.appleIntelligenceNotEnabled):
-                status["message"] = "Turn on Apple Intelligence in Settings."
-            case .unavailable(.modelNotReady):
-                status["message"] = "Apple Intelligence is getting ready. Try again shortly."
-            case .unavailable:
-                status["message"] = "Apple Intelligence is unavailable."
-            }
-
-            if command == "apple_model_status" {
-                call.resolve(["value": status])
-                return
-            }
-            guard availability == .available else {
-                call.reject(status["message"] as? String ?? "Apple Intelligence is unavailable.")
+            guard readiness == .ready else {
+                call.reject(readiness.message)
                 return
             }
             guard let instructions = args["systemPrompt"] as? String,
@@ -296,12 +289,7 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             return
         }
         #endif
-        let message = "SuiteMail requires iOS 27 and Apple Intelligence for on-device AI."
-        if command == "apple_model_status" {
-            call.resolve(["value": ["available": false, "message": message]])
-        } else {
-            call.reject(message)
-        }
+        call.reject("This Apple Intelligence feature requires iOS 27.")
     }
 
     private static func isExternalLink(_ url: URL) -> Bool {

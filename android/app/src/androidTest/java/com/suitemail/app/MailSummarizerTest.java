@@ -2,8 +2,10 @@ package com.suitemail.app;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.os.SystemClock;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.Locale;
@@ -19,8 +21,14 @@ public class MailSummarizerTest {
         + "Families should bring a printed registration form.\n";
 
     @Test
-    public void bundledModelSummarizesWithAnApplicationContextAndNoActivity() {
+    public void downloadedModelSummarizesWithAnApplicationContextAndNoActivity() {
         var context = InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+        MailSummaryModelWorker.schedule(context);
+        long deadline = SystemClock.elapsedRealtime() + 180_000;
+        while (MailSummaryModelWorker.availableModel(context) == null && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(250);
+        }
+        assertNotNull("Expected the model to be available", MailSummaryModelWorker.availableModel(context));
         var summary = MailSummarizer.summarize(context, SUBJECT, BODY, true, true);
 
         assertTrue("Expected model inference, got: " + summary.text(), summary.generated());

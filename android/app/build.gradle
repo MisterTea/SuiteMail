@@ -9,36 +9,7 @@ def protonMode = project.findProperty('suiteMailProtonPrototype')
 def signingVars = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
 if (releaseRequested && signingVars.any { !System.getenv(it) }) throw new GradleException('Release signing environment variables are required')
 
-def summaryAssets = layout.buildDirectory.dir('generated/summaryModel/assets')
-def summaryModelUrl = 'https://storage.googleapis.com/mediapipe-models/text_summarizer/200m/latest/summarization_quant_200m_2modes.litertlm?generation=1786566818453053'
-def summaryModelSha256 = '8b2d4ef09236adb9ead3127325526ba1aa5a59feb7c5de2d3f5958f27479de59'
-def bundleSummaryModel = tasks.register('bundleSummaryModel') {
-    inputs.property('modelUrl', summaryModelUrl)
-    inputs.property('sha256', summaryModelSha256)
-    def modelFile = summaryAssets.map { it.file('summarization_quant_200m_2modes.litertlm') }
-    outputs.file(modelFile)
-    doLast {
-        def destination = modelFile.get().asFile
-        destination.parentFile.mkdirs()
-        def download = new File(temporaryDir, destination.name)
-        def connection = new URI(summaryModelUrl).toURL().openConnection()
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        def digest = java.security.MessageDigest.getInstance('SHA-256')
-        connection.inputStream.withCloseable { input ->
-            download.withOutputStream { output ->
-                new java.security.DigestInputStream(input, digest).transferTo(output)
-            }
-        }
-        if (digest.digest().encodeHex().toString() != summaryModelSha256) {
-            throw new GradleException('Unexpected checksum for the MediaPipe summarizer model')
-        }
-        java.nio.file.Files.move(download.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-    }
-}
-
 android {
-    sourceSets.main.assets.srcDir(summaryAssets)
     // Opt-in instrumentation against the actual release signing identity.
     testBuildType project.hasProperty('suiteMailTestRelease') ? 'release' : 'debug'
     namespace = "com.suitemail.app"
@@ -79,8 +50,6 @@ android {
         }
     }
 }
-
-tasks.named('preBuild').configure { dependsOn(bundleSummaryModel) }
 
 androidComponents {
     onVariants(selector().all()) { variant ->

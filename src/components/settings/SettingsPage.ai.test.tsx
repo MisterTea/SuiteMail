@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   setBundleRule: vi.fn(async () => {}),
   getEmbeddingStats: vi.fn(async () => ({ totalMessages: 10, embeddedCount: 4 })),
   refreshWritingStyle: vi.fn(async () => null),
+  addAppListener: vi.fn(async (_event: string, _listener: (state: { isActive: boolean }) => void) => ({ remove: vi.fn(async () => {}) })),
 }));
+
+vi.mock("@capacitor/app", () => ({ App: { addListener: mocks.addAppListener } }));
 
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({ tab: mocks.tab }),
@@ -156,6 +159,26 @@ describe("SettingsPage AI sections", () => {
     expect(platformInvoke).toHaveBeenCalledWith("apple_model_generate", expect.objectContaining({
       prompt: expect.stringContaining("Orion launch review"),
     }));
+  });
+
+  it("refreshes Apple Intelligence readiness when iOS returns to the foreground", async () => {
+    mocks.platform = "ios";
+    mocks.tab = "ai";
+    vi.mocked(platformInvoke).mockImplementation(async (command) => {
+      if (command === "apple_model_status") {
+        return { available: false, readiness: "preparing", message: "Apple Intelligence is getting ready." } as never;
+      }
+      throw new Error(`Unexpected platform command: ${command}`);
+    });
+    render(<SettingsPage />);
+    expect(await screen.findByText("Apple Intelligence is getting ready.")).toBeInTheDocument();
+
+    const listener = mocks.addAppListener.mock.calls[0][1];
+    vi.mocked(platformInvoke).mockResolvedValueOnce({ available: false, readiness: "ready" } as never);
+    act(() => listener({ isActive: false }));
+    expect(screen.getByText("Apple Intelligence is getting ready.")).toBeInTheDocument();
+    act(() => listener({ isActive: true }));
+    expect(await screen.findByText("Apple Intelligence is ready.")).toBeInTheDocument();
   });
 
   it.each(["ios", "android", "web"])("enables mailbox AI by default on %s and honors a mailbox override", async (platform) => {

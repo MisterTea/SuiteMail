@@ -2,8 +2,9 @@ import { platformInvoke } from "@/platform";
 import { AiError } from "../errors";
 import type { AiProviderClient } from "../types";
 
-interface AppleModelStatus {
+export interface AppleModelStatus {
   available: boolean;
+  readiness?: "ready" | "preparing" | "disabled" | "unsupported" | "unavailable";
   model?: string;
   message?: string;
 }

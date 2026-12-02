@@ -69,7 +69,7 @@ public class AndroidUpdaterPlugin extends Plugin {
                         try (InputStream input = connection.getInputStream()) {
                             releases = new JSONArray(new String(readLimited(input, 10 * 1024 * 1024), StandardCharsets.UTF_8));
                         } finally { connection.disconnect(); }
-                        candidate = AndroidUpdateRelease.select(releases, installed, candidate);
+                        candidate = AndroidUpdateRelease.select(releases, installed, candidate, Build.SUPPORTED_ABIS);
                         if (releases.length() < 100) break;
                     }
                     available = candidate;

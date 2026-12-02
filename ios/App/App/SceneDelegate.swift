@@ -19,7 +19,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, openURLContexts: remaining)
     }
 
-    func sceneWillEnterForeground(_ scene: UIScene) { BackgroundMail.shared.setForeground(true) }
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        BackgroundMail.shared.setForeground(true)
+        AppleModelReadyAlert.checkInForeground()
+    }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         BackgroundMail.shared.setForeground(false)

@@ -22,7 +22,8 @@ final class AndroidUpdateRelease {
         } catch (NumberFormatException e) { return -1; }
     }
 
-    static AndroidUpdateRelease select(JSONArray releases, long installed, AndroidUpdateRelease best) throws Exception {
+    static AndroidUpdateRelease select(JSONArray releases, long installed, AndroidUpdateRelease best,
+                                       String[] supportedAbis) throws Exception {
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.getJSONObject(i);
             if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
@@ -33,17 +34,28 @@ final class AndroidUpdateRelease {
             if (code <= installed || (best != null && code <= best.code)) continue;
             JSONArray assets = release.optJSONArray("assets");
             if (assets == null) continue;
-            String expected = "SuiteMail-" + version + "-android.apk";
-            for (int j = 0; j < assets.length(); j++) {
-                JSONObject asset = assets.getJSONObject(j);
-                String url = asset.optString("browser_download_url");
-                if (expected.equals(asset.optString("name")) && "uploaded".equals(asset.optString("state"))
-                    && url.startsWith("https://github.com/MisterTea/SuiteMail/releases/download/" + tag + "/")) {
-                    best = new AndroidUpdateRelease(version, release.optString("body", ""), url, code);
-                    break;
-                }
+            String prefix = "SuiteMail-" + version + "-android";
+            String downloadBase = "https://github.com/MisterTea/SuiteMail/releases/download/" + tag + "/";
+            String url = null;
+            for (String abi : supportedAbis) {
+                url = findApk(assets, downloadBase, prefix + "-" + abi + ".apk");
+                if (url != null) break;
+            }
+            if (url == null) url = findApk(assets, downloadBase, prefix + ".apk");
+            if (url != null) {
+                best = new AndroidUpdateRelease(version, release.optString("body", ""), url, code);
             }
         }
         return best;
+    }
+
+    private static String findApk(JSONArray assets, String downloadBase, String name) throws Exception {
+        String expectedUrl = downloadBase + name;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.getJSONObject(i);
+            if (name.equals(asset.optString("name")) && "uploaded".equals(asset.optString("state"))
+                && expectedUrl.equals(asset.optString("browser_download_url"))) return expectedUrl;
+        }
+        return null;
     }
 }

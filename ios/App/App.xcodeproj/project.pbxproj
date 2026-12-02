@@ -24,6 +24,7 @@
 		A0000000000000000000001A /* NotificationActionRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000B; };
 		A0000000000000000000001B /* GmailPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000C; };
 		A0000000000000000000001C /* MailNotificationSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000E; };
+		A0000000000000000000001D /* AppleModelReadiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000F; };
 		A00000000000000000000014 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000004; };
 		A00000000000000000000015 = {isa = PBXBuildFile; fileRef = A00000000000000000000005; };
 		A00000000000000000000016 = {isa = PBXBuildFile; productRef = A00000000000000000000006; };
@@ -50,6 +51,7 @@
 		A0000000000000000000000B /* NotificationActionRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationActionRules.swift; sourceTree = "<group>"; };
 		A0000000000000000000000C /* GmailPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GmailPush.swift; sourceTree = "<group>"; };
 		A0000000000000000000000E /* MailNotificationSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailNotificationSummary.swift; sourceTree = "<group>"; };
+		A0000000000000000000000F /* AppleModelReadiness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleModelReadiness.swift; sourceTree = "<group>"; };
 		A0000000000000000000000D /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		A00000000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Native/SuiteMailCore.xcframework; sourceTree = SOURCE_ROOT; };
@@ -104,6 +106,7 @@
 				A0000000000000000000000B,
 				A0000000000000000000000C,
 				A0000000000000000000000E,
+				A0000000000000000000000F,
 				A0000000000000000000000D,
 				A00000000000000000000002,
 				A00000000000000000000001,
@@ -228,6 +231,7 @@
 				A0000000000000000000001A,
 				A0000000000000000000001B,
 				A0000000000000000000001C,
+				A0000000000000000000001D,
 				A00000000000000000000012,
 				A00000000000000000000011,
 			);

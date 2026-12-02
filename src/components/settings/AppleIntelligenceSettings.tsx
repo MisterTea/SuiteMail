@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import { Button } from "@/components/ui/Button";
 import { INBOX_SUMMARY_PROMPT } from "@/services/ai/prompts";
-import { appleFoundationModels, getAppleModelStatus } from "@/services/ai/providers/appleProvider";
+import { appleFoundationModels, getAppleModelStatus, type AppleModelStatus } from "@/services/ai/providers/appleProvider";
 
 const sample = JSON.stringify({
   subject: "Orion launch review",
@@ -11,55 +13,64 @@ const sample = JSON.stringify({
 });
 
 export function AppleIntelligenceSettings() {
-  const [model, setModel] = useState<string>();
-  const [message, setMessage] = useState("Checking Apple Intelligence availability…");
+  const [status, setStatus] = useState<AppleModelStatus>();
+  const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
   const [summary, setSummary] = useState<string>();
 
   useEffect(() => {
     let active = true;
-    getAppleModelStatus().then((status) => {
-      if (!active) return;
-      setModel(status.model);
-      setMessage(status.available ? "" : status.message ?? "Apple Intelligence is unavailable.");
-    }).catch(() => {
-      if (active) setMessage("Apple Intelligence is unavailable.");
-    });
-    return () => { active = false; };
+    let revision = 0;
+    async function refresh() {
+      const request = ++revision;
+      const next = await getAppleModelStatus().catch(() => ({ available: false }));
+      if (active && request === revision) setStatus(next);
+    }
+
+    void refresh();
+    const listener = Capacitor.getPlatform() === "ios"
+      ? App.addListener("appStateChange", ({ isActive }) => { if (isActive && active) void refresh(); }).catch(() => undefined)
+      : undefined;
+    return () => {
+      active = false;
+      void listener?.then(handle => handle?.remove()).catch(() => {});
+    };
   }, []);
 
   async function testModel() {
     setTesting(true);
     setSummary(undefined);
-    setMessage("");
+    setError("");
     try {
       const status = await getAppleModelStatus();
-      setModel(status.model);
-      if (!status.available) {
-        setMessage(status.message ?? "Apple Intelligence is unavailable.");
-        return;
-      }
+      setStatus(status);
+      if (!status.available) return;
       setSummary(await appleFoundationModels.complete({
         systemPrompt: INBOX_SUMMARY_PROMPT,
         userContent: sample,
       }));
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Apple Intelligence could not finish this request.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Apple Intelligence could not finish this request.");
     } finally {
       setTesting(false);
     }
   }
 
+  const ready = status?.readiness === "ready" || status?.available;
+  const message = status?.message ?? (ready ? "Apple Intelligence is ready."
+    : status ? "Apple Intelligence is unavailable." : "Checking Apple Intelligence availability…");
   return (
     <div className="space-y-3">
       <p className="text-sm text-text-secondary">
-        {model ? `Model: ${model}. ` : ""}Mail is processed on this device. AI is on by default. You can turn it off for individual mailboxes in Mailbox Settings.
+        {status?.model ? `Model: ${status.model}. ` : ""}Mail is processed on this device. AI is on by default. You can turn it off for individual mailboxes in Mailbox Settings.
       </p>
-      <Button variant="secondary" size="md" disabled={testing} onClick={testModel}>
-        {testing ? "Testing…" : "Test Apple Intelligence"}
-      </Button>
+      {status?.available && (
+        <Button variant="secondary" size="md" disabled={testing} onClick={testModel}>
+          {testing ? "Testing…" : "Test Apple Intelligence"}
+        </Button>
+      )}
       <div aria-live="polite" className="space-y-1 text-sm text-text-secondary">
-        {message && <p>{message}</p>}
+        <p>{error || message}</p>
         {summary && <p>Sample summary: {summary}</p>}
       </div>
     </div>
