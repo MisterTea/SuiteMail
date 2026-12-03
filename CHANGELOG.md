@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.22 (2026-12-02)
+
+* Filter unread and read conversations directly in SQL and preserve loaded pagination depth across sync reloads so the conversation list stays steady while syncing.
+* Add cross-platform crash reporting, a Developer crash test option, and fix an out-of-memory issue in client-side mail filtering.
+* Add Android MediaPipe model download controls, improve mobile on-device model setup, and split Android release APKs by architecture.
+
 ## 0.1.21 (2026-12-01)
 
 * Bundle MediaPipe for on-device inbox, thread, and notification summaries on Android, with a per-mailbox option to use a sentence from the email instead.
