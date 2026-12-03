@@ -125,10 +125,6 @@ vi.mock("@/services/gmail/tokenManager", () => ({
 }));
 
 vi.mock("@/services/gmail/syncManager", () => ({
-  getFastMailSync: vi.fn(async (id: string) => mocks.settings[`fast_mail_sync:${id}`] === "true"),
-  setFastMailSync: vi.fn(async (id: string, enabled: boolean) => {
-    mocks.settings[`fast_mail_sync:${id}`] = String(enabled);
-  }),
   triggerSync: mocks.triggerSync,
   forceFullSync: mocks.forceFullSync,
   resyncAccount: mocks.resyncAccount,
@@ -230,7 +226,7 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.getByRole("heading", { name: "Sync Period" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Sync & Offline" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /Check Work every 15 seconds/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Check Work every 15 seconds/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(mocks.triggerSync).toHaveBeenCalledExactlyOnceWith(["acc-1"]));
 
@@ -273,31 +269,6 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     await waitFor(() => expect(clearFailedOperations).toHaveBeenCalledExactlyOnceWith("acc-2"));
   });
 
-  it("shows and saves faster alerts for the selected Gmail mailbox", async () => {
-    mocks.tab = "mailbox-general";
-    mocks.settings["fast_mail_sync:acc-1"] = "true";
-    const accounts = useAccountStore.getState().accounts;
-    useAccountStore.setState({ accounts: [
-      ...accounts,
-      { ...accounts[0]!, id: "acc-3", email: "second@example.com", displayName: null },
-    ] });
-    render(<SettingsPage />);
-
-    const workAlerts = screen.getByRole("checkbox", { name: /Check Work every 15 seconds/ });
-    await waitFor(() => expect(workAlerts).toBeChecked());
-    act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
-    expect(screen.queryByRole("heading", { name: "Faster Gmail Alerts" })).not.toBeInTheDocument();
-
-    act(() => useAccountStore.setState({ activeAccountId: "acc-3" }));
-    const secondAlerts = screen.getByRole("checkbox", { name: /Check second@example.com every 15 seconds/ });
-    await waitFor(() => expect(secondAlerts).toBeEnabled());
-    expect(secondAlerts).not.toBeChecked();
-    fireEvent.click(secondAlerts);
-    await waitFor(() => expect(secondAlerts).toBeChecked());
-    expect(mocks.settings["fast_mail_sync:acc-3"]).toBe("true");
-    expect(mocks.settings["fast_mail_sync:acc-1"]).toBe("true");
-  });
-
   it("displays the active mailbox as read-only and scopes General settings to it", async () => {
     mocks.tab = "mailbox-general";
     render(<SettingsPage />);
@@ -315,10 +286,12 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(mocks.getMetadataHistory).toHaveBeenCalledWith("acc-1", { limit: 50 });
     expect(screen.queryByText("Calendar (CalDAV)")).not.toBeInTheDocument();
 
-    // Trigger Resync and Re-authorize for acc-1
-    fireEvent.click(screen.getByRole("button", { name: "Resync" }));
-    await waitFor(() => expect(mocks.resyncAccount).toHaveBeenCalledWith("acc-1"));
-    fireEvent.click(screen.getByRole("button", { name: "Re-authorize" }));
+    // Trigger Re-Authorize for acc-1, verify Export MBOX on desktop and Danger section at bottom
+    expect(screen.queryByRole("button", { name: "Resync" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export MBOX" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Danger" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Re-Authorize" }));
     await waitFor(() => expect(mocks.reauthorizeAccount).toHaveBeenCalledWith("acc-1", "work@example.com"));
 
     act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
@@ -330,6 +303,22 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(screen.queryByText("trusted@work.com")).not.toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Calendar (CalDAV)", level: 3 })).toBeInTheDocument();
     expect(mocks.getMetadataHistory).toHaveBeenCalledWith("acc-2", { limit: 50 });
+  });
+
+  it("hides Export MBOX on Android and iOS", () => {
+    mocks.tab = "mailbox-general";
+    mocks.platform = "android";
+    const { unmount } = render(<SettingsPage />);
+    expect(screen.getByRole("button", { name: "Re-Authorize" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export MBOX" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Danger" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    unmount();
+
+    mocks.platform = "ios";
+    render(<SettingsPage />);
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export MBOX" })).not.toBeInTheDocument();
   });
 
   it("finds trusted senders by email prefix and removes a matching sender", async () => {
@@ -392,14 +381,50 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     mocks.platform = "android";
     render(<SettingsPage />);
 
-    const checkbox = screen.getByRole("checkbox", { name: "Enable faster alerts" });
-    await waitFor(() => expect(checkbox).toBeEnabled());
-    fireEvent.click(checkbox);
+    const toggle = await screen.findByRole("switch", { name: "Faster Gmail alerts" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    fireEvent.click(toggle);
     expect(mocks.setGmailPushEnabled).toHaveBeenCalledExactlyOnceWith("acc-1", true);
 
     act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
-    expect(screen.queryByRole("checkbox", { name: "Enable faster alerts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Faster Gmail alerts" })).not.toBeInTheDocument();
     expect(mocks.gmailPushEnabled).toHaveBeenCalledExactlyOnceWith("acc-1");
+  });
+
+  it("shows Add trusted sender as a separate section below Trusted Image Senders", async () => {
+    mocks.tab = "mailbox-general";
+    render(<SettingsPage />);
+
+    const trustedHeading = await screen.findByRole("heading", { name: "Trusted Image Senders" });
+    const addHeading = screen.getByRole("heading", { name: "Add trusted sender" });
+    expect(trustedHeading.compareDocumentPosition(addHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Trusted sender email address")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add sender" })).toBeInTheDocument();
+  });
+
+  it("hides Shortcuts tab and About Developer Tools on Android and iOS", async () => {
+    for (const platform of ["android", "ios"] as const) {
+      mocks.platform = platform;
+      mocks.tab = "general";
+      const { unmount } = render(<SettingsPage />);
+      expect(screen.queryByRole("button", { name: "Shortcuts" })).not.toBeInTheDocument();
+      unmount();
+
+      mocks.tab = "about";
+      const aboutView = render(<SettingsPage />);
+      expect(screen.queryByRole("heading", { name: "Developer Tools" })).not.toBeInTheDocument();
+      aboutView.unmount();
+    }
+
+    mocks.platform = "web";
+    mocks.tab = "general";
+    const { unmount } = render(<SettingsPage />);
+    expect(screen.getByRole("button", { name: "Shortcuts" })).toBeInTheDocument();
+    unmount();
+
+    mocks.tab = "about";
+    render(<SettingsPage />);
+    expect(screen.getByRole("heading", { name: "Developer Tools" })).toBeInTheDocument();
   });
 
   it("keeps notification toggles and category filters independent across mailboxes", async () => {

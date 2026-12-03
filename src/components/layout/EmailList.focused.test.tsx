@@ -265,4 +265,45 @@ describe("EmailList focused and other empty states", () => {
     expect(screen.queryByRole("button", { name: "Taylor: Roadmap" })).not.toBeInTheDocument();
     vi.mocked(getThreadsForAccount).mockResolvedValue([]);
   });
+
+  it("passes readFilter to SQL queries and preserves loaded pagination depth across sync reloads", async () => {
+    const makeRow = (i: number): DbThread => ({
+      id: `t-${i}`, account_id: "acc1", subject: `Thread ${i}`, snippet: null,
+      last_message_at: 1000 - i, message_count: 1, is_read: 0, is_starred: 0,
+      is_important: 0, has_attachments: 0, is_snoozed: 0, snooze_until: null,
+      is_pinned: 0, is_muted: 0, from_name: `Sender ${i}`, from_address: null, is_filtered: 1,
+    });
+    const allUnread = Array.from({ length: 75 }, (_, i) => makeRow(i));
+    vi.mocked(getThreadsForAccount).mockImplementation(async (_acc, _label, limit = 50, offset = 0) =>
+      allUnread.slice(offset, offset + limit),
+    );
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useUIStore.setState({ readFilter: "unread" });
+
+    const { container } = render(<EmailList />);
+    expect(await screen.findByText("50 conversations")).toBeInTheDocument();
+    expect(getThreadsForAccount).toHaveBeenCalledWith("acc1", "INBOX", 50, 0, "unread");
+
+    // Scroll to bottom to load page 2 (total 75)
+    const scrollArea = container.querySelector<HTMLElement>("[data-email-scroll]")!;
+    Object.defineProperty(scrollArea, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(scrollArea, "clientHeight", { value: 600, configurable: true });
+    Object.defineProperty(scrollArea, "scrollTop", { value: 350, configurable: true });
+    fireEvent.scroll(scrollArea);
+    expect(await screen.findByText("75 conversations")).toBeInTheDocument();
+
+    // Sync event for a different account should not trigger a reload
+    const callsBeforeOther = vi.mocked(getThreadsForAccount).mock.calls.length;
+    act(() => window.dispatchEvent(new CustomEvent("suitemail-sync-done", { detail: { accountId: "other-acc" } })));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(vi.mocked(getThreadsForAccount).mock.calls.length).toBe(callsBeforeOther);
+
+    // Sync event for the active account should reload all 75 loaded threads instead of truncating to 50
+    act(() => window.dispatchEvent(new CustomEvent("suitemail-sync-done", { detail: { accountId: "acc1" } })));
+    await waitFor(() => expect(vi.mocked(getThreadsForAccount).mock.calls.length).toBe(callsBeforeOther + 1));
+    expect(vi.mocked(getThreadsForAccount).mock.lastCall).toEqual(["acc1", "INBOX", 75, 0, "unread"]);
+    expect(screen.getByText("75 conversations")).toBeInTheDocument();
+
+    vi.mocked(getThreadsForAccount).mockResolvedValue([]);
+  });
 });

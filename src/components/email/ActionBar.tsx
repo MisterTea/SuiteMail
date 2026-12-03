@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import type { Thread } from "@/stores/threadStore";
 import { useThreadStore } from "@/stores/threadStore";
+import { useAccountStore } from "@/stores/accountStore";
+import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { navigateToLabel } from "@/router/navigate";
 import { useUIStore } from "@/stores/uiStore";
@@ -52,6 +54,9 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const updateThread = useThreadStore((s) => s.updateThread);
   const removeThread = useThreadStore((s) => s.removeThread);
   const activeAccountId = thread.accountId;
+  const activeAccountEmail = useAccountStore(
+    (s) => s.accounts.find((a) => a.id === activeAccountId)?.email ?? null,
+  );
   const activeLabel = useActiveLabel();
   const [showSnooze, setShowSnooze] = useState(false);
   const [showFollowUp, setShowFollowUp] = useState(false);
@@ -62,22 +67,15 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const lastMsg = messages?.[messages.length - 1];
   const replyAllRecipients = (() => {
     if (!lastMsg) return { count: 0, hasMultiple: false };
-    const replyTo = lastMsg.reply_to ?? lastMsg.from_address;
-    const addrs = new Set<string>();
-    if (replyTo) addrs.add(replyTo);
-    if (lastMsg.to_addresses) {
-      lastMsg.to_addresses.split(",").forEach((a) => {
-        const t = a.trim();
-        if (t) addrs.add(t);
-      });
-    }
-    if (lastMsg.cc_addresses) {
-      lastMsg.cc_addresses.split(",").forEach((a) => {
-        const t = a.trim();
-        if (t) addrs.add(t);
-      });
-    }
-    return { count: addrs.size, hasMultiple: addrs.size > 1 };
+    const { to, cc } = buildReplyAllRecipients({
+      replyTo: lastMsg.reply_to,
+      fromAddress: lastMsg.from_address,
+      toAddresses: lastMsg.to_addresses,
+      ccAddresses: lastMsg.cc_addresses,
+      selfEmail: activeAccountEmail,
+    });
+    const count = to.length + cc.length;
+    return { count, hasMultiple: count > 1 };
   })();
 
   // Check if thread has an active follow-up reminder

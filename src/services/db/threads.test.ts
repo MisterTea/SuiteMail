@@ -248,4 +248,23 @@ describe("threads service - is_filtered filtering", () => {
     expect(query).toContain("fl.label_id = 'FOCUSED'");
     expect(query).toContain("t.is_read = 0");
   });
+
+  it("applies readFilter in SQL for thread list queries", async () => {
+    mockDb.select.mockResolvedValue([]);
+
+    await getThreadsForAccount("acc-1", "INBOX", 50, 0, "unread");
+    expect(mockDb.select.mock.calls[0]![0]).toContain("t.is_read = 0");
+
+    await getThreadsForAccount("acc-1", undefined, 50, 0, "read");
+    expect(mockDb.select.mock.calls[1]![0]).toContain("t.is_read = 1");
+
+    await getThreadsForCategory("acc-1", "Primary", 50, 0, "unread");
+    expect(mockDb.select.mock.calls[2]![0]).toContain("t.is_read = 0");
+
+    await getThreadsForLabels("acc-1", ["INBOX", "FOCUSED"], 50, 0, "unread");
+    expect(mockDb.select.mock.calls[3]![0]).toContain("t.is_read = 0");
+
+    await getThreadsForOtherInbox("acc-1", 50, 0, "read");
+    expect(mockDb.select.mock.calls[4]![0]).toContain("t.is_read = 1");
+  });
 });

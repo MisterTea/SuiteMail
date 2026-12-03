@@ -1,13 +1,14 @@
 import { Capacitor } from "@capacitor/core";
 import { androidBackgroundMail } from "@/platform/androidBackgroundMail";
 import { iosNative } from "@/platform/ios";
-import { getAccount } from "../db/accounts";
+import { getAccount, getAllAccounts } from "../db/accounts";
 import { getDb } from "../db/connection";
 import { getSetting, setSetting } from "../db/settings";
 import { requestMailNotificationPermission } from "../notifications/notificationManager";
 import { GMAIL_PUSH_SETTING_PREFIX } from "../notifications/notificationPreferences";
 import { authorizeAndroidPushIdentity } from "./androidGoogleAuth";
 import { GmailApiError } from "./client";
+import { requestMailboxSync } from "./syncManager";
 import { getGmailClient } from "./tokenManager";
 
 const relay = "https://suitemail-push-relay.jgmath2000.workers.dev";
@@ -85,6 +86,18 @@ async function removeRegistration(accountId: string, state: Registration) {
 
 export async function gmailPushEnabled(accountId: string): Promise<boolean> {
   return decodeRegistration(await getSetting(GMAIL_PUSH_SETTING_PREFIX + accountId))?.enabled ?? false;
+}
+
+export async function triggerForegroundGmailPushSync(): Promise<number> {
+  const accounts = await getAllAccounts();
+  let triggered = 0;
+  for (const account of accounts) {
+    if (!account.is_active || (account.provider !== "gmail_api" && account.provider !== "gmail")) continue;
+    if (!await gmailPushEnabled(account.id)) continue;
+    requestMailboxSync(account.id);
+    triggered++;
+  }
+  return triggered;
 }
 
 export async function setGmailPushEnabled(accountId: string, enabled: boolean): Promise<void> {

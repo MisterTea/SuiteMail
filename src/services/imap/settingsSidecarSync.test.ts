@@ -857,5 +857,53 @@ describe("settingsSidecarSync", () => {
       expect(result).toEqual({ general: true, filters: true });
       expect(mockSettingsStore.undo_send_delay_seconds).toBe("10");
     });
+
+    it("excludes AI settings, per-mailbox AI overrides, and device-local keys from IMAP general sync", async () => {
+      const { syncableSettings } = await import("./deviceSettings");
+      const filtered = syncableSettings({
+        block_remote_images: "true",
+        undo_send_delay_seconds: "10",
+        ai_provider: "claude",
+        claude_model: "claude-sonnet-4-6",
+        claude_api_key: "enc:secret",
+        openai_model: "gpt-5",
+        openai_api_key: "enc:secret",
+        gemini_model: "gemini-2.5-flash",
+        gemini_api_key: "enc:secret",
+        copilot_model: "gpt-4o",
+        copilot_api_key: "enc:secret",
+        pi_server_url: "http://127.0.0.1:8080",
+        pi_model: "local",
+        ollama_server_url: "http://127.0.0.1:11434",
+        ollama_model: "llama3",
+        ai_enabled: "true",
+        "ai_enabled:acc-1": "false",
+        ai_auto_categorize: "true",
+        "ai_auto_categorize:acc-1": "false",
+        ai_auto_summarize: "true",
+        "ai_auto_summarize:acc-1": "false",
+        ai_mediapipe_summaries: "true",
+        "ai_mediapipe_summaries:acc-1": "false",
+        ai_auto_draft_enabled: "true",
+        "ai_auto_draft_enabled:acc-1": "false",
+        ai_writing_style_enabled: "true",
+        "ai_writing_style_enabled:acc-1": "false",
+        auto_archive_categories: "Newsletters",
+        "auto_archive_categories:acc-1": "Promotions",
+        active_account_id: "acc-1",
+        attachment_cache_max_mb: "500",
+        imap_attachment_repair_v1: "1",
+        pi_server_port_migrated_off_3000: "1",
+        "gmail_initial_sync:acc-1": "{\"completed\":2580}",
+        "recipient_mailbox_index_v1:acc-1": "1",
+        recipient_contact_tokens_v1: "1",
+        future_unknown_local_flag: "1",
+        "future_cursor:acc-1": "cursor-123",
+      });
+      expect(filtered).toEqual({
+        block_remote_images: "true",
+        undo_send_delay_seconds: "10",
+      });
+    });
   });
 });

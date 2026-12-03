@@ -634,7 +634,7 @@ export function AddImapAccount({
         )}
 
         {oauthError && (
-          <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 text-sm text-danger">
+          <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 text-sm text-danger break-words whitespace-pre-wrap">
             {oauthError}
           </div>
         )}
@@ -977,7 +977,7 @@ export function AddImapAccount({
       </button>
 
       {saveError && (
-        <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 text-sm text-danger">
+        <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 text-sm text-danger break-words whitespace-pre-wrap">
           {saveError}
         </div>
       )}

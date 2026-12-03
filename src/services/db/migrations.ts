@@ -1,3 +1,5 @@
+import { decodeHTMLStrict } from "entities/decode";
+import type { SqlDatabase } from "@/platform";
 import { getDb } from "./connection";
 import { DEFAULT_QUICK_STEPS } from "../quickSteps/defaults";
 
@@ -1101,7 +1103,49 @@ export const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS idx_contact_name_tokens_email ON contact_name_tokens(email);
     `,
   },
+  {
+    version: 42,
+    description: "Decode stored Gmail snippets for previews and search",
+    sql: "",
+    repair: repairGmailSnippets,
+  },
 ];
+
+async function repairGmailSnippets(db: SqlDatabase): Promise<void> {
+  for (const table of ["messages", "threads"]) {
+    let cursor = 0;
+    while (true) {
+      const rows = await db.select<{ rowid: number; snippet: string }[]>(
+        `SELECT item.rowid, item.snippet
+         FROM ${table} item JOIN accounts a ON a.id = item.account_id
+         WHERE item.rowid > $1 AND a.provider IN ('gmail_api', 'gmail')
+           AND item.snippet GLOB '*&*;*'
+         ORDER BY item.rowid LIMIT 200`,
+        [cursor],
+      );
+      if (!rows.length) break;
+      cursor = rows[rows.length - 1]!.rowid;
+      const changes = rows.map(({ rowid, snippet }) => ({ rowid, snippet, decoded: decodeHTMLStrict(snippet) }))
+        .filter(({ snippet, decoded }) => snippet !== decoded);
+      if (!changes.length) continue;
+
+      if (table === "messages") {
+        const ids = changes.map(({ rowid }) => rowid);
+        await db.execute(
+          `DELETE FROM email_embeddings WHERE (account_id, message_id) IN
+           (SELECT account_id, id FROM messages WHERE rowid IN (${ids.map((_, i) => `$${i + 1}`).join(", ")}))`,
+          ids,
+        );
+      }
+      const values = changes.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`).join(", ");
+      await db.execute(
+        `WITH decoded(rowid, snippet) AS (VALUES ${values})
+         UPDATE ${table} SET snippet = decoded.snippet FROM decoded WHERE ${table}.rowid = decoded.rowid`,
+        changes.flatMap(({ rowid, decoded }) => [rowid, decoded]),
+      );
+    }
+  }
+}
 
 /**
  * Split a SQL string into individual statements, correctly handling
@@ -1208,6 +1252,7 @@ export async function runMigrations(): Promise<void> {
         }
       }
 
+      await migration.repair?.(db);
       await db.execute(
         "INSERT OR IGNORE INTO _migrations (version, description) VALUES ($1, $2)",
         [migration.version, migration.description],

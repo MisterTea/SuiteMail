@@ -13,12 +13,26 @@ import com.google.firebase.messaging.FirebaseMessaging;
 
 @CapacitorPlugin(name="BackgroundMail")
 public class BackgroundMailPlugin extends Plugin {
+    private static volatile BackgroundMailPlugin activeInstance;
     private BackgroundMailStore store;
     private static final java.util.concurrent.ExecutorService scheduledSends=java.util.concurrent.Executors.newSingleThreadExecutor();
     @Override public void load() {
+        activeInstance = this;
         store=new BackgroundMailStore(getContext());BackgroundMailScheduler.schedule(getContext());
         BackgroundMailScheduler.scheduleBackfill(getContext());
         BackgroundMailScheduler.scheduleScheduledSend(getContext());
+    }
+    @Override protected void handleOnDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        super.handleOnDestroy();
+    }
+    static void notifyGmailChanged() {
+        BackgroundMailPlugin plugin = activeInstance;
+        if (plugin != null) {
+            plugin.notifyListeners("gmailPush", new JSObject());
+        }
     }
     /** WorkManager doesn't run while the app is open, so the app asks the same native sender to run. */
     @PluginMethod public void runDueScheduledSends(PluginCall call) {

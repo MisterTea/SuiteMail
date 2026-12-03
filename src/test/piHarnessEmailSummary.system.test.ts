@@ -188,7 +188,7 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     expect(sentBody.messages[1].content).not.toMatch(/Quoted (plain-text|HTML) history|On Monday, Sarah wrote:/);
 
     // 6. Verify result is cached in the local AI cache
-    expect(inMemoryAiCache["acc-user-1:thread-release-42:summary_v2"]).toBe(gemmaSummaryText);
+    expect(inMemoryAiCache["acc-user-1:thread-release-42:summary_v3"]).toBe(gemmaSummaryText);
 
     // 7. Verify subsequent summarization call uses cache without re-querying Pi harness
     const cachedSummary = await summarizeThread(

@@ -543,7 +543,7 @@ export function AddProtonAccount({
           {submitError && (
             <div className="p-3 rounded-lg bg-danger/10 border border-danger/20 text-xs text-danger flex items-start gap-2">
               <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="flex-1 leading-snug">{submitError}</div>
+              <div className="flex-1 min-w-0 break-words whitespace-pre-wrap leading-snug">{submitError}</div>
             </div>
           )}
 

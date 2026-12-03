@@ -135,6 +135,17 @@ describe("parseGmailMessage", () => {
 });
 
 describe("parseGmailMessage with lightweight formats", () => {
+  it("decodes Gmail snippet entities once while preserving literal text and MIME bodies", () => {
+    const message = createMockGmailMessage({
+      snippet: "Hey Jason, I&#39;ll be downtown &amp; free by &#x31;0:30 &lt;Friday&gt;. Literal: &amp;#39;",
+    });
+    const literalBody = "Write &#39; to encode an apostrophe.";
+    message.payload.parts![0]!.body.data = btoa(literalBody);
+    const parsed = parseGmailMessage(message);
+    expect(parsed.snippet).toBe("Hey Jason, I'll be downtown & free by 10:30 <Friday>. Literal: &#39;");
+    expect(parsed.bodyText).toBe(literalBody);
+  });
+
   it("parses a format=metadata message that has headers but no body", () => {
     const message = {
       id: "m1", threadId: "t1", historyId: "9", internalDate: "1700000000000", snippet: "Hi there",

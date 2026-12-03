@@ -18,25 +18,25 @@ import {
   Redo2,
   Sparkles,
   Calendar,
-  Users,
+  CalendarPlus,
 } from "lucide-react";
 import { ShareAvailabilityModal } from "./ShareAvailabilityModal";
-import { MailMergeModal } from "./MailMergeModal";
-import { useComposerStore } from "@/stores/composerStore";
 
 interface EditorToolbarProps {
   editor: Editor | null;
+  onSuggestMeetingTimes?: () => void;
+  meetingTimesOpen?: boolean;
   onToggleAiAssist?: () => void;
   aiAssistOpen?: boolean;
 }
 
-export function EditorToolbar({ editor, onToggleAiAssist, aiAssistOpen }: EditorToolbarProps) {
+export function EditorToolbar({
+  editor, onSuggestMeetingTimes, meetingTimesOpen, onToggleAiAssist, aiAssistOpen,
+}: EditorToolbarProps) {
   const androidMobile = useNativePhone();
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [showLinkDialog, setShowLinkDialog] = useState(false);
   const [showAvailabilityModal, setShowAvailabilityModal] = useState(false);
-  const [showMailMergeModal, setShowMailMergeModal] = useState(false);
-  const subject = useComposerStore((s) => s.subject);
 
   if (!editor) return null;
 
@@ -165,15 +165,20 @@ export function EditorToolbar({ editor, onToggleAiAssist, aiAssistOpen }: Editor
           <span>Slots</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setShowMailMergeModal(true)}
-          title="Mail Merge Campaign from CSV"
-          className={`${androidMobile ? "h-12" : "h-10 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
-        >
-          <Users size={14} className="text-text-tertiary sm:w-3.5 sm:h-3.5" />
-          <span>Merge</span>
-        </button>
+        {onSuggestMeetingTimes && (
+          <button
+            type="button"
+            onClick={onSuggestMeetingTimes}
+            title="Suggest meeting times"
+            aria-label="Suggest meeting times"
+            aria-haspopup="dialog"
+            aria-expanded={meetingTimesOpen}
+            className={`${androidMobile ? "h-12" : "h-10 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
+          >
+            <CalendarPlus size={14} className="text-text-tertiary sm:w-3.5 sm:h-3.5" />
+            <span>Meeting times</span>
+          </button>
+        )}
 
         {onToggleAiAssist && (
           <button
@@ -216,12 +221,6 @@ export function EditorToolbar({ editor, onToggleAiAssist, aiAssistOpen }: Editor
         isOpen={showAvailabilityModal}
         onClose={() => setShowAvailabilityModal(false)}
         editor={editor}
-      />
-      <MailMergeModal
-        isOpen={showMailMergeModal}
-        onClose={() => setShowMailMergeModal(false)}
-        subjectTemplate={subject || ""}
-        bodyHtmlTemplate={editor.getHTML()}
       />
     </div>
   );

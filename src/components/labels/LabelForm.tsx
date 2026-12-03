@@ -96,9 +96,9 @@ export function LabelForm({ accountId, label, onDone, variant = "settings" }: La
       onKeyDown={handleKeyDown}
     >
       {error && (
-        <div className="flex items-center gap-2 px-2 py-1 bg-danger/10 text-danger text-xs rounded">
-          <span className="flex-1 truncate">{error}</span>
-          <button onClick={() => setError(null)} className="shrink-0">
+        <div className="flex items-start gap-2 px-2 py-1.5 bg-danger/10 text-danger text-xs rounded">
+          <span className="flex-1 min-w-0 break-words whitespace-pre-wrap">{error}</span>
+          <button onClick={() => setError(null)} className="shrink-0 mt-0.5">
             <X size={10} />
           </button>
         </div>

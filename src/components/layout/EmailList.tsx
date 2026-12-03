@@ -53,6 +53,35 @@ import { isAiAvailable } from "@/services/ai/providerManager";
 
 const PAGE_SIZE = 50;
 
+function threadsAreEqual(a: Thread[], b: Thread[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.accountId !== y.accountId ||
+      x.subject !== y.subject ||
+      x.snippet !== y.snippet ||
+      x.lastMessageAt !== y.lastMessageAt ||
+      x.messageCount !== y.messageCount ||
+      x.isRead !== y.isRead ||
+      x.isStarred !== y.isStarred ||
+      x.isPinned !== y.isPinned ||
+      x.isMuted !== y.isMuted ||
+      x.hasAttachments !== y.hasAttachments ||
+      x.fromName !== y.fromName ||
+      x.fromAddress !== y.fromAddress ||
+      x.isFiltered !== y.isFiltered ||
+      x.labelIds.length !== y.labelIds.length ||
+      x.labelIds.some((id, idx) => id !== y.labelIds[idx])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Map sidebar labels to Gmail label IDs
 const LABEL_MAP: Record<string, string> = {
   inbox: "INBOX",
@@ -370,17 +399,53 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   }, [activeAccountId, activeLabel]);
 
   const threadLoadRequest = useRef(0);
-  const loadThreads = useCallback(async () => {
+  const loadedLimitRef = useRef(PAGE_SIZE);
+  const loadingMoreRef = useRef(false);
+
+  const fetchThreadPage = useCallback(async (limit: number, offset: number) => {
+    const gmailLabels = gmailViewLabelIds(activeLabel);
+    if (gmailLabels) {
+      return getThreadsForLabels(activeAccountId!, gmailLabels, limit, offset, readFilter);
+    }
+    if (activeLabel === "inbox" && activeCategory !== "All") {
+      return getThreadsForCategory(activeAccountId!, activeCategory, limit, offset, readFilter);
+    }
+    if (activeLabel === "focused") {
+      return getThreadsForLabels(activeAccountId!, ["INBOX", "FOCUSED"], limit, offset, readFilter);
+    }
+    if (activeLabel === "other") {
+      return getThreadsForOtherInbox(activeAccountId!, limit, offset, readFilter);
+    }
+    const gmailLabelId = LABEL_MAP[activeLabel] ?? activeLabel;
+    return getThreadsForAccount(
+      activeAccountId!,
+      gmailLabelId || undefined,
+      limit,
+      offset,
+      readFilter,
+    );
+  }, [activeAccountId, activeLabel, activeCategory, readFilter]);
+
+  const loadThreads = useCallback(async ({ background = false, forceUpdate = false }: { background?: boolean; forceUpdate?: boolean } = {}) => {
     const request = ++threadLoadRequest.current;
     if (!activeAccountId) {
+      loadedLimitRef.current = PAGE_SIZE;
       setThreads([]);
       setLoading(false);
       return;
     }
 
-    setLoading(true);
-    setHasMore(true);
+    if (!background) {
+      loadedLimitRef.current = PAGE_SIZE;
+      setLoading(true);
+      setHasMore(true);
+    }
+    const limit = background ? Math.max(PAGE_SIZE, loadedLimitRef.current) : PAGE_SIZE;
+
     try {
+      let mapped: Thread[];
+      let nextHasMore = false;
+
       // Smart folder query path
       if (isSmartFolder && activeSmartFolder) {
         const { sql, params } = getSmartFolderSearchQuery(
@@ -390,95 +455,69 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         );
         const db = await getDb();
         const rows = await db.select<SmartFolderRow[]>(sql, params);
-        const mapped = await mapSmartFolderRows(rows);
-        if (isUnreadFolder && openedUnreadIds.size > 0) {
-          const listedIds = new Set(mapped.map((thread) => thread.id));
-          const currentThreads = useThreadStore.getState().threadMap;
-          const retainedRows = await Promise.all(
-            [...openedUnreadIds]
-              .filter((id) => !listedIds.has(id) && currentThreads.get(id)?.accountId === activeAccountId)
-              .map((id) => getThreadById(activeAccountId, id)),
-          );
-          const retained = await mapDbThreads(retainedRows.filter((row) => row !== undefined));
-          const latestThreads = useThreadStore.getState().threadMap;
-          mapped.push(...retained.filter((thread) => latestThreads.get(thread.id)?.accountId === activeAccountId));
-        }
-        if (request !== threadLoadRequest.current) return;
-        setThreads(mapped);
-        setHasMore(false); // Smart folders load all at once
+        mapped = await mapSmartFolderRows(rows);
+        nextHasMore = false; // Smart folders load all at once
       } else {
-        let dbThreads;
-        const gmailLabels = gmailViewLabelIds(activeLabel);
-        // Server-side category filtering for inbox
-        if (gmailLabels) {
-          dbThreads = await getThreadsForLabels(activeAccountId, gmailLabels, PAGE_SIZE, 0);
-        } else if (activeLabel === "inbox" && activeCategory !== "All") {
-          dbThreads = await getThreadsForCategory(activeAccountId, activeCategory, PAGE_SIZE, 0);
-        } else if (activeLabel === "focused") {
-          dbThreads = await getThreadsForLabels(activeAccountId, ["INBOX", "FOCUSED"], PAGE_SIZE, 0);
-        } else if (activeLabel === "other") {
-          dbThreads = await getThreadsForOtherInbox(activeAccountId, PAGE_SIZE, 0);
-        } else {
-          const gmailLabelId = LABEL_MAP[activeLabel] ?? activeLabel;
-          dbThreads = await getThreadsForAccount(
-            activeAccountId,
-            gmailLabelId || undefined,
-            PAGE_SIZE,
-            0,
-          );
-        }
-
-        const mapped = await mapDbThreads(dbThreads);
-        if (request !== threadLoadRequest.current) return;
-        setThreads(mapped);
-        setHasMore(dbThreads.length === PAGE_SIZE);
+        const dbThreads = await fetchThreadPage(limit, 0);
+        mapped = await mapDbThreads(dbThreads);
+        nextHasMore = dbThreads.length === limit;
       }
+
+      if ((isUnreadFolder || readFilter === "unread") && openedUnreadIds.size > 0) {
+        const listedIds = new Set(mapped.map((thread) => thread.id));
+        const currentThreads = useThreadStore.getState().threadMap;
+        const retainedRows = await Promise.all(
+          [...openedUnreadIds]
+            .filter((id) => !listedIds.has(id) && currentThreads.get(id)?.accountId === activeAccountId)
+            .map((id) => getThreadById(activeAccountId, id)),
+        );
+        const retained = await mapDbThreads(retainedRows.filter((row) => row !== undefined));
+        const latestThreads = useThreadStore.getState().threadMap;
+        mapped.push(...retained.filter((thread) => latestThreads.get(thread.id)?.accountId === activeAccountId));
+      }
+
+      if (request !== threadLoadRequest.current) return;
+      if (!background || forceUpdate || !threadsAreEqual(useThreadStore.getState().threads, mapped)) {
+        setThreads(mapped);
+      }
+      setHasMore(nextHasMore);
     } catch (err) {
       console.error("Failed to load threads:", err);
     } finally {
-      if (request === threadLoadRequest.current) setLoading(false);
+      if (!background && request === threadLoadRequest.current) setLoading(false);
     }
-  }, [activeAccountId, activeLabel, activeCategory, isSmartFolder, activeSmartFolder, isUnreadFolder, openedUnreadIds, setThreads, setLoading, mapDbThreads]);
+  }, [activeAccountId, isSmartFolder, activeSmartFolder, isUnreadFolder, readFilter, openedUnreadIds, fetchThreadPage, setThreads, setLoading, mapDbThreads]);
 
   const loadMore = useCallback(async () => {
-    if (!activeAccountId || loadingMore || !hasMore) return;
+    if (!activeAccountId || isSmartFolder || loadingMoreRef.current || !hasMore) return;
 
     const request = threadLoadRequest.current;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const offset = threads.length;
-      let dbThreads;
-      const gmailLabels = gmailViewLabelIds(activeLabel);
-      if (gmailLabels) {
-        dbThreads = await getThreadsForLabels(activeAccountId, gmailLabels, PAGE_SIZE, offset);
-      } else if (activeLabel === "inbox" && activeCategory !== "All") {
-        dbThreads = await getThreadsForCategory(activeAccountId, activeCategory, PAGE_SIZE, offset);
-      } else if (activeLabel === "focused") {
-        dbThreads = await getThreadsForLabels(activeAccountId, ["INBOX", "FOCUSED"], PAGE_SIZE, offset);
-      } else if (activeLabel === "other") {
-        dbThreads = await getThreadsForOtherInbox(activeAccountId, PAGE_SIZE, offset);
-      } else {
-        const gmailLabelId = LABEL_MAP[activeLabel] ?? activeLabel;
-        dbThreads = await getThreadsForAccount(
-          activeAccountId,
-          gmailLabelId || undefined,
-          PAGE_SIZE,
-          offset,
-        );
-      }
-
+      const existing = useThreadStore.getState().threads;
+      const offset = existing.length;
+      const dbThreads = await fetchThreadPage(PAGE_SIZE, offset);
       const mapped = await mapDbThreads(dbThreads);
       if (request !== threadLoadRequest.current) return;
       if (mapped.length > 0) {
-        setThreads([...useThreadStore.getState().threads, ...mapped]);
+        const current = useThreadStore.getState().threads;
+        const seen = new Set(current.map((t) => t.id));
+        const unique = mapped.filter((t) => !seen.has(t.id));
+        if (unique.length > 0) {
+          const next = [...current, ...unique];
+          loadedLimitRef.current = Math.max(loadedLimitRef.current, next.length);
+          setThreads(next);
+        }
       }
       setHasMore(dbThreads.length === PAGE_SIZE);
     } catch (err) {
       console.error("Failed to load more threads:", err);
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [activeAccountId, activeLabel, activeCategory, threads, loadingMore, hasMore, setThreads, mapDbThreads]);
+  }, [activeAccountId, isSmartFolder, hasMore, fetchThreadPage, setThreads, mapDbThreads]);
 
   useEffect(() => {
     void loadThreads();
@@ -599,16 +638,18 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   // Listen for sync completion to reload (debounced to avoid waterfall from multiple emitters)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const handler = () => {
+    const handler = (event: Event) => {
+      const eventAccountId = event instanceof CustomEvent ? event.detail?.accountId : undefined;
+      if (eventAccountId && eventAccountId !== activeAccountId) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => loadThreads(), 500);
+      timer = setTimeout(() => void loadThreads({ background: true }), 500);
     };
     const handleManualRefresh = (event: Event) => {
       const accountIds = (event as CustomEvent<string[]>).detail;
       if (!activeAccountId || !accountIds.includes(activeAccountId) || !openedUnreadIds.size) return;
       openedUnreadIds.clear();
       if (timer) clearTimeout(timer);
-      void loadThreads();
+      void loadThreads({ background: true, forceUpdate: true });
     };
     window.addEventListener("suitemail-sync-done", handler);
     window.addEventListener("suitemail-sync-progress", handler);

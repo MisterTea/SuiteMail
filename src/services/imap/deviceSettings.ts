@@ -1,29 +1,39 @@
-import { isDeviceNotificationSetting } from "../notifications/notificationPreferences";
-import { isScopedComposingSetting } from "../db/mailboxComposingSettings";
-
-const DEVICE_SETTINGS = new Set([
-  "theme",
-  "color_theme",
-  "reading_pane_position",
-  "email_density",
-  "font_size",
-  "inbox_view_mode",
-  "reduce_motion",
-  "sidebar_nav_config",
-  "sidebar_collapsed",
-  "contact_sidebar_visible",
-  "task_sidebar_visible",
-  "email_list_width",
-  "read_filter",
-  "calendar_view",
-  "sync_period_days",
+/**
+ * Explicit allowlist of `settings` table keys synced across devices via IMAP `.settings/general`.
+ * Any key not listed here stays device-local by default so future local state, sync cursors,
+ * migration flags, or per-device overrides cannot accidentally leak across devices.
+ */
+export const SYNCED_GENERAL_SETTINGS = new Set([
+  // Privacy & security
+  "block_remote_images",
+  "phishing_detection_enabled",
+  "phishing_sensitivity",
+  // PGP identity
+  "pgp_public_key",
+  "pgp_private_key",
+  "pgp_armored_public_key",
+  "pgp_armored_private_key",
+  "pgp_fingerprint",
+  "pgp_email",
+  // Global composing & reading defaults (per-mailbox `<key>:<accountId>` overrides stay local)
+  "undo_send_delay_seconds",
+  "send_and_archive",
+  "default_reply_mode",
+  "mark_as_read_behavior",
+  "send_check_attachment",
+  "send_check_external",
+  "send_check_reply_all",
+  // OAuth client config & keyboard shortcuts
+  "google_client_id",
+  "google_client_secret",
+  "custom_shortcuts",
+  "global_compose_shortcut",
 ]);
 
 export function isDeviceSetting(key: string): boolean {
-  return DEVICE_SETTINGS.has(key) || isDeviceNotificationSetting(key) || isScopedComposingSetting(key)
-    || key.startsWith("fast_mail_sync:") || key.startsWith("sync_period_days:");
+  return !SYNCED_GENERAL_SETTINGS.has(key);
 }
 
 export function syncableSettings(settings: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(settings).filter(([key]) => !isDeviceSetting(key)));
+  return Object.fromEntries(Object.entries(settings).filter(([key]) => SYNCED_GENERAL_SETTINGS.has(key)));
 }

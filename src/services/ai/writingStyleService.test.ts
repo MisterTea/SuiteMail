@@ -150,14 +150,14 @@ describe("writingStyleService", () => {
     const msgs = [makeSentMessage({ from_address: "other@test.com", from_name: "Other" })];
 
     it("returns cached draft if available", async () => {
-      vi.mocked(getAiCache).mockResolvedValue("<p>Cached draft</p>");
+      vi.mocked(getAiCache).mockResolvedValue("```html\n<p>Cached draft</p>\n```");
       const result = await generateAutoDraft("t1", "acc1", msgs, "reply");
       expect(result).toBe("<p>Cached draft</p>");
     });
 
     it("generates and caches new draft", async () => {
       const result = await generateAutoDraft("t1", "acc1", msgs, "reply");
-      expect(result).toBe("Mocked AI response");
+      expect(result.trim()).toBe("<p>Mocked AI response</p>");
       expect(setAiCache).toHaveBeenCalledWith("acc1", "t1", "auto_draft_reply", "Mocked AI response");
     });
 

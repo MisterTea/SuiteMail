@@ -9,7 +9,7 @@ vi.mock("@/services/db/connection", async (importOriginal) => {
 });
 
 import { getDb } from "@/services/db/connection";
-import { updateLabelSortOrder, ensureLabelOrFolder } from "./labels";
+import { updateLabelSortOrder, ensureLabelOrFolder, upsertLabel } from "./labels";
 import { createMockDb } from "@/test/mocks";
 
 const mockDb = createMockDb();
@@ -73,6 +73,22 @@ describe("labels service", () => {
     it("throws if folder name is empty", async () => {
       await expect(ensureLabelOrFolder("acc-1", "   ")).rejects.toThrow(
         "Folder name cannot be empty",
+      );
+    });
+  });
+
+  describe("upsertLabel", () => {
+    it("defaults missing or empty type to 'user'", async () => {
+      await upsertLabel({
+        id: "Label_1",
+        accountId: "acc-1",
+        name: "github ci",
+        type: undefined as unknown as string,
+      });
+
+      expect(mockDb.execute).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO labels"),
+        ["Label_1", "acc-1", "github ci", "user", null, null, null, null],
       );
     });
   });

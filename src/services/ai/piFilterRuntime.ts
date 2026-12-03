@@ -14,6 +14,7 @@ export async function runPiFilterRuntime(options: {
   normalize: (message: OpenAI.Chat.Completions.ChatCompletionMessage) => OpenAI.Chat.Completions.ChatCompletionMessage;
   isComplete: () => boolean;
   onStep?: (step: number) => void;
+  signal?: AbortSignal;
 }): Promise<void> {
   let steps = 0;
   const model: Model<"openai-completions"> = {
@@ -31,9 +32,11 @@ export async function runPiFilterRuntime(options: {
     };
     void (async () => {
       try {
+        if (options.signal?.aborted) throw new DOMException("Filter generation cancelled.", "AbortError");
         if (++steps > options.maxSteps) throw new Error("The agent reached its iteration limit without a verified filter. Refine the description and try again.");
         options.onStep?.(steps);
         const response = options.normalize(await options.complete(toOpenAiMessages(context.messages)));
+        if (options.signal?.aborted) throw new DOMException("Filter generation cancelled.", "AbortError");
         if (response.content) message.content.push({ type: "text", text: response.content });
         for (const call of response.tool_calls ?? []) {
           if (call.type !== "function") continue;
@@ -57,7 +60,7 @@ export async function runPiFilterRuntime(options: {
     streamFn,
     toolExecution: "sequential",
     finishTurn: ({ message }) => {
-      if (options.isComplete()) return { action: "end" };
+      if (options.signal?.aborted || options.isComplete()) return { action: "end" };
       if (message.stopReason === "error" || message.stopReason === "aborted") return;
       // Local chat templates cannot resume an assistant-only transcript. A real
       // follow-up persists in Pi's history and separates consecutive prose turns.

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { Search, Pencil, Trash2, Check, X } from "lucide-react";
 import {
   getAllContacts,
+  syncContactsFromMessages,
   updateContact,
   deleteContact,
   type DbContact,
@@ -14,14 +15,22 @@ export function ContactEditor() {
   const [editName, setEditName] = useState("");
 
   const loadContacts = useCallback(async () => {
-    const all = await getAllContacts();
+    const all = await getAllContacts(2000);
     setContacts(all);
   }, []);
 
   useEffect(() => {
-    loadContacts();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadContacts is stable (no deps), run once on mount
-  }, []);
+    let active = true;
+    void (async () => {
+      try {
+        await syncContactsFromMessages();
+      } catch (err) {
+        console.warn("Failed to sync contacts from messages:", err);
+      }
+      if (active) await loadContacts();
+    })();
+    return () => { active = false; };
+  }, [loadContacts]);
 
   const filtered = useMemo(() => {
     if (!search) return contacts;

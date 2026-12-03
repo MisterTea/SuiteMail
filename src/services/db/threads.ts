@@ -22,20 +22,30 @@ export interface DbThread {
   latest_message_id?: string | null;
 }
 
+export type ThreadReadFilter = "all" | "read" | "unread";
+
+function readFilterSql(readFilter?: ThreadReadFilter): string {
+  if (readFilter === "unread") return " AND t.is_read = 0";
+  if (readFilter === "read") return " AND t.is_read = 1";
+  return "";
+}
+
 export async function getThreadsForAccount(
   accountId: string,
   labelId?: string,
   limit = 50,
   offset = 0,
+  readFilter?: ThreadReadFilter,
 ): Promise<DbThread[]> {
   const db = await getDb();
+  const readClause = readFilterSql(readFilter);
   if (labelId) {
     return db.select<DbThread[]>(
       `SELECT t.*, m.from_name, m.from_address, m.to_addresses FROM threads t
        INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
        LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
          AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-       WHERE t.account_id = $1 AND tl.label_id = $2 AND t.is_filtered = 1
+       WHERE t.account_id = $1 AND tl.label_id = $2 AND t.is_filtered = 1${readClause}
        GROUP BY t.account_id, t.id
        ORDER BY t.is_pinned DESC, t.last_message_at DESC
        LIMIT $3 OFFSET $4`,
@@ -46,7 +56,7 @@ export async function getThreadsForAccount(
     `SELECT t.*, m.from_name, m.from_address, m.to_addresses FROM threads t
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1
+     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
      ORDER BY t.is_pinned DESC, t.last_message_at DESC LIMIT $2 OFFSET $3`,
     [accountId, limit, offset],
   );
@@ -70,8 +80,10 @@ export async function getThreadsForCategory(
   category: string,
   limit = 50,
   offset = 0,
+  readFilter?: ThreadReadFilter,
 ): Promise<DbThread[]> {
   const db = await getDb();
+  const readClause = readFilterSql(readFilter);
   if (category === "Primary") {
     // Primary includes threads with NULL category (uncategorized)
     return db.select<DbThread[]>(
@@ -80,7 +92,7 @@ export async function getThreadsForCategory(
        LEFT JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id
        LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
          AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-       WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1 AND (tc.category IS NULL OR tc.category = 'Primary')
+       WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${readClause} AND (tc.category IS NULL OR tc.category = 'Primary')
        GROUP BY t.account_id, t.id
        ORDER BY t.is_pinned DESC, t.last_message_at DESC
        LIMIT $2 OFFSET $3`,
@@ -93,7 +105,7 @@ export async function getThreadsForCategory(
      INNER JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1 AND tc.category = $2
+     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${readClause} AND tc.category = $2
      GROUP BY t.account_id, t.id
      ORDER BY t.is_pinned DESC, t.last_message_at DESC
      LIMIT $3 OFFSET $4`,
@@ -261,12 +273,14 @@ export async function getThreadsForLabels(
   labelIds: string[],
   limit = 50,
   offset = 0,
+  readFilter?: ThreadReadFilter,
 ): Promise<DbThread[]> {
   const ids = labelIds.filter((id) => id.length > 0);
-  if (ids.length === 0) return getThreadsForAccount(accountId, undefined, limit, offset);
-  if (ids.length === 1) return getThreadsForAccount(accountId, ids[0], limit, offset);
+  if (ids.length === 0) return getThreadsForAccount(accountId, undefined, limit, offset, readFilter);
+  if (ids.length === 1) return getThreadsForAccount(accountId, ids[0], limit, offset, readFilter);
 
   const db = await getDb();
+  const readClause = readFilterSql(readFilter);
   const joins = ids
     .map(
       (_, i) =>
@@ -280,7 +294,7 @@ export async function getThreadsForLabels(
      ${joins}
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1
+     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
      GROUP BY t.account_id, t.id
      ORDER BY t.is_pinned DESC, t.last_message_at DESC
      LIMIT $${limitParam} OFFSET $${offsetParam}`,
@@ -319,14 +333,16 @@ export async function getThreadsForOtherInbox(
   accountId: string,
   limit = 50,
   offset = 0,
+  readFilter?: ThreadReadFilter,
 ): Promise<DbThread[]> {
   const db = await getDb();
+  const readClause = readFilterSql(readFilter);
   return db.select<DbThread[]>(
     `SELECT t.*, m.from_name, m.from_address, m.to_addresses FROM threads t
      INNER JOIN thread_labels inbox ON inbox.account_id = t.account_id AND inbox.thread_id = t.id AND inbox.label_id = 'INBOX'
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1
+     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
        AND NOT EXISTS (
          SELECT 1 FROM thread_labels fl
          WHERE fl.account_id = t.account_id AND fl.thread_id = t.id AND fl.label_id = 'FOCUSED'

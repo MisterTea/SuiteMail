@@ -183,4 +183,22 @@ describe("ContextMenu", () => {
     expect(screen.getByText("Checked Item")).toBeInTheDocument();
     expect(screen.getByText("Unchecked Item")).toBeInTheDocument();
   });
+
+  it("should use compact vertical spacing and viewport overflow containment", () => {
+    render(
+      <ContextMenu items={baseItems} position={{ x: 100, y: 100 }} onClose={onClose} />,
+    );
+
+    const menu = screen.getByRole("menu");
+    expect(menu.className).toContain("py-0.5");
+    expect(menu.className).toContain("overflow-y-auto");
+    expect(menu.className).toContain("select-none");
+
+    const archiveBtn = screen.getByText("Archive").closest("button");
+    expect(archiveBtn?.className).toContain("py-1.5");
+    expect(archiveBtn?.className).not.toContain("py-2.5");
+
+    const separator = screen.getByRole("separator");
+    expect(separator.className).toContain("my-0.5");
+  });
 });

@@ -144,6 +144,8 @@ let message: [String: Any] = ["mimeType": "multipart/mixed", "parts": [
     ]],
 ]]
 check(S.gmailBody(message) == "Fair starts Friday.", "prefer authored Gmail text and ignore attachments and boilerplate")
+check(S.decodeHtmlEntities("I&#39;ll bring &#x1f4dd; &amp; &lt;notes&gt;. Literal: &amp;#39;") ==
+      "I'll bring 📝 & <notes>. Literal: &#39;", "decode Gmail snippet entities once")
 let html = "<head><title>Ignored</title></head><div>Bring&nbsp;a waiver.</div><blockquote>Old reply</blockquote>"
 check(S.gmailBody(gmailPart("text/html", html)) == "Bring a waiver.", "Gmail falls back to HTML text")
 check(S.providerBody(["bodyContent": html, "bodyContentType": "html"], provider: "msgraph") == "Bring a waiver.",

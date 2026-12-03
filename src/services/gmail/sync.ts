@@ -223,7 +223,7 @@ export async function syncLabels(
       id: label.id,
       accountId,
       name: label.name,
-      type: label.type,
+      type: label.type ?? "user",
       colorBg: label.color?.backgroundColor ?? null,
       colorFg: label.color?.textColor ?? null,
     }),
@@ -260,8 +260,34 @@ export async function initialSync(
     const profile = await client.getProfile();
     checkpoint = {version:1, daysBack, query:`after:${afterStr}`, historyId:profile.historyId, completed:0, total:0, storedIds:[]};
   }
-  const save = () => setSetting(key, JSON.stringify(checkpoint), {skipNotify:true});
-  await save();
+  let checkpointInitialized = Boolean(checkpoint);
+  let lastSavedPageToken = checkpoint?.pageToken;
+  const save = async (): Promise<boolean> => {
+    if (checkpointInitialized) {
+      const raw = await getSetting(key);
+      // If another worker (e.g. Android BackgroundBackfillWorker) finished or advanced the checkpoint
+      // while this loop was suspended, do not roll the persisted checkpoint backwards.
+      if (raw === "") return false;
+      if (raw) {
+        try {
+          const persisted = JSON.parse(raw) as Partial<Checkpoint>;
+          if (
+            persisted.version === 1
+            && persisted.daysBack === daysBack
+            && Number.isFinite(persisted.completed)
+            && ((persisted.completed as number) > checkpoint!.completed || persisted.pageToken !== lastSavedPageToken)
+          ) {
+            return false;
+          }
+        } catch { /* Ignore malformed persisted checkpoint and overwrite. */ }
+      }
+    }
+    await setSetting(key, JSON.stringify(checkpoint), { skipNotify: true });
+    checkpointInitialized = true;
+    lastSavedPageToken = checkpoint!.pageToken;
+    return true;
+  };
+  if (!(await save())) return;
   onProgress?.({phase:"labels",current:0,total:1});
   await syncLabels(client, accountId);
   onProgress?.({phase:"labels",current:1,total:1});
@@ -294,7 +320,7 @@ export async function initialSync(
         downloaded++;
         checkpoint.completed++;
       }
-      await save();
+      if (!(await save())) return;
       onProgress?.({phase:"messages",current:checkpoint.completed,total:checkpoint.total});
       if (storedCount > 0) {
         options.onMessagesStored?.(storedCount);
@@ -304,7 +330,7 @@ export async function initialSync(
     if (!response.nextPageToken) break;
     checkpoint.pageToken = response.nextPageToken;
     checkpoint.storedIds = [];
-    await save();
+    if (!(await save())) return;
   }
   await updateAccountSyncState(accountId,checkpoint.historyId);
   await setSetting(key,"",{skipNotify:true});

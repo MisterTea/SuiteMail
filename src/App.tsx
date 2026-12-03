@@ -30,6 +30,7 @@ import {
 } from "./services/gmail/syncManager";
 import { App as AndroidApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
+import { androidBackgroundMail } from "@/platform/androidBackgroundMail";
 import { hasAndroidBackgroundSync } from "./services/gmail/androidBackgroundSync";
 import { initializeClients } from "./services/gmail/tokenManager";
 import {
@@ -519,6 +520,15 @@ export default function App() {
       else onResume();
     };
     const listener = mobile ? AndroidApp.addListener("appStateChange", onStateChange) : undefined;
+    const pushListener = hasAndroidBackgroundSync()
+      ? androidBackgroundMail().addListener("gmailPush", () => {
+          if (!disposed && foreground) {
+            void import("@/services/gmail/mobileGmailPush")
+              .then((push) => push.triggerForegroundGmailPushSync())
+              .catch(() => {});
+          }
+        })
+      : undefined;
     if (mobile) {
       void AndroidApp.getState().then((state) => {
         if (foreground === undefined) onStateChange(state);
@@ -548,6 +558,7 @@ export default function App() {
       window.removeEventListener("offline", stopWatchers);
       setAndroidSyncForeground(undefined);
       void listener?.then((handle) => handle.remove()).catch(() => {});
+      void pushListener?.then((handle) => handle.remove()).catch(() => {});
     };
   }, [initialized]);
 
@@ -578,7 +589,7 @@ export default function App() {
         // "waiting" is an unfinished first sync. Keep the error so an empty mailbox
         // still explains itself. "done" means the listing finished or mail was saved.
         if (status === "done" || progress?.phase === "done") ui.setAccountSyncError(accountId, null);
-        window.dispatchEvent(new Event("suitemail-sync-done"));
+        window.dispatchEvent(new CustomEvent("suitemail-sync-done", { detail: { accountId } }));
         updateBadgeCount();
 
         // Backfill uncategorized threads after first successful sync
@@ -596,7 +607,7 @@ export default function App() {
           );
         }
         // Still dispatch sync-done so the UI refreshes with any partially stored data
-        window.dispatchEvent(new Event("suitemail-sync-done"));
+        window.dispatchEvent(new CustomEvent("suitemail-sync-done", { detail: { accountId } }));
       }
     });
     return unsub;

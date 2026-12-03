@@ -299,9 +299,9 @@ export function CalendarPage() {
 
       {calendarError && !needsReauth && (
         <div className="mx-6 my-4 p-4 rounded-lg bg-danger/10 border border-danger/30 flex items-start gap-3">
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-text-primary">Calendar access error</p>
-            <p className="text-xs text-text-secondary mt-1">{calendarError}</p>
+            <p className="text-xs text-text-secondary mt-1 break-words whitespace-pre-wrap">{calendarError}</p>
           </div>
         </div>
       )}

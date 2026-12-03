@@ -18,6 +18,7 @@ import type { QuickStep, QuickStepAction } from "@/services/quickSteps/types";
 import { SnoozeDialog } from "../email/SnoozeDialog";
 import { useToastStore } from "@/stores/toastStore";
 import { buildForwardQuote } from "@/utils/forwardQuoteBuilder";
+import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { stripContractMarkup } from "@/services/contracts/contractMessage";
 import { contractReplyFields } from "@/services/contracts/contractReply";
 import {
@@ -239,6 +240,7 @@ function ThreadMenu({
   const threads = useThreadStore((s) => s.threads);
   const selectedThreadIds = useThreadStore((s) => s.selectedThreadIds);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const accounts = useAccountStore((s) => s.accounts);
   const activeLabel = getActiveLabel();
   const labels = useLabelStore((s) => s.labels);
   const openComposer = useComposerStore((s) => s.openComposer);
@@ -295,21 +297,19 @@ function ThreadMenu({
     const messages = await getMessagesForThread(activeAccountId, thread.id);
     const lastMessage = messages[messages.length - 1];
     if (!lastMessage) return;
-    const replyTo = lastMessage.reply_to ?? lastMessage.from_address;
-    const allRecipients = new Set<string>();
-    if (replyTo) allRecipients.add(replyTo);
-    if (lastMessage.to_addresses) {
-      lastMessage.to_addresses.split(",").forEach((a) => allRecipients.add(a.trim()));
-    }
-    const ccList: string[] = [];
-    if (lastMessage.cc_addresses) {
-      lastMessage.cc_addresses.split(",").forEach((a) => ccList.push(a.trim()));
-    }
+    const accountEmail = accounts.find((a) => a.id === (thread.accountId || activeAccountId))?.email ?? null;
+    const { to, cc } = buildReplyAllRecipients({
+      replyTo: lastMessage.reply_to,
+      fromAddress: lastMessage.from_address,
+      toAddresses: lastMessage.to_addresses,
+      ccAddresses: lastMessage.cc_addresses,
+      selfEmail: accountEmail,
+    });
     const contract = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
     openComposer({
       mode: "replyAll",
-      to: Array.from(allRecipients),
-      cc: ccList,
+      to,
+      cc,
       subject: `Re: ${lastMessage.subject ?? ""}`,
       bodyHtml: buildQuote(lastMessage),
       threadId: lastMessage.thread_id,
@@ -652,6 +652,8 @@ function MessageMenu({
   onClose: () => void;
 }) {
   const openComposer = useComposerStore((s) => s.openComposer);
+  const accounts = useAccountStore((s) => s.accounts);
+  const activeAccountId = useAccountStore((s) => s.activeAccountId);
 
   const messageId = data["messageId"] as string;
   const threadId = data["threadId"] as string;
@@ -684,21 +686,19 @@ function MessageMenu({
   };
 
   const handleReplyAll = async () => {
-    const replyAddr = replyTo ?? fromAddress;
-    const allRecipients = new Set<string>();
-    if (replyAddr) allRecipients.add(replyAddr);
-    if (toAddresses) {
-      toAddresses.split(",").forEach((a) => allRecipients.add(a.trim()));
-    }
-    const ccList: string[] = [];
-    if (ccAddresses) {
-      ccAddresses.split(",").forEach((a) => ccList.push(a.trim()));
-    }
+    const accountEmail = accounts.find((a) => a.id === (accountId ?? activeAccountId))?.email ?? null;
+    const { to, cc } = buildReplyAllRecipients({
+      replyTo,
+      fromAddress,
+      toAddresses,
+      ccAddresses,
+      selfEmail: accountEmail,
+    });
     const contract = await contractReplyFields(bodyHtml, bodyText);
     openComposer({
       mode: "replyAll",
-      to: Array.from(allRecipients),
-      cc: ccList,
+      to,
+      cc,
       subject: `Re: ${subject ?? ""}`,
       bodyHtml: buildQuote(msg),
       threadId,

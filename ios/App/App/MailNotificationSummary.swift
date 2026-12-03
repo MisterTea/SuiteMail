@@ -6,6 +6,12 @@ import FoundationModels
 enum MailNotificationSummary {
     static let modelTimeout: TimeInterval = 30
     private static let bodyLimit = 3_200
+    private static let entityPattern = try! NSRegularExpression(pattern: #"&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]*);"#)
+    private static let namedEntities = [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+        "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”",
+        "ndash": "–", "mdash": "—", "hellip": "…",
+    ]
     private static let instructions = """
         Summarize one email for a notification in a single short, plain-text sentence. Lead with the substantive update,
         request, or outcome and include an important date or next step when present. Use only facts from the email.
@@ -94,6 +100,25 @@ enum MailNotificationSummary {
             ?? cleanedBody(message["body_html"] as? String ?? "", html: true)
     }
 
+    static func decodeHtmlEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let source = text as NSString
+        let decoded = NSMutableString(string: text)
+        for match in entityPattern.matches(in: text, range: NSRange(location: 0, length: source.length)).reversed() {
+            let entity = source.substring(with: match.range(at: 1))
+            if entity.hasPrefix("#") {
+                let digits = entity.dropFirst()
+                let hex = digits.first == "x" || digits.first == "X"
+                let value = UInt32(hex ? digits.dropFirst() : digits, radix: hex ? 16 : 10)
+                let scalar = value.flatMap { $0 == 0 ? nil : Unicode.Scalar($0) }
+                decoded.replaceCharacters(in: match.range, with: scalar.map(String.init) ?? "�")
+            } else if let value = namedEntities[entity] {
+                decoded.replaceCharacters(in: match.range, with: value)
+            }
+        }
+        return decoded as String
+    }
+
     private static func cleanedBody(_ raw: String, html: Bool = false) -> String? {
         var text = String(raw.prefix(48_000))
         if html {
@@ -104,10 +129,7 @@ enum MailNotificationSummary {
             ).replacingOccurrences(of: #"(?i)<br\b[^>]*>|</(?:p|div|li|tr|h[1-6])\s*>"#,
                                    with: "\n", options: .regularExpression)
                 .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
-            for (entity, value) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
-                                    ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
-                text = text.replacingOccurrences(of: entity, with: value)
-            }
+            text = decodeHtmlEntities(text)
         }
         var lines: [String] = []
         for line in text.split(whereSeparator: \.isNewline) {

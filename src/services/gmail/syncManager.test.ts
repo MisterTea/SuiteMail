@@ -65,8 +65,6 @@ import {
   resyncAccount,
   onSyncStatus,
   requestMailboxSync,
-  getFastMailSync,
-  setFastMailSync,
 } from "./syncManager";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
 import { getSetting, setSetting } from "../db/settings";
@@ -271,6 +269,20 @@ describe("syncManager", () => {
         expect(mockInitialSync).toHaveBeenCalledTimes(2);
       } finally { stopBackgroundSync();vi.useRealTimers(); }
     });
+    it("continues an active initial backfill shortly after yielding when progress was made", async () => {
+      vi.useFakeTimers();
+      try {
+        mockGetAccount.mockResolvedValue(makeGmailAccount("a1"));
+        mockInitialSync.mockImplementation(async (_client, _id, _days, _cb, opts) => {
+          opts?.onMessagesStored?.(25);
+        });
+        startBackgroundSync(["a1"]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mockInitialSync).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(mockInitialSync).toHaveBeenCalledTimes(2);
+      } finally { stopBackgroundSync(); vi.useRealTimers(); }
+    });
     it("triggers an immediate sync by default", async () => {
       mockGetAccount.mockResolvedValue(makeGmailAccount("a1", "100"));
 
@@ -295,46 +307,7 @@ describe("syncManager", () => {
     });
   });
 
-  describe("fast mail sync", () => {
-    it("polls only the opted-in Gmail mailbox on the 15-second cadence", async () => {
-      vi.useFakeTimers();
-      try {
-        vi.mocked(getSetting).mockImplementation(async (key) => String(
-          key === "fast_mail_sync:fast" || key === "fast_mail_sync:outlook",
-        ));
-        mockGetAccount.mockImplementation(async (id) => ({
-          ...makeGmailAccount(id, "100"),
-          provider: id === "outlook" ? "msgraph" : "gmail_api",
-        }));
-        startBackgroundSync(["quiet", "outlook", "fast"], true);
-        await vi.advanceTimersByTimeAsync(14_999);
-        expect(mockDeltaSync).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1);
-        expect(mockDeltaSync).toHaveBeenCalledTimes(1);
-        expect(mockDeltaSync).toHaveBeenCalledWith(expect.anything(), "fast", "100");
-        expect(backfillBodies).not.toHaveBeenCalled();
-        expect(mockInitialSync).not.toHaveBeenCalled();
-        stopBackgroundSync();
-        await vi.advanceTimersByTimeAsync(15_000);
-        expect(mockDeltaSync).toHaveBeenCalledTimes(1);
-      } finally {
-        stopBackgroundSync();
-        vi.useRealTimers();
-      }
-    });
-
-    it("uses the legacy global preference until a mailbox has its own override", async () => {
-      vi.mocked(getSetting).mockImplementation(async (key) => {
-        if (key === "fast_mail_sync") return "true";
-        return key === "fast_mail_sync:quiet" ? "false" : null;
-      });
-
-      expect(await getFastMailSync("legacy")).toBe(true);
-      expect(await getFastMailSync("quiet")).toBe(false);
-      await setFastMailSync("legacy", false);
-      expect(setSetting).toHaveBeenCalledWith("fast_mail_sync:legacy", "false");
-    });
-
+  describe("on-demand mailbox sync", () => {
     it("coalesces signals received during an account delta into one follow-up", async () => {
       mockGetAccount.mockResolvedValue(makeGmailAccount("burst", "100"));
       let complete: () => void = () => {};

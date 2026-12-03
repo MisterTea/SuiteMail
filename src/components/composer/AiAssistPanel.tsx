@@ -13,17 +13,14 @@ import { useComposerStore } from "@/stores/composerStore";
 interface AiAssistPanelProps {
   editor: Editor | null;
   isReplyMode: boolean;
-  threadMessages?: string[];
+  accountId?: string;
 }
 
-export function AiAssistPanel({ editor, isReplyMode, threadMessages }: AiAssistPanelProps) {
+export function AiAssistPanel({ editor, isReplyMode, accountId }: AiAssistPanelProps) {
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
-  const accountId = useComposerStore((s) => s.accountId);
-  const setBodyHtml = useComposerStore((s) => s.setBodyHtml);
-
   // Check availability on mount and when account changes
   useEffect(() => {
     let active = true;
@@ -33,59 +30,47 @@ export function AiAssistPanel({ editor, isReplyMode, threadMessages }: AiAssistP
     return () => { active = false; };
   }, [accountId]);
 
-  if (available === null) return null;
-  if (!available) return null;
+  if (available === null) return <p role="status" className="px-3 py-2 text-xs">Checking AI availability…</p>;
+  if (!available) return <p role="status" className="px-3 py-2 text-xs">AI is unavailable for this mailbox.</p>;
 
-  const applyToEditor = (html: string) => {
-    if (!editor) return;
-    editor.chain().focus().setContent(html).run();
-    setBodyHtml(editor.getHTML());
-  };
-
-  const handleCompose = async () => {
-    if (!prompt.trim() || loading) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await composeFromPrompt(prompt.trim());
-      applyToEditor(result);
-      setPrompt("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI generation failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGenerateReply = async () => {
-    if (loading || !threadMessages?.length) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await generateReply(threadMessages, prompt.trim() || undefined);
-      applyToEditor(result);
-      setPrompt("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI generation failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleTransform = async (type: TransformType) => {
+  const applyGeneratedText = async (generate: () => Promise<string>, clearPrompt = false) => {
     if (!editor || loading) return;
-    const html = editor.getHTML();
-    if (!html || html === "<p></p>") return;
+    const originalDocument = editor.state.doc;
+    const draftRecipients = useComposerStore.getState().to;
     setLoading(true);
     setError(null);
     try {
-      const result = await transformText(html, type);
-      applyToEditor(result);
+      const result = await generate();
+      const current = useComposerStore.getState();
+      if (!current.isOpen || editor.isDestroyed) return;
+      if (editor.state.doc !== originalDocument || current.to !== draftRecipients) {
+        setError("The draft changed while AI was working. Try again.");
+        return;
+      }
+      editor.chain().focus().setContent(result).run();
+      if (clearPrompt) setPrompt("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI transform failed");
+      setError(err instanceof Error ? err.message : "AI generation failed");
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGenerate = () => {
+    const instructions = prompt.trim();
+    if (isReplyMode) {
+      const { threadId, inReplyToMessageId, draftMessageId, quotedHtml, subject } = useComposerStore.getState();
+      void applyGeneratedText(() => generateReply({
+        accountId, threadId, inReplyToMessageId, draftMessageId, quotedHtml, subject,
+      }, instructions || undefined), true);
+    } else if (instructions) {
+      void applyGeneratedText(() => composeFromPrompt(instructions), true);
+    }
+  };
+
+  const handleTransform = (type: TransformType) => {
+    if (!editor || editor.isEmpty) return;
+    void applyGeneratedText(() => transformText(editor.getHTML(), type));
   };
 
   return (
@@ -104,31 +89,22 @@ export function AiAssistPanel({ editor, isReplyMode, threadMessages }: AiAssistP
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (isReplyMode) handleGenerateReply();
-              else handleCompose();
+              handleGenerate();
             }
           }}
           placeholder={isReplyMode ? "Instructions for reply (optional)..." : "Describe what to write..."}
-          className="flex-1 px-2 py-1 text-xs bg-bg-tertiary border border-border-primary rounded outline-none focus:border-accent text-text-primary placeholder:text-text-tertiary"
+          aria-label={isReplyMode ? "Instructions for reply" : "Describe what to write"}
+          className="min-w-0 flex-1 px-2 py-1 text-xs bg-bg-tertiary border border-border-primary rounded outline-none focus:border-accent text-text-primary placeholder:text-text-tertiary"
           disabled={loading}
         />
-        {isReplyMode ? (
-          <button
-            onClick={handleGenerateReply}
-            disabled={loading || !threadMessages?.length}
-            className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover transition-colors disabled:opacity-50 flex items-center gap-1"
-          >
-            {loading ? "..." : "Generate Reply"}
-          </button>
-        ) : (
-          <button
-            onClick={handleCompose}
-            disabled={loading || !prompt.trim()}
-            className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover transition-colors disabled:opacity-50 flex items-center gap-1"
-          >
-            {loading ? "..." : "Generate"}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={!editor || loading || (!isReplyMode && !prompt.trim())}
+          className="px-2 py-1 text-xs bg-accent text-white rounded hover:bg-accent-hover transition-colors disabled:opacity-50"
+        >
+          {loading ? "Working…" : isReplyMode ? "Generate Reply" : "Generate"}
+        </button>
       </div>
 
       {/* Quick actions */}
@@ -155,7 +131,7 @@ export function AiAssistPanel({ editor, isReplyMode, threadMessages }: AiAssistP
       </div>
 
       {error && (
-        <p className="text-xs text-danger mt-1">{error}</p>
+        <p role="alert" className="text-xs text-danger mt-1">{error}</p>
       )}
     </div>
   );

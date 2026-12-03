@@ -7,6 +7,7 @@ import com.google.firebase.messaging.RemoteMessage;
 public final class GmailPushMessagingService extends FirebaseMessagingService {
     @Override public void onMessageReceived(@NonNull RemoteMessage message) {
         if ("gmail_changed".equals(message.getData().get("kind"))) {
+            BackgroundMailPlugin.notifyGmailChanged();
             BackgroundMailScheduler.schedulePush(this);
         }
     }

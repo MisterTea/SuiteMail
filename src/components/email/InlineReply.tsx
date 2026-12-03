@@ -12,6 +12,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { sendEmail, archiveThread } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
+import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { appendSealedContract } from "@/services/contracts/contractCrypto";
 import { contractReplyFields } from "@/services/contracts/contractReply";
 import { upsertContact } from "@/services/db/contacts";
@@ -113,16 +114,17 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
   const activateMode = useCallback(async (newMode: ReplyMode) => {
     if (androidMobile && lastMessage) {
       const replyTo = lastMessage.reply_to ?? lastMessage.from_address;
-      const mailbox = (value: string) => (value.match(/<([^>]+)>/)?.[1] ?? value).trim().toLowerCase();
-      const seen = new Set([mailbox(activeAccount?.email ?? "")]);
-      const unique = (values: string[]) => values.filter((value) => {
-        const key = mailbox(value);
-        if (!key || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      const recipients = newMode === "forward" ? [] : unique([replyTo ?? "", ...(newMode === "replyAll" ? (lastMessage.to_addresses ?? "").split(",") : [])]);
-      const copied = newMode === "replyAll" ? unique((lastMessage.cc_addresses ?? "").split(",")) : [];
+      const { to: recipients, cc: copied } = newMode === "forward"
+        ? { to: [], cc: [] }
+        : newMode === "reply"
+          ? { to: replyTo ? [replyTo] : [], cc: [] }
+          : buildReplyAllRecipients({
+              replyTo: lastMessage.reply_to,
+              fromAddress: lastMessage.from_address,
+              toAddresses: lastMessage.to_addresses,
+              ccAddresses: lastMessage.cc_addresses,
+              selfEmail: activeAccount?.email,
+            });
       const subject = lastMessage.subject ?? "";
       const fields = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
       openComposer({
@@ -200,23 +202,13 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
     }
 
     // replyAll
-    const allTo = new Set<string>();
-    if (replyTo) allTo.add(replyTo);
-    if (lastMessage.to_addresses) {
-      lastMessage.to_addresses.split(",").forEach((a) => allTo.add(a.trim()));
-    }
-    // Remove self from recipients
-    if (activeAccount?.email) allTo.delete(activeAccount.email);
-
-    const ccList: string[] = [];
-    if (lastMessage.cc_addresses) {
-      lastMessage.cc_addresses.split(",").forEach((a) => {
-        const trimmed = a.trim();
-        if (trimmed && trimmed !== activeAccount?.email) ccList.push(trimmed);
-      });
-    }
-
-    return { to: Array.from(allTo), cc: ccList };
+    return buildReplyAllRecipients({
+      replyTo: lastMessage.reply_to,
+      fromAddress: lastMessage.from_address,
+      toAddresses: lastMessage.to_addresses,
+      ccAddresses: lastMessage.cc_addresses,
+      selfEmail: activeAccount?.email,
+    });
   }, [lastMessage, mode, activeAccount?.email]);
 
   const getSubject = useCallback((): string => {
@@ -401,12 +393,15 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
 
   // Collapsed state — show reply buttons
   if (!mode) {
-    const allRecips = new Set<string>();
-    if (lastMessage.reply_to || lastMessage.from_address) allRecips.add(lastMessage.reply_to ?? lastMessage.from_address!);
-    if (lastMessage.to_addresses) lastMessage.to_addresses.split(",").forEach((a) => a.trim() && allRecips.add(a.trim()));
-    if (lastMessage.cc_addresses) lastMessage.cc_addresses.split(",").forEach((a) => a.trim() && allRecips.add(a.trim()));
-    if (activeAccount?.email) allRecips.delete(activeAccount.email);
-    const hasMultipleRecipients = allRecips.size > 1;
+    const replyAll = buildReplyAllRecipients({
+      replyTo: lastMessage.reply_to,
+      fromAddress: lastMessage.from_address,
+      toAddresses: lastMessage.to_addresses,
+      ccAddresses: lastMessage.cc_addresses,
+      selfEmail: activeAccount?.email,
+    });
+    const replyAllCount = replyAll.to.length + replyAll.cc.length;
+    const hasMultipleRecipients = replyAllCount > 1;
 
     return (
       <div ref={containerRef} className="mx-2.5 sm:mx-4 my-2.5 sm:my-3 flex flex-wrap sm:flex-nowrap items-center gap-2">
@@ -433,7 +428,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
           <span>Reply All</span>
           {hasMultipleRecipients && (
             <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-accent/20 text-accent border border-accent/30">
-              {allRecips.size}
+              {replyAllCount}
             </span>
           )}
         </button>

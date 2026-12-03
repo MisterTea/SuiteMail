@@ -83,7 +83,7 @@ export function ShareAvailabilityModal({ isOpen, onClose, editor }: ShareAvailab
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Share Calendar Availability" width="w-[480px]">
+    <Modal isOpen={isOpen} onClose={onClose} title="Share Calendar Availability" zIndex="z-[80]" width="w-[480px]">
       <div className="space-y-4">
         <p className="text-xs text-text-secondary leading-relaxed">
           Select open slots from your calendar to insert into your email with automatic timezone formatting.

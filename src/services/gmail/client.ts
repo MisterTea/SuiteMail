@@ -677,7 +677,7 @@ export class GmailClient {
 export interface GmailLabel {
   id: string;
   name: string;
-  type: "system" | "user";
+  type?: "system" | "user";
   messageListVisibility?: "show" | "hide";
   labelListVisibility?: "labelShow" | "labelShowIfUnread" | "labelHide";
   messagesTotal?: number;

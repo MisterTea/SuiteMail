@@ -184,7 +184,7 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
           </p>
 
           {error && (
-            <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 mb-4 text-sm text-danger">
+            <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 mb-4 text-sm text-danger break-words whitespace-pre-wrap">
               {error}
             </div>
           )}

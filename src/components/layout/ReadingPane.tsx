@@ -4,6 +4,7 @@ import { getThreadForReading } from "@/services/db/threadForReading";
 import { mapDbThread } from "@/services/db/mapThread";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { ThreadLoadingState } from "../email/ThreadLoadingState";
+import { MessageSyncingPopover } from "../email/MessageSyncingPopover";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { EmptyState } from "../ui/EmptyState";
@@ -51,7 +52,11 @@ export function ReadingPane() {
   }
 
   if (!selectedThread && selectedThreadId && lookup === "pending") {
-    return <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel" />;
+    return (
+      <div className="relative flex-1 flex flex-col bg-bg-primary/50 glass-panel">
+        <MessageSyncingPopover />
+      </div>
+    );
   }
 
   if (!selectedThread) {

@@ -1,4 +1,5 @@
 import type { GmailMessage, GmailMessagePart, GmailHeader } from "./client";
+import { decodeHTMLStrict } from "entities/decode";
 import { parseAuthenticationResults } from "./authParser";
 
 export interface ParsedAttachment {
@@ -58,7 +59,7 @@ export function parseGmailMessage(msg: GmailMessage): ParsedMessage {
     bccAddresses: getHeader(headers, "Bcc"),
     replyTo: getHeader(headers, "Reply-To"),
     subject: getHeader(headers, "Subject"),
-    snippet: msg.snippet,
+    snippet: decodeHTMLStrict(msg.snippet ?? ""),
     date: parseInt(msg.internalDate, 10),
     isRead: !labelIds.includes("UNREAD"),
     isStarred: labelIds.includes("STARRED"),

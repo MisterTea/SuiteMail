@@ -7,7 +7,7 @@ import {
 } from "./helpContent";
 
 const VALID_SETTINGS_TABS = [
-  "general", "notifications", "composing", "mail-rules", "people",
+  "general", "notifications", "composing", "labels", "mail-rules", "people",
   "accounts", "shortcuts", "ai", "mailbox-ai", "about",
 ];
 

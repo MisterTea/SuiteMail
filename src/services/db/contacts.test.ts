@@ -10,7 +10,7 @@ vi.mock("@/services/db/connection", async (importOriginal) => {
 
 import { getDb } from "@/services/db/connection";
 import {
-  getAllContacts, updateContact, deleteContact,
+  getAllContacts, syncContactsFromMessages, updateContact, deleteContact,
   updateContactNotes, getAttachmentsFromContact,
   getContactsFromSameDomain, getLatestAuthResult,
 } from "./contacts";
@@ -22,6 +22,22 @@ describe("contacts service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getDb).mockResolvedValue(mockDb as unknown as Awaited<ReturnType<typeof getDb>>);
+  });
+
+  describe("syncContactsFromMessages", () => {
+    it("backfills contacts from message senders while skipping own accounts and hidden addresses", async () => {
+      await syncContactsFromMessages();
+
+      expect(mockDb.execute).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT OR IGNORE INTO contacts"),
+      );
+      expect(mockDb.execute).toHaveBeenCalledWith(
+        expect.stringContaining("FROM messages"),
+      );
+      expect(mockDb.execute).toHaveBeenCalledWith(
+        expect.stringContaining("hidden_recipient_suggestions"),
+      );
+    });
   });
 
   describe("getAllContacts", () => {

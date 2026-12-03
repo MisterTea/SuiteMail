@@ -1,3 +1,4 @@
+import type { PluginListenerHandle } from "@capacitor/core";
 import { registerPluginOnce } from "./pluginRegistry";
 
 export interface BackgroundMailStatus {
@@ -17,6 +18,7 @@ export interface AndroidBackgroundMailPlugin {
   pending(): Promise<{ entries: CachedBackgroundThread[] }>;
   acknowledge(entry: { accountId: string; threadId: string; version: string }): Promise<{ removed: boolean }>;
   runDueScheduledSends(): Promise<NativeScheduledSendResult>;
+  addListener(eventName: "gmailPush", listener: () => void): Promise<PluginListenerHandle>;
 }
 
 /**

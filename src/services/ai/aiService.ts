@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { getActiveProvider } from "./providerManager";
 import { getAiCache, setAiCache } from "@/services/db/aiCache";
 import { AiError } from "./errors";
+import { composeHtml } from "./composeHtml";
 import { getMailboxAiBoolean } from "./mailboxAiSettings";
 import type { AiCompletionRequest } from "./types";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
@@ -50,7 +51,7 @@ async function requireIosMailboxAi(accountId?: string): Promise<void> {
   }
 }
 
-function formatMessage(msg: DbMessage, body = (msg.body_text ?? msg.snippet ?? "").trim()): string {
+function messageWithHeaders(msg: DbMessage, body: string): string {
   const from = msg.from_name
     ? `${msg.from_name} <${msg.from_address}>`
     : (msg.from_address ?? "Unknown");
@@ -59,7 +60,11 @@ function formatMessage(msg: DbMessage, body = (msg.body_text ?? msg.snippet ?? "
     day: "numeric",
     year: "numeric",
   });
-  return `<email_content>From: ${from}\nDate: ${date}\n\n${body}</email_content>`;
+  return `From: ${from}\nDate: ${date}\n\n${body}`;
+}
+
+function formatMessage(msg: DbMessage, body = (msg.body_text ?? msg.snippet ?? "").trim()): string {
+  return `<email_content>${messageWithHeaders(msg, body)}</email_content>`;
 }
 
 function stripQuotedLines(text: string): string {
@@ -86,32 +91,49 @@ function stripQuotedLines(text: string): string {
   return authored.join("\n").trim();
 }
 
+function parseMessageHtml(html: string): DocumentFragment {
+  const template = document.createElement("template");
+  template.innerHTML = html.replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\b[^>]*>/gi, "$&\n");
+  template.content.querySelectorAll("script, style, head").forEach((node) => node.remove());
+  return template.content;
+}
+
 function summaryMessageText(message: DbMessage): string {
   const plainText = message.body_text?.trim();
   if (message.body_html) {
-    const template = document.createElement("template");
-    template.innerHTML = message.body_html.replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\b[^>]*>/gi, "$&\n");
-    const quotes = template.content.querySelectorAll(
+    const content = parseMessageHtml(message.body_html);
+    const quotes = content.querySelectorAll(
       "blockquote, .quoted-message, .gmail_quote, .gmail_attr, .yahoo_quoted, .protonmail_quote, .moz-cite-prefix",
     );
-    const outlookHeader = template.content.querySelector("#divRplyFwdMsg");
+    const outlookHeader = content.querySelector("#divRplyFwdMsg");
     if (quotes.length || outlookHeader || !plainText) {
       outlookHeader?.before("\n-----Original Message-----\n");
       // Mark removed blocks as quoted lines so a preceding attribution can be
       // removed without dropping an inline response after the block.
       quotes.forEach((node) => node.replaceWith("\n>\n"));
-      template.content.querySelectorAll("script, style, head").forEach((node) => node.remove());
-      const htmlText = template.content.textContent?.trim();
+      const htmlText = content.textContent?.trim();
       if (quotes.length || htmlText) return stripQuotedLines(htmlText ?? "");
     }
   }
   return stripQuotedLines(plainText || message.snippet || "");
 }
 
-const THREAD_SUMMARY_CACHE_TYPE = "summary_v2";
+const THREAD_SUMMARY_CACHE_TYPE = "summary_v3";
 
-function summarizeAndroidMail(subject: string, body: string, useModel: boolean, preview: boolean) {
-  return platformInvoke<{ text: string; generated: boolean }>("summarize_mail", { subject, body, useModel, preview });
+function summarizeAndroidMail(
+  subject: string,
+  messages: ReturnType<typeof recentSummaryMessages>,
+  useModel: boolean,
+  preview: boolean,
+) {
+  const authored = messages.filter(({ body }) => body);
+  const body = authored.map((message) => message.body).join("\n\n");
+  const modelBody = useModel
+    ? authored.map(({ from, body }) => `From: ${from || "Unknown"}\n${body}`).join("\n\n")
+    : undefined;
+  return platformInvoke<{ text: string; generated: boolean }>("summarize_mail", {
+    subject, body, useModel, preview, ...(modelBody && { modelBody }),
+  });
 }
 
 function recentSummaryMessages(messages: DbMessage[]) {
@@ -141,8 +163,7 @@ export async function summarizeThread(
   await requireIosMailboxAi(accountId);
   const subject = messages[0]?.subject ?? "No subject";
   if (android) {
-    const body = recentSummaryMessages(messages).map((message) => message.body).filter(Boolean).join("\n\n");
-    const summary = await summarizeAndroidMail(subject, body, useModel, false);
+    const summary = await summarizeAndroidMail(subject, recentSummaryMessages(messages), useModel, false);
     if (summary.text && (!useModel || summary.generated)) {
       await setAiCache(accountId, threadId, cacheType, summary.text);
     }
@@ -157,7 +178,7 @@ export async function summarizeThread(
   return summary;
 }
 
-const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v2";
+const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v3";
 let inboxSummaryQueue: Promise<void> = Promise.resolve();
 
 export async function summarizeInboxThread(
@@ -189,7 +210,7 @@ export async function summarizeInboxThread(
 
     const recent = recentSummaryMessages(messages);
     if (android) {
-      const summary = await summarizeAndroidMail(subject ?? "", recent.map(({ body }) => body).filter(Boolean).join("\n\n"), useModel, true);
+      const summary = await summarizeAndroidMail(subject ?? "", recent, useModel, true);
       if (summary.text && (!useModel || summary.generated)) {
         await setAiCache(accountId, id, cacheType, revision + summary.text);
       }
@@ -205,18 +226,37 @@ export async function summarizeInboxThread(
 }
 
 export async function composeFromPrompt(instructions: string): Promise<string> {
-  return callAi(COMPOSE_PROMPT, instructions);
+  return composeHtml(await callAi(COMPOSE_PROMPT, instructions));
 }
 
-export async function generateReply(
-  messagesText: string[],
-  instructions?: string,
-): Promise<string> {
-  const combined = messagesText.join("\n---\n").slice(0, 4000);
+interface ReplyContext {
+  accountId: string | undefined;
+  threadId: string | null;
+  inReplyToMessageId: string | null;
+  draftMessageId: string | null;
+  quotedHtml: string | null;
+  subject: string;
+}
+
+export async function generateReply(context: ReplyContext, instructions?: string): Promise<string> {
+  const { accountId, threadId, inReplyToMessageId, draftMessageId, quotedHtml, subject } = context;
+  const messages = accountId && threadId ? await getMessagesForThread(accountId, threadId) : [];
+  const replyIndex = messages.findIndex((message) => message.id === inReplyToMessageId);
+  const conversation = (replyIndex >= 0 ? messages.slice(0, replyIndex + 1) : messages)
+    .filter((message) => message.id !== draftMessageId)
+    .flatMap((message) => {
+      const body = summaryMessageText(message);
+      return body ? [messageWithHeaders(message, body)] : [];
+    });
+  const source = conversation.length ? conversation.join("\n---\n")
+    : quotedHtml ? parseMessageHtml(quotedHtml).textContent?.trim() : "";
+  const combined = source?.slice(-4000);
+  if (!combined) throw new Error("No original messages are available for this reply.");
+  const emailContent = `<email_content>Subject: ${subject}\n\n${combined}</email_content>`;
   const userContent = instructions
-    ? `<email_content>${combined}</email_content>\n\nInstructions: ${instructions}`
-    : `<email_content>${combined}</email_content>`;
-  return callAi(REPLY_PROMPT, userContent);
+    ? `${emailContent}\n\nInstructions: ${instructions}`
+    : emailContent;
+  return composeHtml(await callAi(REPLY_PROMPT, userContent));
 }
 
 export type TransformType = "improve" | "shorten" | "formalize";
@@ -230,7 +270,7 @@ export async function transformText(
     shorten: SHORTEN_PROMPT,
     formalize: FORMALIZE_PROMPT,
   };
-  return callAi(prompts[type], text);
+  return composeHtml(await callAi(prompts[type], text));
 }
 
 export async function generateSmartReplies(

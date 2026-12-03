@@ -40,6 +40,9 @@ public class BackgroundBackfillWorker extends Worker {
     static final int DEFAULT_SYNC_DAYS = 365;
     private static final int MAX_BATCH_RATE_LIMIT_RETRIES = 3;
     private static final long[] RATE_LIMIT_BACKOFF_MS = {5_000L, 15_000L, 30_000L};
+    static final long BASE_MS_PER_UNIT = 30L;
+    static final long MAX_MS_PER_UNIT = 80L;
+    static final int CLEAN_BATCHES_TO_DECAY = 5;
     /** Stay safely under WorkManager's 10-minute per-run execution window. */
     static final long RUN_BUDGET_MS = 8 * 60_000L;
     private static final String TAG = "SuiteMailBackfill";
@@ -54,7 +57,8 @@ public class BackgroundBackfillWorker extends Worker {
     private final Context context;
     private final SharedPreferences prefs;
     private long nextRequest = 0;
-    private long msPerUnit = 30L;
+    private long msPerUnit = BASE_MS_PER_UNIT;
+    private int consecutiveCleanBatches = 0;
     private boolean foregroundPromoted = false;
     private String currentAccount = "";
     private String token = "";
@@ -299,10 +303,11 @@ public class BackgroundBackfillWorker extends Worker {
                 connection.disconnect();
             }
             if (isRateLimit(status, body)) {
+                consecutiveCleanBatches = 0;
                 if (rateLimitAttempt < MAX_BATCH_RATE_LIMIT_RETRIES) {
                     long backoffMs = RATE_LIMIT_BACKOFF_MS[rateLimitAttempt];
                     rateLimitAttempt++;
-                    msPerUnit = Math.min(80L, msPerUnit + 15L);
+                    msPerUnit = Math.min(MAX_MS_PER_UNIT, msPerUnit + 15L);
                     Log.w(TAG, "Batch HTTP " + status + " rate-limited, backing off " + backoffMs + "ms (attempt " + rateLimitAttempt + ", msPerUnit=" + msPerUnit + ")");
                     interruptibleSleep(backoffMs);
                     continue;
@@ -348,20 +353,30 @@ public class BackgroundBackfillWorker extends Worker {
                 authorize();
             }
             if (sawRateLimit) {
+                consecutiveCleanBatches = 0;
                 if (rateLimitAttempt >= MAX_BATCH_RATE_LIMIT_RETRIES) {
                     prefs.edit().putLong("cooldown:" + currentAccount, System.currentTimeMillis() + 30_000L).commit();
                     throw new RateLimited();
                 }
                 long backoffMs = RATE_LIMIT_BACKOFF_MS[rateLimitAttempt];
                 rateLimitAttempt++;
-                msPerUnit = Math.min(80L, msPerUnit + 15L);
+                msPerUnit = Math.min(MAX_MS_PER_UNIT, msPerUnit + 15L);
                 Log.w(TAG, "Batch had " + retryIds.size() + " rate-limited sub-request(s), backing off " + backoffMs + "ms (attempt " + rateLimitAttempt + ", msPerUnit=" + msPerUnit + ")");
                 interruptibleSleep(backoffMs);
             }
             pendingIds = retryIds;
         }
-        // Always ensure a full spacing gap after a batch (especially after a small retry) before the next batch.
-        nextRequest = Math.max(nextRequest, System.currentTimeMillis() + threadIds.size() * 10L * msPerUnit);
+        if (rateLimitAttempt > 0) {
+            // After a rate-limited retry, enforce a full spacing gap from completion before the next batch.
+            nextRequest = Math.max(nextRequest, System.currentTimeMillis() + threadIds.size() * 10L * msPerUnit);
+        } else {
+            consecutiveCleanBatches++;
+            if (consecutiveCleanBatches >= CLEAN_BATCHES_TO_DECAY && msPerUnit > BASE_MS_PER_UNIT) {
+                msPerUnit = Math.max(BASE_MS_PER_UNIT, msPerUnit - 5L);
+                consecutiveCleanBatches = 0;
+                Log.i(TAG, "Backfill pacing recovered to msPerUnit=" + msPerUnit);
+            }
+        }
         return threads;
     }
 
@@ -531,7 +546,7 @@ public class BackgroundBackfillWorker extends Worker {
 
             String[] from = parseEmailAddress(headerValue(msg, "From"));
             String subject = headerValue(msg, "Subject");
-            String snippet = msg.optString("snippet", "");
+            String snippet = MailNotificationPreview.gmailSnippet(msg.optString("snippet", ""));
             long internalDate = 0L;
             try { internalDate = Long.parseLong(msg.optString("internalDate", "0")); } catch (NumberFormatException ignored) {}
             int rawSize = msg.optInt("sizeEstimate", 0);
@@ -786,6 +801,7 @@ public class BackgroundBackfillWorker extends Worker {
 
         long deadline = System.currentTimeMillis() + RUN_BUDGET_MS;
         boolean needRetry = false;
+        boolean hitBudget = false;
         String lastError = "";
         try {
             JSONArray accounts = AppDatabase.select(context,
@@ -806,8 +822,8 @@ public class BackgroundBackfillWorker extends Worker {
                 try {
                     int daysBack = readSyncPeriodDays(id);
                     if (!backfillAccount(id, accountEmail, daysBack, deadline)) {
-                        Log.i(TAG, "Backfill hit budget deadline for " + id + ", will retry");
-                        needRetry = true;
+                        Log.i(TAG, "Backfill hit budget deadline for " + id + ", chaining continuation");
+                        hitBudget = true;
                     } else {
                         Log.i(TAG, "Backfill completed for " + id);
                         prefs.edit().putLong("backfill_last_success", System.currentTimeMillis()).commit();
@@ -834,7 +850,15 @@ public class BackgroundBackfillWorker extends Worker {
                 }
             }
             prefs.edit().putString("backfill_last_error", lastError).commit();
-            return needRetry ? Result.retry() : Result.success();
+            if (needRetry) return Result.retry();
+            if (hitBudget && !BackgroundMailScheduler.foreground && BackgroundMailScheduler.enabled(context)) {
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    BackgroundMailScheduler.BACKFILL_NAME,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE,
+                    BackgroundMailScheduler.buildBackfillRequest()
+                );
+            }
+            return Result.success();
         } catch (Exception e) {
             Log.w(TAG, "Backfill worker failed at top level: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
             prefs.edit().putString("backfill_last_error", e.getClass().getSimpleName() + ": " + e.getMessage()).commit();

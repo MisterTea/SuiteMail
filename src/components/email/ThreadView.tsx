@@ -4,6 +4,7 @@ import { ActionBar } from "./ActionBar";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
 import { useUIStore } from "@/stores/uiStore";
 import type { Thread } from "@/stores/threadStore";
+import { useAccountStore } from "@/stores/accountStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -11,7 +12,7 @@ import { markThreadRead } from "@/services/emailActions";
 import { getSetting } from "@/services/db/settings";
 import { getMailboxComposingSetting, getMailboxReplyMode } from "@/services/db/mailboxComposingSettings";
 import { addImageAllowlistChangeListener, getAllowlistedSenders } from "@/services/db/imageAllowlist";
-import { normalizeEmail } from "@/utils/emailUtils";
+import { buildReplyAllRecipients, normalizeEmail } from "@/utils/emailUtils";
 import { VolumeX } from "lucide-react";
 import { escapeHtml, sanitizeHtml } from "@/utils/sanitize";
 import { stripContractMarkup } from "@/services/contracts/contractMessage";
@@ -28,6 +29,7 @@ import { TaskSidebar } from "@/components/tasks/TaskSidebar";
 import { AiTaskExtractDialog } from "@/components/tasks/AiTaskExtractDialog";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { MessageSkeleton } from "@/components/ui/Skeleton";
+import { MessageSyncingPopover } from "./MessageSyncingPopover";
 import { RawMessageModal } from "./RawMessageModal";
 import { exportThreadToFile } from "@/utils/mailboxExport";
 import { translateEmail } from "@/services/ai/aiService";
@@ -53,6 +55,9 @@ async function handlePopOut(thread: Thread) {
 
 export function ThreadView({ thread }: ThreadViewProps) {
   const activeAccountId = thread.accountId;
+  const activeAccountEmail = useAccountStore(
+    (s) => s.accounts.find((a) => a.id === activeAccountId)?.email ?? null,
+  );
   const contactSidebarVisible = useUIStore((s) => s.contactSidebarVisible);
   const toggleContactSidebar = useUIStore((s) => s.toggleContactSidebar);
   const taskSidebarVisible = useUIStore((s) => s.taskSidebarVisible);
@@ -180,22 +185,19 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
   const handleReplyAll = useCallback(async () => {
     if (!lastMessage) return;
-    const replyTo = lastMessage.reply_to ?? lastMessage.from_address;
-    const allRecipients = new Set<string>();
-    if (replyTo) allRecipients.add(replyTo);
-    if (lastMessage.to_addresses) {
-      lastMessage.to_addresses.split(",").forEach((a) => allRecipients.add(a.trim()));
-    }
-    const ccList: string[] = [];
-    if (lastMessage.cc_addresses) {
-      lastMessage.cc_addresses.split(",").forEach((a) => ccList.push(a.trim()));
-    }
+    const { to, cc } = buildReplyAllRecipients({
+      replyTo: lastMessage.reply_to,
+      fromAddress: lastMessage.from_address,
+      toAddresses: lastMessage.to_addresses,
+      ccAddresses: lastMessage.cc_addresses,
+      selfEmail: activeAccountEmail,
+    });
     const contract = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
     openComposer({
       accountId: activeAccountId,
       mode: "replyAll",
-      to: Array.from(allRecipients),
-      cc: ccList,
+      to,
+      cc,
       subject: `Re: ${lastMessage.subject ?? ""}`,
       bodyHtml: "",
       quotedHtml: buildQuote(lastMessage),
@@ -204,7 +206,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
       contractActive: contract.contractActive,
       contractText: contract.contractText,
     });
-  }, [lastMessage, activeAccountId, openComposer]);
+  }, [lastMessage, activeAccountId, activeAccountEmail, openComposer]);
 
   const handleForward = useCallback(async () => {
     if (!lastMessage) return;
@@ -429,10 +431,11 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full">
+      <div className="relative flex flex-col h-full">
         <MessageSkeleton />
         <MessageSkeleton />
         <MessageSkeleton />
+        <MessageSyncingPopover />
       </div>
     );
   }

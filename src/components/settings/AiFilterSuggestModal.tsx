@@ -92,6 +92,7 @@ export function AiFilterSuggestModal({
   const [manualTrash, setManualTrash] = useState(false);
 
   const requestVersion = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -108,11 +109,22 @@ export function AiFilterSuggestModal({
     }
   }, [isOpen, initialMode, initialPrompt, accountId]);
 
+  const handleCancelAi = useCallback(() => {
+    requestVersion.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setLoading(false);
+    setAgentProgress("");
+  }, []);
+
   // Reset state on open/close
   const handleReset = useCallback(() => {
     requestVersion.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setPrompt("");
     setLoading(false);
+    setAgentProgress("");
     setError(null);
     setSuggestedFilter(null);
     setFilterName("");
@@ -166,6 +178,9 @@ export function AiFilterSuggestModal({
       if (!q || !accountId || loading) return;
 
       const version = ++requestVersion.current;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       setAgentProgress("Starting filter generation…");
       setLoading(true);
       setPreviewReady(false);
@@ -178,6 +193,7 @@ export function AiFilterSuggestModal({
         const agentResult = await suggestFilterWithPiAgent({
           prompt: q,
           accountId,
+          signal: controller.signal,
           onProgress: (message) => {
             if (version === requestVersion.current) setAgentProgress(message);
           },
@@ -456,13 +472,10 @@ export function AiFilterSuggestModal({
           {error && (
             <div role="alert" className="flex items-start gap-2.5 p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
               <AlertCircle size={15} className="shrink-0 mt-0.5" />
-              <div className="flex-1">{error}</div>
+              <div className="flex-1 min-w-0 break-words whitespace-pre-wrap">{error}</div>
             </div>
           )}
 
-          {loading && agentProgress && mode === "ai" && (
-            <p role="status" className="text-xs text-text-secondary">{agentProgress}</p>
-          )}
           {!suggestedFilter ? (
             mode === "ai" ? (
               /* AI Mode: Prompt Input View */
@@ -1015,6 +1028,40 @@ export function AiFilterSuggestModal({
             </div>
           )}
         </div>
+        {/* AI Generation Progress Popover */}
+        {loading && mode === "ai" && !suggestedFilter && (
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label="Generating filter"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-black/35 backdrop-blur-[1px] p-4"
+          >
+            <div className="w-full max-w-sm rounded-xl border border-border-primary bg-bg-primary p-5 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                  <Loader2 size={16} className="animate-spin" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-text-primary">
+                    Generating filter…
+                  </div>
+                  <p className="text-xs text-text-secondary mt-1 break-words">
+                    {agentProgress || "Starting filter generation…"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleCancelAi}
+                  className="px-3.5 py-1.5 text-xs font-medium text-text-secondary hover:text-text-primary bg-bg-secondary hover:bg-bg-hover border border-border-primary rounded-md transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body,

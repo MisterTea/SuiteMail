@@ -740,7 +740,7 @@ final class BackgroundMail {
                     continue
                 }
                 let subject = subjectRaw.trimmingCharacters(in: .whitespacesAndNewlines)
-                let snippet = (json["snippet"] as? String ?? "")
+                let snippet = MailNotificationSummary.decodeHtmlEntities(json["snippet"] as? String ?? "")
                     .components(separatedBy: .whitespacesAndNewlines)
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
@@ -1295,7 +1295,7 @@ final class BackgroundMail {
 
             let from = parseEmailAddress(headerValue(msg, "From"))
             let subject = headerValue(msg, "Subject")
-            let snippet = msg["snippet"] as? String ?? ""
+            let snippet = MailNotificationSummary.decodeHtmlEntities(msg["snippet"] as? String ?? "")
             let internalDate = Int64(msg["internalDate"] as? String ?? "0") ?? 0
             let rawSize = (msg["sizeEstimate"] as? NSNumber)?.intValue ?? 0
 

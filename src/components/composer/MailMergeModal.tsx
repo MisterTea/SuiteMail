@@ -255,9 +255,9 @@ export function MailMergeModal({
 
             {/* Error banner */}
             {errorMsg && (
-              <div className="p-2.5 rounded bg-danger/10 border border-danger/30 text-danger text-[0.7rem] flex items-center gap-1.5">
-                <AlertCircle size={14} className="shrink-0" />
-                <span>{errorMsg}</span>
+              <div className="p-2.5 rounded bg-danger/10 border border-danger/30 text-danger text-[0.7rem] flex items-start gap-1.5">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                <span className="flex-1 min-w-0 break-words whitespace-pre-wrap">{errorMsg}</span>
               </div>
             )}
           </>

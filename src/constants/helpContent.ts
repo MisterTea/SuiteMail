@@ -99,7 +99,7 @@ export interface ContextualTip {
 // ---------- Valid settings tabs (for type-safe references) ----------
 
 const VALID_SETTINGS_TABS = [
-  "general", "notifications", "composing", "mail-rules", "people",
+  "general", "notifications", "composing", "labels", "mail-rules", "people",
   "accounts", "shortcuts", "ai", "about",
 ] as const;
 
@@ -532,7 +532,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           { text: "A thread can have multiple labels simultaneously." },
           { text: "Gmail labels sync across devices; IMAP folders are mapped to labels automatically." },
         ],
-        relatedSettingsTab: "mail-rules",
+        relatedSettingsTab: "labels",
       },
       {
         id: "smart-folders",

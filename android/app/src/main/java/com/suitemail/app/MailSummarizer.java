@@ -31,10 +31,14 @@ final class MailSummarizer {
     private MailSummarizer() {}
 
     static Summary summarize(Context context, String subject, String body, boolean useModel, boolean preview) {
+        return summarize(context, subject, body, body, useModel, preview);
+    }
+
+    static Summary summarize(Context context, String subject, String body, String modelBody, boolean useModel, boolean preview) {
         String content = cleanBody(body);
         File model = useModel && !content.isEmpty() ? MailSummaryModelWorker.availableModel(context) : null;
         if (model != null) {
-            String summary = generate(context.getApplicationContext(), model, subject, content);
+            String summary = generate(context.getApplicationContext(), model, subject, cleanBody(modelBody));
             if (!summary.isEmpty()) {
                 return new Summary(MailNotificationPreview.limit(summary, preview ? PREVIEW_CHARS : THREAD_CHARS), true);
             }

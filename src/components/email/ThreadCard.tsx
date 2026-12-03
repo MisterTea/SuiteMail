@@ -59,12 +59,10 @@ function highlightMatch(text: string | null | undefined, query?: string | null) 
 }
 
 export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelected, onClick, onContextMenu, category, showCategoryBadge, hasFollowUp }: ThreadCardProps) {
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const consumedLongPress = useRef(false);
+  const consumedContextMenu = useRef(false);
   const [touchOffset, setTouchOffset] = useState(0);
   const [swipeCompletion, setSwipeCompletion] = useState<"exit" | "star" | null>(null);
   const consumedSwipe = useRef(false);
-  useEffect(() => () => {if(longPressTimer.current) clearTimeout(longPressTimer.current);}, []);
   const androidMobile = useNativePhone();
   const isMultiSelected = useThreadStore((s) => s.selectedThreadIds.has(thread.id));
   const hasMultiSelect = useThreadStore((s) => s.selectedThreadIds.size > 0);
@@ -125,7 +123,11 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   });
 
   const handleClick = (e: React.MouseEvent) => {
-    if (consumedLongPress.current) {consumedLongPress.current=false;e.preventDefault();return;}
+    if (consumedContextMenu.current) {
+      consumedContextMenu.current = false;
+      e.preventDefault();
+      return;
+    }
     if (swipeCompletion || (consumedSwipe.current && e.detail !== 0)) {
       consumedSwipe.current = false;
       e.preventDefault();
@@ -145,7 +147,13 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   };
 
   const handleContextMenu = onContextMenu
-    ? (e: React.MouseEvent) => onContextMenu(e, thread.id)
+    ? (e: React.MouseEvent) => {
+        if (touchStartXRef.current !== null) {
+          consumedContextMenu.current = true;
+          resetSwipe();
+        }
+        onContextMenu(e, thread.id);
+      }
     : undefined;
 
   const handleStarClick = async (e: React.MouseEvent) => {
@@ -277,13 +285,9 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const handleTouchStart = (e: React.TouchEvent) => {
     if (swipeCompletion || pendingSwipe.current) return;
     consumedSwipe.current = false;
-    consumedLongPress.current = false;
+    consumedContextMenu.current = false;
     if (androidMobile && (e.target as HTMLElement).closest('[role="checkbox"], [role="button"]')) return;
-    if (androidMobile && !(e.target as HTMLElement).closest('[role="checkbox"], [role="button"]')) {
-      longPressTimer.current = setTimeout(()=>{consumedLongPress.current=true;toggleThreadSelection(thread.id);setTouchOffset(0);},500);
-    }
     if (androidMobile && (isDraft || activeLabel === "trash" || hasMultiSelect)) {
-      if (longPressTimer.current) clearTimeout(longPressTimer.current);
       return;
     }
     touchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -294,7 +298,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const handleTouchMove = (e: React.TouchEvent) => {
     if (touchStartXRef.current === null) return;
     if (e.touches.length > 1) {
-      if (longPressTimer.current) clearTimeout(longPressTimer.current);
       touchStartXRef.current = null;
       touchStartYRef.current = null;
       swipeAxisRef.current = null;
@@ -306,11 +309,9 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     const diff = currentX - touchStartXRef.current;
     const absX = Math.abs(diff);
     const absY = touchStartYRef.current !== null ? Math.abs(currentY - touchStartYRef.current) : 0;
-    if (longPressTimer.current && (absX > 10 || absY > 10)) clearTimeout(longPressTimer.current);
 
     if (swipeAxisRef.current === null) {
       if (absY > VERTICAL_SCROLL_CANCEL_PX && absX <= absY * HORIZONTAL_SWIPE_RATIO) {
-        if (longPressTimer.current) clearTimeout(longPressTimer.current);
         touchStartXRef.current = null;
         touchStartYRef.current = null;
         resetSwipe();
@@ -369,14 +370,13 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   };
 
   const handleTouchEnd = () => {
-    if (longPressTimer.current) clearTimeout(longPressTimer.current);
     if (touchStartXRef.current === null) return;
     touchStartXRef.current = null;
     touchStartYRef.current = null;
     swipeAxisRef.current = null;
 
     const finalOffset = touchOffsetRef.current;
-    if (consumedLongPress.current || Math.abs(finalOffset) <= swipeThreshold) {
+    if (consumedContextMenu.current || Math.abs(finalOffset) <= swipeThreshold) {
       resetSwipe();
       return;
     }
@@ -397,7 +397,6 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   };
 
   const handleTouchCancel = () => {
-    if (longPressTimer.current) clearTimeout(longPressTimer.current);
     if (touchStartXRef.current === null) return;
     touchStartXRef.current = null;
     touchStartYRef.current = null;
@@ -407,7 +406,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
 
   return (
     <div
-      className={`relative overflow-hidden touch-pan-y touch-pinch-zoom border-b border-border-secondary transition-all duration-200 ease-out ${
+      className={`relative overflow-hidden select-none [-webkit-touch-callout:none] touch-pan-y touch-pinch-zoom border-b border-border-secondary transition-all duration-200 ease-out ${
         isExiting ? "max-h-0 opacity-0 pointer-events-none" : "max-h-48 opacity-100"
       }`}
     >
@@ -501,7 +500,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         aria-label={`${isDraft ? "Draft: " : thread.isRead ? "" : "Unread email from "}${thread.fromName ?? thread.fromAddress ?? "Unknown"}: ${thread.subject ?? "(No subject)"}`}
         aria-describedby={summary ? previewId : undefined}
         aria-selected={isSelected || isMultiSelected}
-        className={`w-full text-left group hover-lift press-scale border-l-2 transition-colors ${
+        className={`w-full text-left select-none [-webkit-touch-callout:none] group hover-lift press-scale border-l-2 transition-colors ${
           isMultiSelected || !thread.isRead || thread.isPinned ? "border-l-accent" : "border-l-transparent"
         } ${
           emailDensity === "compact" ? "px-3 py-1.5" : emailDensity === "spacious" ? "px-4 py-4" : "px-3.5 sm:px-4 py-3.5 sm:py-3"

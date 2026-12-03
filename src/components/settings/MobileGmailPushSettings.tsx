@@ -35,18 +35,37 @@ function PushMailbox({ accountId }: { accountId: string }) {
     }
   }
 
+  const checked = enabled ?? false;
   return (
-    <fieldset className="space-y-1" aria-describedby="gmail-push-description">
-      <legend className="font-semibold text-text-primary">Faster Gmail alerts</legend>
-      <p id="gmail-push-description" className="text-sm text-text-secondary">
-        Google sends mailbox changes to SuiteMail’s push relay. The relay uses your Gmail address and device token to wake this phone. SuiteMail downloads mail directly from Gmail.
-      </p>
-      <label className="flex min-h-12 items-center gap-3 text-sm text-text-primary">
-        <input type="checkbox" checked={enabled ?? false} disabled={enabled === undefined || saving}
-          onChange={event => { void change(event.target.checked); }} />
-        <span>Enable faster alerts</span>
-      </label>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <div>
+          <span className="text-sm text-text-secondary">Faster Gmail alerts</span>
+          <p className="text-xs text-text-tertiary mt-0.5">
+            Google sends mailbox changes to SuiteMail’s push relay. The relay uses your Gmail address and device token to wake this phone. SuiteMail downloads mail directly from Gmail.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => { void change(!checked); }}
+          disabled={enabled === undefined || saving}
+          role="switch"
+          aria-checked={checked}
+          aria-label="Faster Gmail alerts"
+          className="inline-flex shrink-0 items-center justify-center ml-4"
+        >
+          <span aria-hidden="true" className={`w-10 h-5 rounded-full transition-colors relative shrink-0 ${
+            checked ? "bg-accent" : "bg-bg-tertiary"
+          }`}>
+            <span
+              className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform shadow ${
+                checked ? "translate-x-5" : ""
+              }`}
+            />
+          </span>
+        </button>
+      </div>
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-    </fieldset>
+    </div>
   );
 }

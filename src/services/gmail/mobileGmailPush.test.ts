@@ -1,20 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { gmailPushEnabled, setGmailPushEnabled } from "./mobileGmailPush";
+import { gmailPushEnabled, setGmailPushEnabled, triggerForegroundGmailPushSync } from "./mobileGmailPush";
 
 const mocks = vi.hoisted(() => ({
-  account: vi.fn(), setting: vi.fn(), setSetting: vi.fn(), sql: vi.fn(), pushToken: vi.fn(),
-  permission: vi.fn(), identity: vi.fn(), gmail: vi.fn(), fetch: vi.fn(),
+  account: vi.fn(), allAccounts: vi.fn(), setting: vi.fn(), setSetting: vi.fn(), sql: vi.fn(), pushToken: vi.fn(),
+  permission: vi.fn(), identity: vi.fn(), gmail: vi.fn(), fetch: vi.fn(), requestMailboxSync: vi.fn(),
 }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => "android" } }));
 vi.mock("@/platform/androidBackgroundMail", () => ({
   androidBackgroundMail: () => ({ pushToken: mocks.pushToken, status: async () => ({ enabled: true }) }),
 }));
 vi.mock("@/platform/ios", () => ({ iosNative: {} }));
-vi.mock("../db/accounts", () => ({ getAccount: mocks.account }));
+vi.mock("../db/accounts", () => ({ getAccount: mocks.account, getAllAccounts: mocks.allAccounts }));
 vi.mock("../db/connection", () => ({ getDb: async () => ({ execute: mocks.sql }) }));
 vi.mock("../db/settings", () => ({ getSetting: mocks.setting, setSetting: mocks.setSetting }));
 vi.mock("../notifications/notificationManager", () => ({ requestMailNotificationPermission: mocks.permission }));
 vi.mock("./androidGoogleAuth", () => ({ authorizeAndroidPushIdentity: mocks.identity }));
+vi.mock("./syncManager", () => ({ requestMailboxSync: mocks.requestMailboxSync }));
 vi.mock("./tokenManager", () => ({ getGmailClient: async () => ({ request: mocks.gmail }) }));
 vi.mock("./client", () => ({ GmailApiError: class extends Error {} }));
 
@@ -64,5 +65,28 @@ describe("mobile Gmail push", () => {
     expect(mocks.permission).not.toHaveBeenCalled();
     expect(mocks.identity).not.toHaveBeenCalled();
     expect(await gmailPushEnabled(accountId)).toBe(false);
+  });
+
+  it("forces a foreground sync only for active Gmail accounts with relay push enabled", async () => {
+    const validKey = "a".repeat(43);
+    mocks.allAccounts.mockResolvedValue([
+      { id: "gmail-push-on", email: "on@gmail.com", provider: "gmail_api", is_active: 1 },
+      { id: "gmail-push-off", email: "off@gmail.com", provider: "gmail_api", is_active: 1 },
+      { id: "gmail-inactive", email: "inactive@gmail.com", provider: "gmail_api", is_active: 0 },
+      { id: "imap-acc", email: "imap@example.com", provider: "imap", is_active: 1 },
+    ]);
+    mocks.setting.mockImplementation(async (key: string) => {
+      if (key.endsWith("gmail-push-on") || key.endsWith("gmail-inactive")) {
+        return JSON.stringify({ enabled: true, key: validKey, token: "tok", expiration: Date.now() + 60_000 });
+      }
+      if (key.endsWith("gmail-push-off")) {
+        return JSON.stringify({ enabled: false, key: validKey, token: "tok", expiration: Date.now() + 60_000 });
+      }
+      return null;
+    });
+
+    const count = await triggerForegroundGmailPushSync();
+    expect(count).toBe(1);
+    expect(mocks.requestMailboxSync).toHaveBeenCalledExactlyOnceWith("gmail-push-on");
   });
 });

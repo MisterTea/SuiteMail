@@ -445,6 +445,25 @@ describe("initialSync streaming and recovery",()=>{
   expect(updateAccountSyncState).toHaveBeenCalledWith("interleave","200");
   vi.mocked(getSetting).mockResolvedValue(null);vi.mocked(setSetting).mockResolvedValue(undefined);
  });
+ it("does not overwrite a newer checkpoint written by background backfill while a chunk was in flight",async()=>{
+  const saved=new Map<string,string>();
+  const initialCheckpoint={version:1,daysBack:365,query:"after:2025/12/2",historyId:"100",completed:2260,total:2760,storedIds:[]};
+  saved.set("gmail_initial_sync:handoff",JSON.stringify(initialCheckpoint));
+  vi.mocked(getSetting).mockImplementation(async key=>saved.get(key) ?? null);
+  vi.mocked(setSetting).mockImplementation(async(key,value)=>{saved.set(key,value);});
+  const c=client();
+  vi.mocked(c.listThreads).mockResolvedValue({threads:Array.from({length:50},(_,i)=>({id:`t${i}`,snippet:"",historyId:""})),resultSizeEstimate:2760});
+  vi.mocked(c.getThreads).mockImplementationOnce(async(ids)=>{
+   // Simulate BackgroundBackfillWorker advancing SQLite while foreground was suspended mid-fetch.
+   saved.set("gmail_initial_sync:handoff",JSON.stringify({...initialCheckpoint,completed:2580,total:3000,storedIds:["bg1","bg2"]}));
+   return new Map(ids.map(id=>[id,{id,historyId:"1",messages:[message("m-"+id,id,["INBOX"],false)]}]));
+  });
+  await initialSync(c,"handoff",365);
+  expect(c.getThreads).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(saved.get("gmail_initial_sync:handoff")!).completed).toBe(2580);
+  expect(updateAccountSyncState).not.toHaveBeenCalled();
+  vi.mocked(getSetting).mockResolvedValue(null);vi.mocked(setSetting).mockResolvedValue(undefined);
+ });
 });
 
 describe("backfillBodies", () => {

@@ -1,5 +1,5 @@
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
-import { ImageAllowlistSettings } from "./ImageAllowlistSettings";
+import { ImageAllowlistSettings, AddTrustedSenderForm } from "./ImageAllowlistSettings";
 import { isElectron, platformInvoke, platformOpenUrl } from "@/platform";
 import { requestMailNotificationPermission } from "@/services/notifications/notificationManager";
 import {
@@ -43,7 +43,7 @@ import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services
 import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
 import { clearFailedOperations, getFailedOpsCount, getPendingOpsCount, retryFailedOperations } from "@/services/db/pendingOperations";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
-import { triggerSync, forceFullSync, resyncAccount, getFastMailSync, setFastMailSync } from "@/services/gmail/syncManager";
+import { triggerSync, forceFullSync } from "@/services/gmail/syncManager";
 import { getMailboxSyncPeriod, setMailboxSyncPeriod } from "@/services/sync/mailboxSyncPeriod";
 import { AddMicrosoftAccount, type MicrosoftReconnect } from "@/components/accounts/AddMicrosoftAccount";
 import {
@@ -59,6 +59,7 @@ import {
   Settings,
   PenLine,
   Bell,
+  Tag,
   Filter,
   Users,
   UserCircle,
@@ -106,13 +107,14 @@ import { testConnection } from "@/services/ai/aiService";
 import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
 import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
 
-type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about" | "developer";
+type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "labels" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about" | "developer";
 
 const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings },
   { id: "mailbox-general", label: "General", icon: Settings },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "composing", label: "Composing", icon: PenLine },
+  { id: "labels", label: "Labels", icon: Tag },
   { id: "mail-rules", label: "Mail Rules", icon: Filter },
   { id: "people", label: "People", icon: Users },
   { id: "accounts", label: "Accounts", icon: UserCircle },
@@ -146,14 +148,18 @@ export function SettingsPage() {
   const [isDebugBuild, setIsDebugBuild] = useState(false);
   const [testCrashError, setTestCrashError] = useState<string | null>(null);
   const { tab } = useParams({ strict: false }) as { tab?: string };
+  const mobileNative = android || ios;
   const activeTab = (
-    tab && tabs.some((t) => t.id === tab) && (tab !== "developer" || isDebugBuild)
+    tab && tabs.some((t) => t.id === tab) && (tab !== "developer" || isDebugBuild) && (tab !== "shortcuts" || !mobileNative)
       ? tab
       : "general"
   ) as SettingsTab;
   const settingsGroup = getSettingsGroup(activeTab);
   const visibleTabs = tabs.filter(
-    (item) => getSettingsGroup(item.id) === settingsGroup && (item.id !== "developer" || isDebugBuild),
+    (item) =>
+      getSettingsGroup(item.id) === settingsGroup &&
+      (item.id !== "developer" || isDebugBuild) &&
+      (item.id !== "shortcuts" || !mobileNative),
   );
   const setActiveTab = (t: SettingsTab) => navigateToSettings(t);
   const [lastSync, setLastSync] = useState<Record<string, number | null>>({});
@@ -208,7 +214,6 @@ export function SettingsPage() {
   const [cacheSizeMb, setCacheSizeMb] = useState<number | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [reauthStatus, setReauthStatus] = useState<Record<string, "idle" | "authorizing" | "done" | "error">>({});
-  const [resyncStatus, setResyncStatus] = useState<Record<string, "idle" | "syncing" | "done" | "error">>({});
   const [exportStatus, setExportStatus] = useState<Record<string, "idle" | "exporting" | "done" | "error">>({});
   const [pgpIdentity, setPgpIdentity] = useState<{ publicKey: string; fingerprint: string } | null>(null);
   const [pgpCopied, setPgpCopied] = useState(false);
@@ -384,26 +389,6 @@ export function SettingsPage() {
       }
     },
     [ios],
-  );
-
-  const handleResyncAccount = useCallback(
-    async (accountId: string) => {
-      setResyncStatus((prev) => ({ ...prev, [accountId]: "syncing" }));
-      try {
-        await resyncAccount(accountId);
-        setResyncStatus((prev) => ({ ...prev, [accountId]: "done" }));
-        setTimeout(() => {
-          setResyncStatus((prev) => ({ ...prev, [accountId]: "idle" }));
-        }, 3000);
-      } catch (err) {
-        console.error("Resync failed:", err);
-        setResyncStatus((prev) => ({ ...prev, [accountId]: "error" }));
-        setTimeout(() => {
-          setResyncStatus((prev) => ({ ...prev, [accountId]: "idle" }));
-        }, 3000);
-      }
-    },
-    [],
   );
 
   const handleExportMailbox = useCallback(
@@ -817,13 +802,12 @@ export function SettingsPage() {
                   <MailboxGeneralSettings
                     accounts={accounts}
                     activeAccountId={activeAccountId}
+                    android={android}
                     ios={ios}
                     lastSync={lastSync}
                     reauthStatus={reauthStatus}
-                    resyncStatus={resyncStatus}
                     exportStatus={exportStatus}
                     onReauthorize={handleReauthorizeAccount}
-                    onResync={handleResyncAccount}
                     onExport={handleExportMailbox}
                     onRemove={handleRemoveAccount}
                     onReconnectEws={(id, email) => setMicrosoftReconnect({ id, email, provider: "ews" })}
@@ -858,7 +842,7 @@ export function SettingsPage() {
                 </div>
               )}
 
-              {activeTab === "mail-rules" && activeMailbox && (
+              {activeTab === "labels" && activeMailbox && (
                 <div key={activeMailbox.id} className="space-y-8">
                   <Section title="Labels">
                     <p className="text-xs text-text-tertiary mb-3">
@@ -866,7 +850,11 @@ export function SettingsPage() {
                     </p>
                     <LabelEditor />
                   </Section>
+                </div>
+              )}
 
+              {activeTab === "mail-rules" && activeMailbox && (
+                <div key={activeMailbox.id} className="space-y-8">
                   <Section title="Filters">
                     <p className="text-xs text-text-tertiary mb-3">
                       Filters automatically apply actions to new incoming emails during sync.
@@ -1362,27 +1350,25 @@ export function SettingsPage() {
 function MailboxGeneralSettings({
   accounts,
   activeAccountId,
+  android,
   ios,
   lastSync,
   reauthStatus,
-  resyncStatus,
   exportStatus,
   onReauthorize,
   onReconnectEws,
-  onResync,
   onExport,
   onRemove,
 }: {
   accounts: Account[];
   activeAccountId: string | null;
+  android: boolean;
   ios: boolean;
   lastSync: Record<string, number | null>;
   reauthStatus: Record<string, "idle" | "authorizing" | "done" | "error">;
-  resyncStatus: Record<string, "idle" | "syncing" | "done" | "error">;
   exportStatus: Record<string, "idle" | "exporting" | "done" | "error">;
   onReauthorize: (accountId: string, email: string, provider?: string) => void;
   onReconnectEws: (accountId: string, email: string) => void;
-  onResync: (accountId: string) => void;
   onExport: (accountId: string, email: string) => void;
   onRemove: (accountId: string) => void;
 }) {
@@ -1397,8 +1383,6 @@ function MailboxGeneralSettings({
     );
   }
 
-  const providerLabel = account.provider === "sandbox" ? "Sandbox" : account.provider === "ews" ? "EWS" : account.provider === "msgraph" ? "Microsoft 365" : account.provider === "imap" ? "IMAP" : "Gmail";
-
   return (
     <>
       <Section title="Mailbox">
@@ -1409,84 +1393,63 @@ function MailboxGeneralSettings({
       </Section>
 
       <Section title="Account">
-        <div
-          className={`flex justify-between py-2.5 px-4 bg-bg-secondary rounded-lg ${ios ? "flex-wrap gap-x-3" : "items-center"}`}
-        >
-          <div>
-            <div className="text-sm font-medium text-text-primary flex items-center gap-2">
-              {account.displayName ?? account.email}
-              <span className="text-[0.6rem] font-medium px-1.5 py-0.5 rounded-full bg-bg-tertiary text-text-tertiary">
-                {providerLabel}
-              </span>
-            </div>
-            <div className="text-xs text-text-tertiary">
-              {account.email}
-            </div>
-            {ios && account.provider !== "sandbox" && (
-              <p className="text-xs text-text-secondary mt-1">
-                {lastSync[account.id] ? `Last synced ${new Date(lastSync[account.id]! * 1000).toLocaleString()}` : "Waiting for first sync"}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            {account.provider === "ews" && (
-              <button
-                type="button"
-                onClick={() => onReconnectEws(account.id, account.email)}
-                className="text-xs text-accent hover:text-accent-hover transition-colors"
-              >
-                Reconnect with Microsoft Graph
-              </button>
-            )}
-            {(account.provider === "msgraph" || account.provider === "gmail_api" ||
-              (!ios && account.provider !== "ews")) && (
-              <button
-                onClick={() => onReauthorize(account.id, account.email, account.provider)}
-                disabled={reauthStatus[account.id] === "authorizing"}
-                className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
-              >
-                {reauthStatus[account.id] === "authorizing" && "Waiting..."}
-                {reauthStatus[account.id] === "done" && "Done!"}
-                {reauthStatus[account.id] === "error" && "Failed"}
-                {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && (ios ? "Reconnect" : "Re-authorize")}
-              </button>
-            )}
-            <button
-              onClick={() => onResync(account.id)}
-              disabled={resyncStatus[account.id] === "syncing"}
-              className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+        {ios && account.provider !== "sandbox" && (
+          <p className="text-xs text-text-secondary">
+            {lastSync[account.id] ? `Last synced ${new Date(lastSync[account.id]! * 1000).toLocaleString()}` : "Waiting for first sync"}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {account.provider === "ews" && (
+            <Button
+              variant="secondary"
+              size="md"
+              type="button"
+              onClick={() => onReconnectEws(account.id, account.email)}
+              className="bg-bg-tertiary text-text-primary border border-border-primary"
             >
-              {resyncStatus[account.id] === "syncing" && "Resyncing..."}
-              {resyncStatus[account.id] === "done" && "Done!"}
-              {resyncStatus[account.id] === "error" && "Failed"}
-              {(!resyncStatus[account.id] || resyncStatus[account.id] === "idle") && "Resync"}
-            </button>
-            <button
+              Reconnect with Microsoft Graph
+            </Button>
+          )}
+          {(account.provider === "msgraph" || account.provider === "gmail_api" ||
+            (!ios && account.provider !== "ews")) && (
+            <Button
+              variant="secondary"
+              size="md"
+              type="button"
+              onClick={() => onReauthorize(account.id, account.email, account.provider)}
+              disabled={reauthStatus[account.id] === "authorizing"}
+              className="bg-bg-tertiary text-text-primary border border-border-primary"
+            >
+              {reauthStatus[account.id] === "authorizing" && "Waiting..."}
+              {reauthStatus[account.id] === "done" && "Done!"}
+              {reauthStatus[account.id] === "error" && "Failed"}
+              {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && (ios ? "Reconnect" : "Re-Authorize")}
+            </Button>
+          )}
+          {!android && !ios && (
+            <Button
+              variant="secondary"
+              size="md"
+              type="button"
               onClick={() => onExport(account.id, account.email)}
               disabled={exportStatus[account.id] === "exporting"}
-              className="text-xs text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
+              className="bg-bg-tertiary text-text-primary border border-border-primary"
             >
               {exportStatus[account.id] === "exporting" && "Exporting..."}
               {exportStatus[account.id] === "done" && "Done!"}
               {exportStatus[account.id] === "error" && "Failed"}
               {(!exportStatus[account.id] || exportStatus[account.id] === "idle") && "Export MBOX"}
-            </button>
-            <button
-              onClick={() => onRemove(account.id)}
-              className="text-xs text-danger hover:text-danger/80 transition-colors"
-            >
-              Remove
-            </button>
-          </div>
+            </Button>
+          )}
         </div>
       </Section>
 
-      {(account.provider === "gmail_api" || account.provider === "gmail") && (
-        <FastGmailAlerts key={account.id} accountId={account.id} mailboxName={account.displayName || account.email} />
-      )}
-
       <Section title="Trusted Image Senders">
-        <ImageAllowlistSettings accountId={account.id} hideHeading />
+        <ImageAllowlistSettings accountId={account.id} hideHeading hideAddForm />
+      </Section>
+
+      <Section title="Add trusted sender">
+        <AddTrustedSenderForm accountId={account.id} />
       </Section>
 
       {!ios && <SendAsAliasesSection accountId={account.id} />}
@@ -1497,50 +1460,26 @@ function MailboxGeneralSettings({
       </Section>
 
       <MailboxSyncSettings key={`sync:${account.id}`} account={account} ios={ios} />
+
+      <Section title="Danger">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <span className="text-sm text-text-secondary">Remove account</span>
+            <p className="text-xs text-text-tertiary mt-0.5">
+              Remove this mailbox and its locally cached mail from SuiteMail.
+            </p>
+          </div>
+          <Button
+            variant="danger"
+            size="md"
+            type="button"
+            onClick={() => onRemove(account.id)}
+          >
+            Remove
+          </Button>
+        </div>
+      </Section>
     </>
-  );
-}
-
-function FastGmailAlerts({ accountId, mailboxName }: { accountId: string; mailboxName: string }) {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    getFastMailSync(accountId).then((value) => {
-      if (!cancelled) setEnabled(value);
-    }).catch(() => {
-      if (!cancelled) setError("Could not load the alert setting.");
-    });
-    return () => { cancelled = true; };
-  }, [accountId]);
-
-  return (
-    <Section title="Faster Gmail Alerts">
-      <label className="flex items-center gap-2 text-sm text-text-secondary">
-        <input
-          type="checkbox"
-          checked={enabled ?? false}
-          disabled={enabled === null || saving}
-          onChange={async (event) => {
-            const checked = event.currentTarget.checked;
-            setSaving(true);
-            setError("");
-            try {
-              await setFastMailSync(accountId, checked);
-              setEnabled(checked);
-            } catch {
-              setError("Could not save the alert setting.");
-            } finally {
-              setSaving(false);
-            }
-          }}
-        />
-        Check {mailboxName} every 15 seconds while the app runs
-      </label>
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    </Section>
   );
 }
 
@@ -1929,26 +1868,28 @@ function DeveloperTab() {
         </div>
       </Section>
 
-      <Section title="Developer Tools">
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-sm text-text-secondary">Open DevTools</span>
-            <p className="text-xs text-text-tertiary mt-0.5">
-              Open the WebView developer tools inspector
-            </p>
+      {!(Capacitor.getPlatform() === "android" || Capacitor.getPlatform() === "ios") && (
+        <Section title="Developer Tools">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-sm text-text-secondary">Open DevTools</span>
+              <p className="text-xs text-text-tertiary mt-0.5">
+                Open the WebView developer tools inspector
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={async () => {
+                await platformInvoke("open_devtools");
+              }}
+              className="bg-bg-tertiary text-text-primary border border-border-primary"
+            >
+              Open DevTools
+            </Button>
           </div>
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={async () => {
-              await platformInvoke("open_devtools");
-            }}
-            className="bg-bg-tertiary text-text-primary border border-border-primary"
-          >
-            Open DevTools
-          </Button>
-        </div>
-      </Section>
+        </Section>
+      )}
     </>
   );
 }
@@ -2524,6 +2465,9 @@ function MailboxNotificationSettings({ account }: { account: Account }) {
               disabled={saving}
               onToggle={() => void save("smart_notifications", String(!preferences.smart), { ...preferences, smart: !preferences.smart })}
             />
+            {account.isActive && account.provider === "gmail_api" && (
+              <MobileGmailPushSettings accountId={account.id} />
+            )}
             {preferences.enabled && (
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="secondary" onClick={async () => {
@@ -2571,7 +2515,6 @@ function MailboxNotificationSettings({ account }: { account: Account }) {
           <AccountNotificationSettings accountId={account.id} />
         </Section>
       )}
-      {account.isActive && account.provider === "gmail_api" && <MobileGmailPushSettings accountId={account.id} />}
     </>
   );
 }

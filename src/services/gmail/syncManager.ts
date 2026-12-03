@@ -4,7 +4,7 @@ import { importBackgroundMail } from "./androidBackgroundSync";
 import { getGmailClient } from "./tokenManager";
 import { initialSync, deltaSync, syncInitialChanges, backfillBodies, filterUnfilteredThreads, BODY_PREFETCH_DAYS, type SyncProgress } from "./sync";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
-import { getSetting, setSetting } from "../db/settings";
+import { setSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
 import { deleteAllMessagesForAccount } from "../db/messages";
 import { imapInitialSync, imapDeltaSync } from "../imap/imapSync";
@@ -22,27 +22,25 @@ import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { accountsChangingProvider } from "../sync/accountsChangingProvider";
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
-const FAST_MAIL_INTERVAL_MS = 15_000;
-const FAST_MAIL_SETTING = "fast_mail_sync";
+const RECENT_DELTA_WINDOW_MS = 15_000;
 /**
  * Wall-clock budget per sync cycle for backfill work (initial listing, then body downloads), shared by
  * the Gmail accounts being synced. New-mail polling always runs first and is not limited.
  */
 export const GMAIL_BACKFILL_BUDGET_MS = 45_000;
+const BACKFILL_CONTINUE_DELAY_MS = 2_000;
 const MIN_ACCOUNT_BUDGET_MS = 10_000;
 let accountBudgetMs = GMAIL_BACKFILL_BUDGET_MS;
 const ANDROID_RESUME_WINDOW_MS = 15_000;
 const ANDROID_RESUME_RETRY_MS = 1_000;
 
 let syncTimer: ReturnType<typeof setInterval> | null = null;
+let backfillContinueTimer: ReturnType<typeof setTimeout> | null = null;
 let syncPromise: Promise<void> | null = null;
 let pendingAccountIds: string[] | null = null;
 const pendingMailboxChanges = new Set<string>();
 const recentDeltas = new Map<string, number>();
 const fastRetryAt = new Map<string, number>();
-const fastTimers = new Set<ReturnType<typeof setTimeout>>();
-let syncGeneration = 0;
-let pollingAccounts: string[] = [];
 let androidSyncForeground: boolean | undefined;
 let androidResumedAt: number | undefined;
 
@@ -104,8 +102,8 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
   };
   // Backfill until this account's share of the cycle budget is used, then resume next cycle.
   const deadline = Date.now() + accountBudgetMs;
-  // A sync requested meanwhile (user refresh or the next timer tick) takes priority over backfill.
-  const shouldStop = () => pendingAccountIds !== null || pendingMailboxChanges.size > 0;
+  // A sync requested meanwhile (user refresh, background pause, or the next timer tick) takes priority over backfill.
+  const shouldStop = () => isAndroidSyncPaused() || pendingAccountIds !== null || pendingMailboxChanges.size > 0;
   // Threads stored without client-side filtering are hidden from mail lists; filtering them is local-only,
   // so it goes before the network-bound backfill uses up the budget.
   const filterStored = async () => {
@@ -290,9 +288,10 @@ async function syncCalendarForAccount(accountId: string): Promise<void> {
 /**
  * Run a sync for a single account (initial or delta).
  * Routes to Gmail or IMAP sync based on account provider.
+ * Returns true if the account's initial sync is still incomplete and should continue soon.
  */
-async function syncAccountInternal(accountId: string, canRetry = true): Promise<void> {
-  if (accountsChangingProvider.has(accountId)) return;
+async function syncAccountInternal(accountId: string, canRetry = true): Promise<boolean> {
+  if (accountsChangingProvider.has(accountId)) return false;
   const resumedAtStart = androidResumedAt;
   const startedOnResume = resumedAtStart !== undefined && Date.now() - resumedAtStart < ANDROID_RESUME_WINDOW_MS;
   try {
@@ -301,8 +300,8 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     if (!account) {
       throw new Error("Account not found");
     }
-    if (account.is_active === 0) return;
-    if (!canCheckMail(accountId)) return;
+    if (account.is_active === 0) return false;
+    if (!canCheckMail(accountId)) return false;
 
     if (!account.history_id && account.provider !== "sandbox" && account.provider !== "caldav") {
       statusCallback?.(accountId, "syncing", { phase: "connecting", current: 0, total: 0 });
@@ -315,14 +314,14 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
 
     if (account.provider === "sandbox") {
       statusCallback?.(accountId, "done", { phase: "done", current: 0, total: 0 });
-      return;
+      return false;
     }
 
     if (account.provider === "caldav") {
       // CalDAV-only accounts — skip email sync, only sync calendar
       await syncCalendarForAccount(accountId);
       statusCallback?.(accountId, "done", { phase: "done", current: 0, total: 0 });
-      return;
+      return false;
     }
 
     let complete = true;
@@ -369,22 +368,23 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     syncCalendarForAccount(accountId).catch((err) => {
       console.warn(`[syncManager] Calendar sync error for ${accountId}:`, err);
     });
+    return !complete && savedMail;
   } catch (err) {
     const { type, message } = classifyError(err);
     if (type === "network") {
       if (isAndroidSyncPaused()) {
         statusCallback?.(accountId, "interrupted");
-        return;
+        return false;
       }
       if (canRetry && androidSyncForeground && (startedOnResume || resumedAtStart !== androidResumedAt)) {
         console.warn(`[syncManager] Retrying account ${accountId} after Android resumed:`, message);
         await new Promise<void>((resolve) => setTimeout(resolve, ANDROID_RESUME_RETRY_MS));
         if (androidSyncForeground) {
-          await syncAccountInternal(accountId, false);
+          return await syncAccountInternal(accountId, false);
         } else {
           statusCallback?.(accountId, "interrupted");
         }
-        return;
+        return false;
       }
     }
     console.error(`[syncManager] Sync failed for account ${accountId}:`, message);
@@ -392,12 +392,13 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       console.log(`[syncManager] Sync for account ${accountId} will retry on the next cycle (${type})`);
     }
     statusCallback?.(accountId, "error", undefined, message);
+    return false;
   }
 }
 
 function hasRecentDelta(accountId: string): boolean {
   const last = recentDeltas.get(accountId);
-  return last !== undefined && Date.now() - last < FAST_MAIL_INTERVAL_MS;
+  return last !== undefined && Date.now() - last < RECENT_DELTA_WINDOW_MS;
 }
 
 function online(): boolean {
@@ -484,6 +485,12 @@ async function runSync(accountIds: string[]): Promise<void> {
     return syncPromise;
   }
 
+  if (backfillContinueTimer) {
+    clearTimeout(backfillContinueTimer);
+    backfillContinueTimer = null;
+  }
+
+  let incompleteAccountIds: string[] = [];
   syncPromise = (async () => {
     try {
       accountBudgetMs = Math.max(MIN_ACCOUNT_BUDGET_MS, GMAIL_BACKFILL_BUDGET_MS / Math.max(1, accountIds.length));
@@ -493,7 +500,8 @@ async function runSync(accountIds: string[]): Promise<void> {
       for (const id of accountIds) {
         await drainMailboxChanges();
         if (isAndroidSyncPaused() || !online()) break;
-        await syncAccountInternal(id);
+        const incomplete = await syncAccountInternal(id);
+        if (incomplete) incompleteAccountIds.push(id);
       }
       await drainMailboxChanges();
     } finally {
@@ -505,6 +513,17 @@ async function runSync(accountIds: string[]): Promise<void> {
       const queued = pendingAccountIds ?? [];
       pendingAccountIds = null;
       await runSync(queued);
+      return;
+    }
+
+    // While foreground periodic sync is active, continue incomplete initial backfills shortly after
+    // yielding instead of idling for the full 60s polling interval.
+    if (syncTimer && incompleteAccountIds.length > 0 && !isAndroidSyncPaused() && online()) {
+      const toContinue = [...incompleteAccountIds];
+      backfillContinueTimer = setTimeout(() => {
+        backfillContinueTimer = null;
+        if (syncTimer && !isAndroidSyncPaused() && online()) void runSync(toContinue);
+      }, BACKFILL_CONTINUE_DELAY_MS);
     }
   })();
 
@@ -526,29 +545,6 @@ export async function syncAccount(accountId: string): Promise<void> {
  */
 export function startBackgroundSync(accountIds: string[], skipImmediateSync = false): void {
   stopBackgroundSync();
-  pollingAccounts = accountIds;
-  const generation = syncGeneration;
-  void Promise.all(accountIds.map(async (id) => {
-    return await getFastMailSync(id) && generation === syncGeneration ? getAccount(id) : null;
-  })).then((accounts) => {
-    if (generation !== syncGeneration) return;
-    const eligible = accounts.filter((account) =>
-      account?.is_active && (account.provider === "gmail_api" || account.provider === "gmail"));
-    eligible.forEach((account, index) => {
-      if (!account) return;
-      const schedule = (delay: number) => {
-        const timer = setTimeout(() => {
-          fastTimers.delete(timer);
-          if (generation !== syncGeneration) return;
-          // An account already in a maintenance pass will get its delta there.
-          if (!pendingAccountIds?.includes(account.id)) requestMailboxSync(account.id);
-          schedule(FAST_MAIL_INTERVAL_MS);
-        }, delay);
-        fastTimers.add(timer);
-      };
-      schedule(FAST_MAIL_INTERVAL_MS + Math.floor(index * FAST_MAIL_INTERVAL_MS / eligible.length));
-    });
-  }).catch((err) => console.warn("Could not configure fast mail sync:", err));
 
   if (!skipImmediateSync) {
     // Immediate sync
@@ -565,26 +561,16 @@ export function startBackgroundSync(accountIds: string[], skipImmediateSync = fa
  * Stop the background sync timer.
  */
 export function stopBackgroundSync(): void {
-  syncGeneration++;
-  for (const timer of fastTimers) clearTimeout(timer);
-  fastTimers.clear();
   pendingMailboxChanges.clear();
   recentDeltas.clear();
-  pollingAccounts = [];
+  if (backfillContinueTimer) {
+    clearTimeout(backfillContinueTimer);
+    backfillContinueTimer = null;
+  }
   if (syncTimer) {
     clearInterval(syncTimer);
     syncTimer = null;
   }
-}
-
-export async function getFastMailSync(accountId: string): Promise<boolean> {
-  const setting = await getSetting(`${FAST_MAIL_SETTING}:${accountId}`);
-  return (setting ?? await getSetting(FAST_MAIL_SETTING)) === "true";
-}
-
-export async function setFastMailSync(accountId: string, enabled: boolean): Promise<void> {
-  await setSetting(`${FAST_MAIL_SETTING}:${accountId}`, String(enabled));
-  if (pollingAccounts.length) startBackgroundSync(pollingAccounts, true);
 }
 
 /**

@@ -50,6 +50,36 @@ export async function hideRecipientSuggestion(email: string): Promise<void> {
 }
 
 /**
+ * Backfill contacts from everyone who has emailed the user in `messages`,
+ * skipping the user's own account emails and any previously deleted contacts.
+ */
+export async function syncContactsFromMessages(): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `INSERT OR IGNORE INTO contacts (id, email, display_name, frequency, last_contacted_at)
+     SELECT
+       lower(hex(randomblob(16))),
+       LOWER(TRIM(from_address)) AS email,
+       NULLIF(TRIM(MAX(CASE WHEN from_name IS NOT NULL AND TRIM(from_name) != '' THEN from_name END)), '') AS display_name,
+       COUNT(*) AS frequency,
+       CASE WHEN MAX(date) > 1000000000000 THEN MAX(date) / 1000 ELSE MAX(date) END AS last_contacted_at
+     FROM messages
+     WHERE from_address IS NOT NULL
+       AND TRIM(from_address) != ''
+       AND INSTR(from_address, '@') > 0
+       AND NOT EXISTS (
+         SELECT 1 FROM accounts a
+         WHERE LOWER(TRIM(a.email)) = LOWER(TRIM(messages.from_address))
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM hidden_recipient_suggestions h
+         WHERE h.email = LOWER(TRIM(messages.from_address)) COLLATE NOCASE
+       )
+     GROUP BY LOWER(TRIM(from_address))`,
+  );
+}
+
+/**
  * Get all contacts, ordered by frequency descending.
  */
 export async function getAllContacts(
@@ -96,7 +126,13 @@ export async function deleteContact(id: string): Promise<void> {
   );
   await db.execute("DELETE FROM contacts WHERE id = $1", [id]);
   const email = existing[0]?.email;
-  if (email) await refreshContactNameTokens(email, null);
+  if (email) {
+    await db.execute(
+      "INSERT OR IGNORE INTO hidden_recipient_suggestions (email) VALUES ($1)",
+      [normalizeEmail(email)],
+    );
+    await refreshContactNameTokens(email, null);
+  }
 }
 
 /**

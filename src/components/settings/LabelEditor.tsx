@@ -67,9 +67,9 @@ export function LabelEditor() {
   return (
     <div className="space-y-3">
       {error && (
-        <div className="flex items-center gap-2 px-3 py-2 bg-danger/10 text-danger text-xs rounded-md">
-          <span className="flex-1">{error}</span>
-          <button onClick={() => setError(null)} className="shrink-0">
+        <div className="flex items-start gap-2 px-3 py-2 bg-danger/10 text-danger text-xs rounded-md">
+          <span className="flex-1 min-w-0 break-words whitespace-pre-wrap">{error}</span>
+          <button onClick={() => setError(null)} className="shrink-0 mt-0.5">
             <X size={12} />
           </button>
         </div>

@@ -45,17 +45,22 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
     const rect = menu.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const rootStyle = getComputedStyle(document.documentElement);
+    const safeTop = parseFloat(rootStyle.getPropertyValue("--safe-area-inset-top")) || 0;
+    const safeBottom = parseFloat(rootStyle.getPropertyValue("--safe-area-inset-bottom")) || 0;
+    const minTop = Math.max(8, safeTop + 8);
+    const maxBottom = vh - Math.max(16, safeBottom + 8);
 
     let x = Math.min(position.x, vw - 16);
-    let y = Math.min(position.y, vh - 16);
+    let y = Math.min(position.y, maxBottom);
 
     if (x + rect.width > vw - 16) x = vw - rect.width - 16;
-    if (y + rect.height > vh - 16) y = vh - rect.height - 16;
+    if (y + rect.height > maxBottom) y = maxBottom - rect.height;
     if (x < 8) x = 8;
-    if (y < 8) y = 8;
+    if (y < minTop) y = minTop;
 
     setAdjustedPosition({ x, y });
-  }, [position]);
+  }, [position, items.length]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -188,7 +193,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
       <div
         ref={menuRef}
         role="menu"
-        className="fixed z-[100] bg-bg-primary border border-border-primary rounded-md shadow-lg py-1 min-w-[200px]"
+        className="fixed z-[100] bg-bg-primary border border-border-primary rounded-md shadow-lg py-0.5 sm:py-1 min-w-[200px] max-h-[calc(100dvh-var(--safe-area-inset-top,0px)-var(--safe-area-inset-bottom,0px)-16px)] overflow-y-auto select-none [-webkit-touch-callout:none]"
         style={{ left: adjustedPosition.x, top: adjustedPosition.y }}
       >
         {items.map((item, index) => {
@@ -197,7 +202,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
               <div
                 key={item.id}
                 role="separator"
-                className="my-1 border-t border-border-secondary"
+                className="my-0.5 sm:my-1 border-t border-border-secondary"
               />
             );
           }
@@ -219,7 +224,7 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
                 disabled={item.disabled}
                 onClick={() => handleItemClick(item)}
                 onMouseEnter={() => handleMouseEnter(index, item)}
-                className={`flex items-center gap-2 w-full px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs text-left transition-colors ${
+                className={`flex items-center gap-2 w-full px-3 py-1.5 text-sm leading-tight sm:text-xs text-left transition-colors ${
                   item.disabled
                     ? "text-text-tertiary cursor-default"
                     : item.danger
@@ -290,6 +295,11 @@ function Submenu({
     const submenuRect = submenu.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const rootStyle = getComputedStyle(document.documentElement);
+    const safeTop = parseFloat(rootStyle.getPropertyValue("--safe-area-inset-top")) || 0;
+    const safeBottom = parseFloat(rootStyle.getPropertyValue("--safe-area-inset-bottom")) || 0;
+    const minTop = Math.max(8, safeTop + 8);
+    const maxBottom = vh - Math.max(16, safeBottom + 8);
 
     // Prefer right side, fall back to left
     let left = anchorRect.right;
@@ -303,20 +313,20 @@ function Submenu({
 
     // Align top with anchor, clamp to viewport
     let top = anchorRect.top;
-    if (top + submenuRect.height > vh - 16) {
-      top = vh - submenuRect.height - 16;
+    if (top + submenuRect.height > maxBottom) {
+      top = maxBottom - submenuRect.height;
     }
-    if (top < 8) top = 8;
+    if (top < minTop) top = minTop;
 
     setPosition({ left, top });
-  }, [anchorRect]);
+  }, [anchorRect, items.length]);
 
   return (
     <div
       ref={submenuRef}
       role="menu"
       data-submenu-portal
-      className="fixed z-[101] bg-bg-primary border border-border-primary rounded-md shadow-lg py-1 min-w-[180px]"
+      className="fixed z-[101] bg-bg-primary border border-border-primary rounded-md shadow-lg py-0.5 sm:py-1 min-w-[180px] max-h-[calc(100dvh-var(--safe-area-inset-top,0px)-var(--safe-area-inset-bottom,0px)-16px)] overflow-y-auto select-none [-webkit-touch-callout:none]"
       style={{ left: position.left, top: position.top }}
       onMouseEnter={onMouseEnter}
     >
@@ -335,7 +345,7 @@ function Submenu({
                 onClose();
               }
             }}
-            className={`flex items-center gap-2 w-full px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs text-left transition-colors ${
+            className={`flex items-center gap-2 w-full px-3 py-1.5 text-sm leading-tight sm:text-xs text-left transition-colors ${
               item.disabled
                 ? "text-text-tertiary cursor-default"
                 : "text-text-primary hover:bg-bg-hover"

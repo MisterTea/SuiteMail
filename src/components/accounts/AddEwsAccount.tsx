@@ -135,7 +135,7 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
         </p>
 
         {error && (
-          <div className="p-3 bg-danger/10 border border-danger/30 rounded text-xs text-text-primary" role="alert">
+          <div className="p-3 bg-danger/10 border border-danger/30 rounded text-xs text-text-primary break-words whitespace-pre-wrap" role="alert">
             {error}
           </div>
         )}

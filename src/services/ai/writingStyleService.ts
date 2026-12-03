@@ -10,6 +10,7 @@ import { getRecentSentMessages, type DbMessage } from "@/services/db/messages";
 import { getAccount } from "@/services/db/accounts";
 import { getMailboxAiBoolean } from "./mailboxAiSettings";
 import { WRITING_STYLE_ANALYSIS_PROMPT, AUTO_DRAFT_REPLY_PROMPT } from "./prompts";
+import { composeHtml } from "./composeHtml";
 
 async function callAi(systemPrompt: string, userContent: string): Promise<string> {
   try {
@@ -108,7 +109,7 @@ export async function generateAutoDraft(
 
   // Check cache
   const cached = await getAiCache(accountId, threadId, cacheType);
-  if (cached) return cached;
+  if (cached) return composeHtml(cached);
 
   // Get writing style profile (lazy creation)
   const styleProfile = await getOrCreateStyleProfile(accountId);
@@ -129,7 +130,7 @@ export async function generateAutoDraft(
 
   // Cache the result
   await setAiCache(accountId, threadId, cacheType, draft);
-  return draft;
+  return composeHtml(draft);
 }
 
 /**

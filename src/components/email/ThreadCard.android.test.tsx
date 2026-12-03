@@ -133,13 +133,29 @@ describe("Android conversation gestures",()=>{
     expect(state.star).toHaveBeenCalledWith("a", "t", [], false);
     expect(screen.queryByText("Unstar")).not.toBeInTheDocument();
   });
-  it("long press selects without opening the conversation",()=>{
-    const open=vi.fn();render(<ThreadCard thread={thread} isSelected={false} onClick={open}/>);
+  it("long press opens the context menu without multi-selecting or opening the conversation",()=>{
+    const open=vi.fn();
+    const onContextMenu=vi.fn();
+    render(<ThreadCard thread={thread} isSelected={false} onClick={open} onContextMenu={onContextMenu}/>);
     const card=screen.getByRole("button",{name:/Unread email from/});
+    expect(card.className).toContain("select-none");
+    expect(card.className).toContain("[-webkit-touch-callout:none]");
     fireEvent.touchStart(card,{touches:[{clientX:200,clientY:200}]});
     act(()=>vi.advanceTimersByTime(510));
-    fireEvent.touchEnd(card);fireEvent.click(card);
-    expect(state.select).toHaveBeenCalledWith("t");expect(open).not.toHaveBeenCalled();
+    expect(state.select).not.toHaveBeenCalled();
+    fireEvent.contextMenu(card);
+    fireEvent.touchEnd(card);
+    fireEvent.click(card);
+    expect(onContextMenu).toHaveBeenCalledWith(expect.anything(), "t");
+    expect(state.select).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+  it("selects the conversation only when tapping the avatar checkbox on the left",()=>{
+    const open=vi.fn();
+    render(<ThreadCard thread={thread} isSelected={false} onClick={open}/>);
+    fireEvent.click(screen.getByRole("checkbox",{name:"Select conversation"}));
+    expect(state.select).toHaveBeenCalledWith("t");
+    expect(open).not.toHaveBeenCalled();
   });
   it("announces the Star toggle state separately from opening mail",()=>{
     const open=vi.fn();render(<ThreadCard thread={{...thread,isStarred:true}} isSelected={false} onClick={open}/>);

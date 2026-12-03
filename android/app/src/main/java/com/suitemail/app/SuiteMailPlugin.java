@@ -214,8 +214,9 @@ public class SuiteMailPlugin extends Plugin {
                     return;
                 }
                 if (command.equals("summarize_mail")) {
+                    String body = args.optString("body");
                     MailSummarizer.Summary summary = MailSummarizer.summarize(
-                        getContext(), args.optString("subject"), args.optString("body"),
+                        getContext(), args.optString("subject"), body, args.optString("modelBody", body),
                         args.optBoolean("useModel", true), args.optBoolean("preview", false));
                     JSObject value = new JSObject();
                     value.put("text", summary.text());

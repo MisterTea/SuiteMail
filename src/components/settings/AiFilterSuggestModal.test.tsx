@@ -107,6 +107,7 @@ describe("AiFilterSuggestModal", () => {
       expect(suggestFilterWithPiAgent).toHaveBeenCalledWith({
         prompt: "Archive emails from github notifications and mark as read",
         accountId: "test-acc-1",
+        signal: expect.any(AbortSignal),
         onProgress: expect.any(Function),
       });
     });
@@ -344,7 +345,7 @@ describe("AiFilterSuggestModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Generate Filter/i }));
     expect(await screen.findByDisplayValue("Revised")).toBeInTheDocument();
     expect(suggestFilterWithPiAgent).toHaveBeenLastCalledWith({
-      prompt: "Star new mail", accountId: "test-acc-1", onProgress: expect.any(Function),
+      prompt: "Star new mail", accountId: "test-acc-1", signal: expect.any(AbortSignal), onProgress: expect.any(Function),
     });
     finishOldPreview([]);
     await waitFor(() => expect(screen.getByDisplayValue("Revised")).toBeInTheDocument());
@@ -475,6 +476,37 @@ describe("AiFilterSuggestModal", () => {
     await screen.findByRole("alert");
     expect(screen.getByRole("button", { name: /Add Filter \(Highest Priority\)/ })).toBeDisabled();
     expect(screen.queryByText(/No existing emails match/)).not.toBeInTheDocument();
+  });
+
+  it("shows a progress popover with a Cancel button that aborts filter generation", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let capturedProgress: ((msg: string) => void) | undefined;
+    vi.mocked(suggestFilterWithPiAgent).mockImplementationOnce(({ signal, onProgress }) => {
+      capturedSignal = signal;
+      capturedProgress = onProgress;
+      return new Promise(() => {});
+    });
+
+    render(<AiFilterSuggestModal isOpen onClose={onClose} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Mark github ci emails as read" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Filter/i }));
+
+    const popover = await screen.findByRole("status", { name: "Generating filter" });
+    expect(popover).toHaveTextContent("Starting filter generation…");
+
+    capturedProgress?.("Step 2: Inspecting inbox with search_emails");
+    await waitFor(() => {
+      expect(popover).toHaveTextContent("Step 2: Inspecting inbox with search_emails");
+    });
+
+    const cancelBtn = popover.querySelector("button");
+    expect(cancelBtn).toHaveTextContent("Cancel");
+    fireEvent.click(cancelBtn!);
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(screen.queryByRole("status", { name: "Generating filter" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Mark github ci emails as read");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
 });

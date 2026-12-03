@@ -116,12 +116,34 @@ describe("labelStore", () => {
     expect(mockGetLabels).toHaveBeenCalledWith("acc1");
   });
 
+  it("should default label type to 'user' when Gmail createLabel omits type", async () => {
+    const mockClient = createMockGmailClient();
+    mockClient.createLabel.mockResolvedValue({
+      id: "Label_new",
+      name: "github ci",
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockGetGmailClient.mockResolvedValue(mockClient as any);
+    mockUpsertLabel.mockResolvedValue(undefined);
+    mockGetLabels.mockResolvedValue([]);
+
+    await useLabelStore.getState().createLabel("acc1", "github ci");
+
+    expect(mockUpsertLabel).toHaveBeenCalledWith({
+      id: "Label_new",
+      accountId: "acc1",
+      name: "github ci",
+      type: "user",
+      colorBg: null,
+      colorFg: null,
+    });
+  });
+
   it("should update a label via Gmail API and update DB", async () => {
     const mockClient = createMockGmailClient();
     mockClient.updateLabel.mockResolvedValue({
       id: "Label_1",
       name: "Renamed",
-      type: "user",
       color: { backgroundColor: "#16a765", textColor: "#ffffff" },
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -138,7 +160,14 @@ describe("labelStore", () => {
       name: "Renamed",
       color: { textColor: "#ffffff", backgroundColor: "#16a765" },
     });
-    expect(mockUpsertLabel).toHaveBeenCalled();
+    expect(mockUpsertLabel).toHaveBeenCalledWith({
+      id: "Label_1",
+      accountId: "acc1",
+      name: "Renamed",
+      type: "user",
+      colorBg: "#16a765",
+      colorFg: "#ffffff",
+    });
   });
 
   it("should delete a label via Gmail API and DB", async () => {

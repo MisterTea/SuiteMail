@@ -231,6 +231,7 @@ body {
 .no-select {
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* Glass utility classes */
@@ -700,6 +701,10 @@ body {
   .native-phone button[data-compact-toggle] {
     min-height: 38px;
     min-width: 38px;
+  }
+  .native-phone [role="menu"] button[role="menuitem"] {
+    min-height: 0;
+    min-width: 0;
   }
   .native-phone input:not([type="checkbox"]):not([type="radio"]),
   .native-phone textarea,

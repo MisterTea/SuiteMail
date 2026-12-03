@@ -46,7 +46,7 @@ export async function upsertLabel(label: {
       label.id,
       label.accountId,
       label.name,
-      label.type,
+      label.type || "user",
       label.colorBg ?? null,
       label.colorFg ?? null,
       label.imapFolderPath ?? null,

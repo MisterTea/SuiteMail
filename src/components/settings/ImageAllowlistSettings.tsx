@@ -14,9 +14,10 @@ interface ImageAllowlistSettingsProps {
   accounts?: Account[];
   activeAccountId?: string | null;
   hideHeading?: boolean;
+  hideAddForm?: boolean;
 }
 
-export function ImageAllowlistSettings({ accountId, accounts = [], activeAccountId = null, hideHeading = false }: ImageAllowlistSettingsProps) {
+export function ImageAllowlistSettings({ accountId, accounts = [], activeAccountId = null, hideHeading = false, hideAddForm = false }: ImageAllowlistSettingsProps) {
   const mailAccounts = accounts.filter((account) => account.provider !== "caldav");
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const resolvedAccountId = accountId ?? mailAccounts.find(({ id }) => id === (selectedAccountId ?? activeAccountId))?.id ?? mailAccounts[0]?.id ?? null;
@@ -37,12 +38,55 @@ export function ImageAllowlistSettings({ accountId, accounts = [], activeAccount
           </select>
         </label>
       )}
-      <TrustedSenders key={resolvedAccountId} accountId={resolvedAccountId} />
+      <TrustedSenders key={resolvedAccountId} accountId={resolvedAccountId} hideAddForm={hideAddForm} />
     </div>
   );
 }
 
-function TrustedSenders({ accountId }: { accountId: string }) {
+export function AddTrustedSenderForm({ accountId }: { accountId: string }) {
+  const [email, setEmail] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleAdd(address: string) {
+    setSaving(true);
+    setError("");
+    try {
+      await addToAllowlist(accountId, address);
+      setEmail("");
+    } catch {
+      setError("Couldn’t update trusted image senders.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 text-sm">
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!saving && email.trim()) void handleAdd(email);
+        }}
+      >
+        <input
+          type="email"
+          required
+          aria-label="Trusted sender email address"
+          placeholder="name@example.com"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          className="min-w-0 flex-1 rounded-md border border-border-primary bg-bg-tertiary p-2"
+        />
+        <Button type="submit" disabled={saving || !email.trim()}>Add sender</Button>
+      </form>
+      {error && <p role="alert" className="text-danger">{error}</p>}
+    </div>
+  );
+}
+
+function TrustedSenders({ accountId, hideAddForm = false }: { accountId: string; hideAddForm?: boolean }) {
   const [entries, setEntries] = useState<AllowlistEntry[] | null>(null);
   const [search, setSearch] = useState("");
   const [email, setEmail] = useState("");
@@ -126,24 +170,26 @@ function TrustedSenders({ accountId }: { accountId: string }) {
           ))}
         </ul>
       )}
-      <form
-        className="flex flex-wrap gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!saving && email.trim()) void updateSender(email, true);
-        }}
-      >
-        <input
-          type="email"
-          required
-          aria-label="Trusted sender email address"
-          placeholder="name@example.com"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-border-primary bg-bg-tertiary p-2"
-        />
-        <Button type="submit" disabled={saving || !email.trim()}>Add sender</Button>
-      </form>
+      {!hideAddForm && (
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!saving && email.trim()) void updateSender(email, true);
+          }}
+        >
+          <input
+            type="email"
+            required
+            aria-label="Trusted sender email address"
+            placeholder="name@example.com"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            className="min-w-0 flex-1 rounded-md border border-border-primary bg-bg-tertiary p-2"
+          />
+          <Button type="submit" disabled={saving || !email.trim()}>Add sender</Button>
+        </form>
+      )}
       {error && <p role="alert" className="text-danger">{error}</p>}
     </>
   );

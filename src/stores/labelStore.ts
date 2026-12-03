@@ -98,7 +98,7 @@ export const useLabelStore = create<LabelState>((set, get) => ({
       id: gmailLabel.id,
       accountId,
       name: gmailLabel.name,
-      type: gmailLabel.type,
+      type: gmailLabel.type ?? "user",
       colorBg: gmailLabel.color?.backgroundColor ?? null,
       colorFg: gmailLabel.color?.textColor ?? null,
     });
@@ -124,13 +124,14 @@ export const useLabelStore = create<LabelState>((set, get) => ({
       await get().loadLabels(accountId);
       return;
     }
+    const current = get().labels.find((label) => label.id === labelId);
     const client = await getGmailClient(accountId);
     const gmailLabel = await client.updateLabel(labelId, updates);
     await upsertLabel({
       id: gmailLabel.id,
       accountId,
       name: gmailLabel.name,
-      type: gmailLabel.type,
+      type: gmailLabel.type ?? current?.type ?? "user",
       colorBg: gmailLabel.color?.backgroundColor ?? null,
       colorFg: gmailLabel.color?.textColor ?? null,
     });

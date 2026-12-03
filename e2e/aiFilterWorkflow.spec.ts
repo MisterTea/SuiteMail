@@ -83,7 +83,7 @@ for (const width of android ? [undefined] : [320, 1024]) {
     if (android) await folders.click();
     await mailbox.click();
     await expect(page.getByRole("heading", { name: "Mailbox settings", exact: true })).toBeVisible();
-    await expect(categories.getByRole("button")).toHaveText(["General", "Notifications", "Composing", "Mail Rules", "People", "AI"]);
+    await expect(categories.getByRole("button")).toHaveText(["General", "Notifications", "Composing", "Labels", "Mail Rules", "People", "AI"]);
     await categories.getByRole("button", { name: "Mail Rules" }).click();
     await expect(page.getByRole("heading", { name: "Mail Rules", exact: true })).toBeVisible();
 

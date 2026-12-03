@@ -1028,28 +1028,25 @@ export function Composer() {
         )}
 
         {/* Editor toolbar */}
-        {!isIOS() && <div className="px-4 py-1 border-b border-border-secondary">
-          <Button type="button" disabled={!editor} aria-haspopup="dialog" aria-expanded={showMeetingTimes}
-            className="min-h-[40px] sm:min-h-0" onClick={() => setShowMeetingTimes(true)}>
-            Suggest meeting times
-          </Button>
-        </div>}
         {(!androidMobile || showFormatting) && <EditorToolbar
           editor={editor}
+          onSuggestMeetingTimes={isIOS() ? undefined : () => setShowMeetingTimes(true)}
+          meetingTimesOpen={showMeetingTimes}
           onToggleAiAssist={() => setShowAiAssist(!showAiAssist)}
           aiAssistOpen={showAiAssist}
         />}
 
         {/* AI Assist Panel */}
-        {showAiAssist && (
+        {isOpen && showAiAssist && (
           <AiAssistPanel
             editor={editor}
             isReplyMode={mode === "reply" || mode === "replyAll"}
+            accountId={activeAccountId}
           />
         )}
 
         {/* Editor */}
-        <div className={androidMobile ? "relative flex-1 min-h-[160px]" : "relative flex-1 max-sm:min-h-[160px] overflow-y-auto overscroll-contain touch-pan-y -webkit-overflow-scrolling-touch scroll-smooth"}>
+        <div className={androidMobile ? "relative flex min-h-[160px] grow flex-col" : "relative flex-1 max-sm:min-h-[160px] overflow-y-auto overscroll-contain touch-pan-y -webkit-overflow-scrolling-touch scroll-smooth"}>
           {snippetSuggestions.length > 0 && (
             <SnippetSuggestionPopup
               suggestions={snippetSuggestions}
@@ -1058,7 +1055,7 @@ export function Composer() {
               onClose={() => setSnippetSuggestions([])}
             />
           )}
-          <EditorContent editor={editor} />
+          <EditorContent editor={editor} className={androidMobile ? "flex grow flex-col [&>.tiptap]:grow" : undefined} />
           <ContractEditor />
           {/* Collapsible Quoted Context for replies/forwards */}
           {quotedHtml && (
