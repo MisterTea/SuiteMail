@@ -230,6 +230,15 @@ public class SuiteMailPlugin extends Plugin {
                     call.resolve(result);
                     return;
                 }
+                if (command.equals("mediapipe_model_status") || command.equals("mediapipe_model_download")) {
+                    String status = command.equals("mediapipe_model_download")
+                        ? MailSummaryModelWorker.requestDownload(getContext())
+                        : MailSummaryModelWorker.status(getContext());
+                    JSObject result = new JSObject();
+                    result.put("value", status);
+                    call.resolve(result);
+                    return;
+                }
                 if (command.equals("proton_available")) {
                     JSObject result = new JSObject();
                     result.put("value", !Logger.shouldLog() && ProtonBridge.isAvailable());

@@ -181,6 +181,38 @@ describe("SettingsPage AI sections", () => {
     expect(await screen.findByText("Apple Intelligence is ready.")).toBeInTheDocument();
   });
 
+  it("shows the Android MediaPipe model and tracks a manually requested download", async () => {
+    mocks.platform = "android";
+    mocks.tab = "ai";
+    let modelStatus = "missing";
+    vi.mocked(platformInvoke).mockImplementation(async (command) => {
+      if (command === "mediapipe_model_download") modelStatus = "waiting_for_wifi";
+      return modelStatus as never;
+    });
+    render(<SettingsPage />);
+
+    expect(screen.getByRole("heading", { name: "MediaPipe" })).toBeInTheDocument();
+    await screen.findByText("Model not downloaded.");
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Download MediaPipe model" })); });
+      expect(platformInvoke).toHaveBeenCalledWith("mediapipe_model_download");
+      expect(screen.getByText("Waiting for unmetered Wi-Fi.")).toBeInTheDocument();
+
+      modelStatus = "downloading";
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(screen.getByText("Downloading the MediaPipe model…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download MediaPipe model" })).toBeDisabled();
+
+      modelStatus = "ready";
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(screen.getByText("Model installed and ready to use.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Download MediaPipe model" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["ios", "android", "web"])("enables mailbox AI by default on %s and honors a mailbox override", async (platform) => {
     mocks.platform = platform;
     mocks.tab = "mailbox-ai";

@@ -8,6 +8,8 @@ import androidx.annotation.NonNull;
 import androidx.work.BackoffPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.Operation;
+import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
@@ -47,13 +49,38 @@ public class MailSummaryModelWorker extends Worker {
 
     static void schedule(Context context) {
         if (availableModel(context) != null) return;
+        enqueueDownload(context);
+    }
+
+    static String requestDownload(Context context) throws Exception {
+        if (availableModel(context) == null) {
+            enqueueDownload(context).getResult().get(10, TimeUnit.SECONDS);
+        }
+        return status(context);
+    }
+
+    static String status(Context context) throws Exception {
+        if (availableModel(context) != null) return "ready";
+        var work = WorkManager.getInstance(context).getWorkInfosForUniqueWork(WORK_NAME)
+            .get(10, TimeUnit.SECONDS);
+        if (availableModel(context) != null) return "ready";
+        for (WorkInfo download : work) {
+            if (download.getState() == WorkInfo.State.RUNNING) return "downloading";
+            if (download.getState() == WorkInfo.State.ENQUEUED) {
+                return ModelDownloadNetwork.activeWifi(context) == null ? "waiting_for_wifi" : "queued";
+            }
+        }
+        return "missing";
+    }
+
+    private static Operation enqueueDownload(Context context) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(MailSummaryModelWorker.class)
             .setConstraints(ModelDownloadNetwork.constraints()
                 .setRequiresStorageNotLow(true)
                 .build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request);
+        return WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request);
     }
 
     @NonNull @Override public Result doWork() {

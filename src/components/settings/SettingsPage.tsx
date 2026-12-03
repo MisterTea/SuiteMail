@@ -18,6 +18,7 @@ import {
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "@/services/ai/androidHostAi";
 import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
+import { MediaPipeSettings } from "./MediaPipeSettings";
 import { AppleIntelligenceSettings } from "./AppleIntelligenceSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
 import { MobileGmailPushSettings } from "./MobileGmailPushSettings";
@@ -943,6 +944,11 @@ export function SettingsPage() {
 
               {activeTab === "ai" && !ios && (
                 <>
+                  {android && (
+                    <Section title="MediaPipe">
+                      <MediaPipeSettings />
+                    </Section>
+                  )}
                   <Section title="Provider">
                     <p className="text-xs text-text-tertiary mb-3">
                       Choose which AI provider to use for summarization, compose assistance, and smart categorization.
