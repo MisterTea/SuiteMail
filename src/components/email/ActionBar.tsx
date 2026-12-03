@@ -7,7 +7,7 @@ import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { navigateToLabel } from "@/router/navigate";
 import { useUIStore } from "@/stores/uiStore";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, removeThreadAndAdvance } from "@/services/emailActions";
-import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
+import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
 import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
 import { getGmailClient } from "@/services/gmail/tokenManager";
@@ -60,6 +60,8 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     (s) => s.accounts.find((a) => a.id === activeAccountId)?.email ?? null,
   );
   const activeLabel = useActiveLabel();
+  const isGmail = useAccountStore((s) => s.accounts.find((a) => a.id === activeAccountId)?.provider === "gmail_api");
+  const canDelete = activeLabel !== "trash" || !isGmail;
   const [showSnooze, setShowSnooze] = useState(false);
   const [showFollowUp, setShowFollowUp] = useState(false);
   const [hasFollowUp, setHasFollowUp] = useState(false);
@@ -140,12 +142,11 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   };
 
   const handleDelete = async () => {
-    if (!activeAccountId) return;
+    if (!activeAccountId || !canDelete) return;
     const isTrashView = activeLabel === "trash";
     const isDraftsView = activeLabel === "drafts";
     if (isTrashView) {
       await permanentDeleteThread(activeAccountId, thread.id, []);
-      await deleteThreadFromDb(activeAccountId, thread.id);
     } else if (isDraftsView) {
       removeThread(thread.id);
       try {
@@ -336,11 +337,11 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   return (
     <>
       {androidMobile && (
-        <div data-testid="android-message-actions" className="grid grid-cols-5 shrink-0 border-b border-border-primary bg-bg-primary px-1 py-1">
+        <div data-testid="android-message-actions" className={`grid ${canDelete ? "grid-cols-5" : "grid-cols-4"} shrink-0 border-b border-border-primary bg-bg-primary px-1 py-1`}>
           {[
             {label:"Back", title:"Back to list", icon:ArrowLeft, action:()=>navigateToLabel(activeLabel)},
             {label:"Archive", title:"Archive (e)", icon:Archive, action:handleArchive},
-            {label:activeLabel === "trash" ? "Delete forever" : "Trash", title:activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)", icon:Trash2, action:()=>activeLabel === "trash" ? setConfirmDelete(true) : handleDelete()},
+            ...(canDelete ? [{label:activeLabel === "trash" ? "Delete forever" : "Trash", title:activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)", icon:Trash2, action:()=>activeLabel === "trash" ? setConfirmDelete(true) : handleDelete()}] : []),
             {label:thread.isStarred ? "Starred" : "Star", title:thread.isStarred ? "Unstar (s)" : "Star (s)", icon:Star, action:handleToggleStar},
             {label:"More", title:"More message actions", icon:MoreHorizontal, action:()=>setShowMore(true)},
           ].map(({label,title,icon:Icon,action}) => (
@@ -516,15 +517,17 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           aria-label="Archive (e)"
           className="hover:text-accent hover:bg-accent/10 active:bg-accent/20 active:text-accent active:scale-90 active:translate-y-0.5 w-12 h-12 min-w-[48px] min-h-[48px] sm:w-auto sm:h-auto sm:min-w-0 sm:min-h-0 transition-all duration-150 touch-manipulation shrink-0 rounded-lg sm:rounded-md"
         />
-        <Button
-          variant="secondary"
-          iconOnly
-          icon={<Trash2 size={16} />}
-          onClick={handleDelete}
-          title={activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)"}
-          aria-label={activeLabel === "trash" ? "Delete permanently" : "Delete"}
-          className="hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:bg-red-500/25 active:text-red-600 dark:active:text-red-400 active:scale-90 active:ring-2 active:ring-red-500/30 w-12 h-12 min-w-[48px] min-h-[48px] sm:w-auto sm:h-auto sm:min-w-0 sm:min-h-0 transition-all duration-150 touch-manipulation shrink-0"
-        />
+        {canDelete && (
+          <Button
+            variant="secondary"
+            iconOnly
+            icon={<Trash2 size={16} />}
+            onClick={handleDelete}
+            title={activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)"}
+            aria-label={activeLabel === "trash" ? "Delete permanently" : "Delete"}
+            className="hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:bg-red-500/25 active:text-red-600 dark:active:text-red-400 active:scale-90 active:ring-2 active:ring-red-500/30 w-12 h-12 min-w-[48px] min-h-[48px] sm:w-auto sm:h-auto sm:min-w-0 sm:min-h-0 transition-all duration-150 touch-manipulation shrink-0"
+          />
+        )}
         <Button
           variant="secondary"
           iconOnly
@@ -687,7 +690,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       </div>
       </>)}
 
-      <ConfirmDialog isOpen={confirmDelete} onClose={()=>setConfirmDelete(false)} onConfirm={()=>{setConfirmDelete(false);handleDelete();}} title="Delete permanently?" message="This conversation will be deleted permanently. This cannot be undone." confirmLabel="Delete permanently" danger />
+      <ConfirmDialog isOpen={canDelete && confirmDelete} onClose={()=>setConfirmDelete(false)} onConfirm={()=>{setConfirmDelete(false);handleDelete();}} title="Delete permanently?" message="This conversation will be deleted permanently. This cannot be undone." confirmLabel="Delete permanently" danger />
       <SnoozeDialog
         isOpen={showSnooze}
         onSnooze={handleSnooze}

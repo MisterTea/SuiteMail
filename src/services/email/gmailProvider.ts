@@ -1,3 +1,4 @@
+import { GMAIL_PERMANENT_DELETE_UNAVAILABLE } from "./types";
 import type { EmailProvider, EmailFolder, SyncResult } from "./types";
 import type { GmailClient } from "../gmail/client";
 import { parseGmailMessage, type ParsedMessage } from "../gmail/messageParser";
@@ -152,11 +153,8 @@ export class GmailApiProvider implements EmailProvider {
     await this.client.modifyThread(threadId, ["TRASH"], ["INBOX"]);
   }
 
-  async permanentDelete(
-    threadId: string,
-    _messageIds: string[],
-  ): Promise<void> {
-    await this.client.deleteThread(threadId);
+  async permanentDelete(_threadId: string, _messageIds: string[]): Promise<void> {
+    throw new Error(GMAIL_PERMANENT_DELETE_UNAVAILABLE);
   }
 
   async markRead(

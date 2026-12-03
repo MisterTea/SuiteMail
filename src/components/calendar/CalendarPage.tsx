@@ -150,7 +150,7 @@ export function CalendarPage() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const account = useAccountStore.getState().accounts.find((a) => a.id === activeAccountId);
-      if (account?.provider === "gmail_api" && (message.includes("403") || message.includes("insufficient"))) {
+      if (account?.provider === "gmail_api" && (/\b40[13]\b|insufficient|reconnect this google account/i.test(message))) {
         if (reauthDoneRef.current) {
           reauthDoneRef.current = false;
           setCalendarError(

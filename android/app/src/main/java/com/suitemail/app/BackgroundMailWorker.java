@@ -23,7 +23,6 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /** Runs with an application Context only: no Activity, WebView, password, or refresh token. */
 public class BackgroundMailWorker extends Worker {
@@ -63,10 +62,10 @@ public class BackgroundMailWorker extends Worker {
         // Debug builds only: lets an emulator test run against a local Gmail stand-in.
         if(debuggable() && prefs.contains(DEBUG_ACCESS_TOKEN)){token=prefs.getString(DEBUG_ACCESS_TOKEN,"");return;}
         AuthorizationRequest request=AuthorizationRequest.builder().setAccount(new Account(email,"com.google"))
-            .setRequestedScopes(GoogleAccountsPlugin.SCOPES.stream().map(Scope::new).collect(Collectors.toList())).build();
+            .setRequestedScopes(Collections.singletonList(new Scope(GoogleAccountsPlugin.MAIL_SCOPE))).build();
         AuthorizationResult result=Tasks.await(Identity.getAuthorizationClient(context).authorize(request),30,TimeUnit.SECONDS);
         // Never launch a resolution/consent UI from background work.
-        if(result.hasResolution() || result.getAccessToken()==null || !result.getGrantedScopes().contains(GoogleAccountsPlugin.SCOPES.get(0)))throw new Reconnect();
+        if(result.hasResolution() || result.getAccessToken()==null || !result.getGrantedScopes().contains(GoogleAccountsPlugin.MAIL_SCOPE))throw new Reconnect();
         token=result.getAccessToken();
     }
     private JSONObject request(String resource,int cost) throws Exception {return request(resource,cost,false);}

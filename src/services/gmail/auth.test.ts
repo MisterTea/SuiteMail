@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { startOAuthFlow } from "./auth";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { refreshAccessToken, startOAuthFlow } from "./auth";
 import * as platform from "@/platform";
 
 vi.mock("@/platform", () => ({
@@ -7,9 +7,24 @@ vi.mock("@/platform", () => ({
   platformOpenUrl: vi.fn(),
 }));
 
+const baseScopes = [
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/userinfo.email",
+  "https://www.googleapis.com/auth/userinfo.profile",
+];
+const legacyCalendarList = "https://www.googleapis.com/auth/calendar.readonly";
+const narrowCalendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+
 describe("startOAuthFlow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_LIST_SCOPE", "0");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("throws when client ID is undefined or empty string", async () => {
@@ -24,7 +39,12 @@ describe("startOAuthFlow", () => {
     );
   });
 
-  it("succeeds with desktop OAuth (no client secret) using PKCE and loopback redirect URI", async () => {
+  it.each([
+    { review: "0", calendarList: legacyCalendarList },
+    { review: "1", calendarList: narrowCalendarList },
+  ])("requests the exact desktop OAuth scopes with review flag $review", async ({ review, calendarList }) => {
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_LIST_SCOPE", review);
+    const expectedScopes = [...baseScopes, calendarList];
     let capturedState: string | undefined;
 
     vi.mocked(platform.platformInvoke).mockImplementation(async (cmd: string, args: unknown) => {
@@ -54,7 +74,7 @@ describe("startOAuthFlow", () => {
             refresh_token: "mock-refresh-token",
             expires_in: 3600,
             token_type: "Bearer",
-            scope: "email profile",
+            scope: expectedScopes.join(" "),
           }),
         };
       }
@@ -89,9 +109,10 @@ describe("startOAuthFlow", () => {
     expect(openedUrl).toContain("code_challenge=");
     expect(openedUrl).toContain("code_challenge_method=S256");
     expect(openedUrl).toContain(`state=${capturedState}`);
+    expect(new URL(openedUrl).searchParams.get("scope")?.split(" ").sort()).toEqual(expectedScopes.sort());
   });
 
-  it("passes client secret when optionally provided", async () => {
+  it.each([true, false])("passes the client secret and accepts a complete grant only (%s)", async (complete) => {
     vi.mocked(platform.platformInvoke).mockImplementation(async (cmd: string, args: unknown) => {
       if (cmd === "start_oauth_server") {
         const payload = args as { port: number; state: string };
@@ -112,7 +133,7 @@ describe("startOAuthFlow", () => {
             access_token: "mock-token",
             expires_in: 3600,
             token_type: "Bearer",
-            scope: "email",
+            scope: (complete ? [...baseScopes, legacyCalendarList] : baseScopes).join(" "),
           }),
         };
       }
@@ -131,7 +152,19 @@ describe("startOAuthFlow", () => {
 
     vi.stubGlobal("fetch", mockFetch);
 
-    const result = await startOAuthFlow("desktop-client-id", "custom-secret");
-    expect(result.tokens.access_token).toBe("mock-token");
+    const result = startOAuthFlow("desktop-client-id", "custom-secret");
+    if (complete) {
+      await expect(result).resolves.toMatchObject({ tokens: { access_token: "mock-token" } });
+    } else {
+      await expect(result).rejects.toThrow("Allow the requested Gmail and Calendar access");
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("directs users to reconnect after Google invalidates a refresh grant", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }),
+    ));
+    await expect(refreshAccessToken("revoked", "desktop-client-id")).rejects.toThrow("Reconnect this Google account in Settings.");
   });
 });

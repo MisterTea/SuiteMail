@@ -14,7 +14,6 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * The only code that sends scheduled mail on Android. It runs from ScheduledSendWorker (WorkManager,
@@ -136,7 +135,7 @@ final class ScheduledSender {
         try {
             if (invalid != null) Tasks.await(Identity.getAuthorizationClient(context).clearToken(ClearTokenRequest.builder().setToken(invalid).build()), 20, TimeUnit.SECONDS);
             AuthorizationRequest request = AuthorizationRequest.builder().setAccount(new Account(email, "com.google"))
-                .setRequestedScopes(GoogleAccountsPlugin.SCOPES.stream().map(Scope::new).collect(Collectors.toList())).build();
+                .setRequestedScopes(Collections.singletonList(new Scope(GoogleAccountsPlugin.MAIL_SCOPE))).build();
             AuthorizationResult auth = Tasks.await(Identity.getAuthorizationClient(context).authorize(request), 30, TimeUnit.SECONDS);
             if (auth.hasResolution() || auth.getAccessToken() == null) throw new NotSent("Gmail needs to be reconnected", null);
             return auth.getAccessToken();

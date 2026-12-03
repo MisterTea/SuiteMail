@@ -2,6 +2,7 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { memo, useId, useMemo, useState, useRef, useEffect } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import type { Thread } from "@/stores/threadStore";
+import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
@@ -69,6 +70,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const toggleThreadSelection = useThreadStore((s) => s.toggleThreadSelection);
   const selectThreadRange = useThreadStore((s) => s.selectThreadRange);
   const activeLabel = useActiveLabel();
+  const isGmail = useAccountStore((s) => s.accounts.find((a) => a.id === thread.accountId)?.provider === "gmail_api");
+  const canSwipeToExit = activeLabel !== "trash" || !isGmail;
   const emailDensity = useUIStore((s) => s.emailDensity);
   const searchQuery = useThreadStore((s) => s.searchQuery);
   const isSpam = thread.labelIds.includes("SPAM");
@@ -323,7 +326,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
       swipeAxisRef.current = "horizontal";
     }
 
-    const offset = Math.max(-120, Math.min(120, diff));
+    const offset = Math.max(canSwipeToExit ? -120 : 0, Math.min(120, diff));
     touchOffsetRef.current = offset;
     setTouchOffset(offset);
   };
@@ -346,7 +349,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         }
       } else if (activeLabel === "trash") {
         try {
-          await permanentDeleteThread(thread.accountId, thread.id, []);
+          const result = await permanentDeleteThread(thread.accountId, thread.id, []);
+          if (!result.success) resetSwipe();
         } catch (err) {
           console.error("Failed to delete permanently on swipe:", err);
           resetSwipe();

@@ -4,16 +4,23 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const OAUTH_CALLBACK_PORT = 17248;
 
-const SCOPES = [
-  "https://www.googleapis.com/auth/gmail.readonly",
-  "https://www.googleapis.com/auth/gmail.modify",
-  "https://www.googleapis.com/auth/gmail.send",
-  "https://www.googleapis.com/auth/gmail.labels",
-  "https://www.googleapis.com/auth/userinfo.email",
-  "https://www.googleapis.com/auth/userinfo.profile",
-  "https://www.googleapis.com/auth/calendar.readonly",
-  "https://www.googleapis.com/auth/calendar.events",
-].join(" ");
+const MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+
+function getRequestedScopes() {
+  const calendarListScope = import.meta.env.VITE_GOOGLE_CALENDAR_LIST_SCOPE === "1"
+    ? "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+    : "https://www.googleapis.com/auth/calendar.readonly";
+  const required = [MAIL_SCOPE, calendarListScope, CALENDAR_EVENTS_SCOPE];
+  return {
+    required,
+    request: [
+      ...required,
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+    ].join(" "),
+  };
+}
 
 interface OAuthServerResult {
   code: string;
@@ -86,11 +93,12 @@ export async function startOAuthFlow(
 
   const redirectUri = `http://127.0.0.1:${OAUTH_CALLBACK_PORT}`;
 
+  const scopes = getRequestedScopes();
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: SCOPES,
+    scope: scopes.request,
     code_challenge: codeChallenge,
     code_challenge_method: "S256",
     access_type: "offline",
@@ -126,6 +134,11 @@ export async function startOAuthFlow(
     codeVerifier,
     clientSecret,
   );
+
+  const granted = new Set(tokens.scope?.split(/\s+/));
+  if (!scopes.required.every((scope) => granted.has(scope))) {
+    throw new Error("Allow the requested Gmail and Calendar access to connect this account.");
+  }
 
   // Fetch user info
   const userInfo = await fetchUserInfo(tokens.access_token);
@@ -186,6 +199,9 @@ export async function refreshAccessToken(
 
   if (!response.ok) {
     const error = await response.text();
+    if (response.status === 400 && /"error"\s*:\s*"invalid_grant"/.test(error)) {
+      throw new Error("Google authorization expired or was revoked. Reconnect this Google account in Settings.");
+    }
     throw new Error(`Token refresh failed: ${error}`);
   }
 

@@ -196,6 +196,8 @@ export async function reauthorizeAccount(
   if (isIOS()) {
     await iosNative.authorizeGoogle({ email: account.email });
     clients.set(accountId, iosClient(account));
+    const { removeProvider } = await import("../email/providerFactory");
+    removeProvider(accountId);
     return;
   }
 
@@ -230,4 +232,6 @@ export async function reauthorizeAccount(
     expiresAt,
   }, clientSecret);
   clients.set(accountId, client);
+  const { removeProvider } = await import("../email/providerFactory");
+  removeProvider(accountId);
 }

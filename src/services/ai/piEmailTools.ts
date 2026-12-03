@@ -973,11 +973,10 @@ export async function executePiEmailTool(
         } catch {
           // ignore
         }
-        if (permanent) {
-          await permanentDeleteThread(accountId, tid, messageIds);
-        } else {
-          await trashThread(accountId, tid, messageIds);
-        }
+        const result = permanent
+          ? await permanentDeleteThread(accountId, tid, messageIds)
+          : await trashThread(accountId, tid, messageIds);
+        if (!result.success) return { text: `Error: ${result.error ?? "Could not delete the conversation."}` };
       }
 
       return {

@@ -7,7 +7,7 @@ import { getActiveLabel } from "@/router/navigate";
 import { useComposerStore } from "@/stores/composerStore";
 import { useLabelStore } from "@/stores/labelStore";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, addThreadLabel, removeThreadLabel, removeThreadAndAdvance } from "@/services/emailActions";
-import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
+import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { getMessagesForThread } from "@/services/db/messages";
@@ -266,6 +266,7 @@ function ThreadMenu({
   }
 
   const isTrashView = activeLabel === "trash";
+  const canDelete = !isTrashView || accounts.find((a) => a.id === activeAccountId)?.provider !== "gmail_api";
   const isDraftsView = activeLabel === "drafts";
   const isSpamView = activeLabel === "spam";
 
@@ -340,10 +341,10 @@ function ThreadMenu({
   };
 
   const handleDelete = async () => {
+    if (!canDelete) return;
     for (const id of targetIds) {
       if (isTrashView) {
         await permanentDeleteThread(activeAccountId, id, []);
-        await deleteThreadFromDb(activeAccountId, id);
       } else if (isDraftsView) {
         useThreadStore.getState().removeThread(id);
         try {
@@ -511,14 +512,14 @@ function ThreadMenu({
       shortcut: "e",
       action: handleArchive,
     },
-    {
+    ...(canDelete ? [{
       id: "delete",
       label: isTrashView ? "Delete Permanently" : "Delete",
       icon: Trash2,
       shortcut: "#",
       danger: isTrashView,
       action: handleDelete,
-    },
+    }] : []),
     {
       id: "toggle-read",
       label: isRead ? "Mark as Unread" : "Mark as Read",

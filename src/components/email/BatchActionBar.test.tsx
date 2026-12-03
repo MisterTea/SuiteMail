@@ -53,6 +53,12 @@ describe("BatchActionBar", () => {
     expect(defaultProps.onDelete).toHaveBeenCalledTimes(1);
   });
 
+  it("omits the delete control when the selected conversations cannot be deleted", () => {
+    render(<BatchActionBar {...defaultProps} onDelete={undefined} />);
+    expect(screen.queryByRole("button", { name: "Delete selected" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archive selected" })).toBeInTheDocument();
+  });
+
   it("triggers Mark as read when some items are unread", () => {
     render(<BatchActionBar {...defaultProps} allRead={false} />);
     const markReadBtn = screen.getByTitle("Mark as read");

@@ -21,7 +21,7 @@ export interface BatchActionBarProps {
   allStarred?: boolean;
   isSpamView?: boolean;
   onArchive: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onMarkRead: (read: boolean) => void;
   onStar: (starred: boolean) => void;
   onMoveToFolder: () => void;
@@ -54,10 +54,10 @@ export const BatchActionBar = memo(function BatchActionBar({
         <button onClick={onSelectAll} className="px-2 text-sm text-accent" disabled={selectedCount === totalCount}>Select all</button>
         <button onClick={onClear} title="Clear selection" aria-label="Clear selection" className="px-2 text-sm text-text-secondary">Cancel</button>
       </div>
-      <div className="grid grid-cols-3 gap-1 border-t border-border-primary pt-1">
+      <div className={`grid ${onDelete ? "grid-cols-3" : "grid-cols-2"} gap-1 border-t border-border-primary pt-1`}>
         {[
           {label:"Archive",title:"Archive selected",icon:Archive,action:onArchive},
-          {label:"Trash",title:"Delete selected",icon:Trash2,action:onDelete},
+          ...(onDelete ? [{label:"Trash",title:"Delete selected",icon:Trash2,action:onDelete}] : []),
           {label:"More",title:"More selection actions",icon:MoreHorizontal,action:()=>setShowMore(true)},
         ].map(({label,title,icon:Icon,action})=><button key={title} title={title} aria-label={title} onClick={action} className="flex min-h-14 items-center justify-center gap-2 rounded-xl text-sm font-medium text-text-primary active:bg-accent/10"><Icon size={20}/>{label}</button>)}
       </div>
@@ -110,14 +110,16 @@ export const BatchActionBar = memo(function BatchActionBar({
           <Archive size={16} />
         </button>
 
-        <button
-          onClick={onDelete}
-          title="Delete selected"
-          aria-label="Delete selected"
-          className="shrink-0 min-w-[42px] min-h-[42px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-2 text-text-secondary hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:bg-red-500/25 active:text-red-600 dark:active:text-red-400 active:scale-90 active:ring-2 active:ring-red-500/30 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 cursor-pointer touch-manipulation"
-        >
-          <Trash2 size={16} />
-        </button>
+        {onDelete && (
+          <button
+            onClick={onDelete}
+            title="Delete selected"
+            aria-label="Delete selected"
+            className="shrink-0 min-w-[42px] min-h-[42px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-2 text-text-secondary hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:bg-red-500/25 active:text-red-600 dark:active:text-red-400 active:scale-90 active:ring-2 active:ring-red-500/30 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 cursor-pointer touch-manipulation"
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
 
         <button
           onClick={() => onMarkRead(!allRead)}

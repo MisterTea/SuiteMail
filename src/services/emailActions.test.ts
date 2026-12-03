@@ -20,6 +20,10 @@ vi.mock("@/services/email/providerFactory", () => ({
   getEmailProvider: vi.fn(),
 }));
 
+vi.mock("@/services/db/accounts", () => ({
+  getAccount: vi.fn(),
+}));
+
 vi.mock("@/services/db/pendingOperations", () => ({
   enqueuePendingOperation: vi.fn(() => Promise.resolve("op-1")),
 }));
@@ -42,6 +46,8 @@ vi.mock("@/router/navigate", () => ({
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { getEmailProvider } from "@/services/email/providerFactory";
+import { getAccount } from "@/services/db/accounts";
+import { getDb } from "@/services/db/connection";
 import { enqueuePendingOperation } from "@/services/db/pendingOperations";
 import {
   archiveThread,
@@ -53,6 +59,7 @@ import {
   spamThread,
   moveThread,
   executeEmailAction,
+  executeQueuedAction,
 } from "./emailActions";
 import { navigateToThread, navigateBack, getSelectedThreadId } from "@/router/navigate";
 import { createMockEmailProvider, createMockUIStoreState, createMockThreadStoreState } from "@/test/mocks";
@@ -65,12 +72,30 @@ const mockRemoveThread = vi.fn();
 describe("emailActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getAccount).mockResolvedValue(null);
     vi.mocked(getEmailProvider).mockResolvedValue(mockProvider as never);
     vi.mocked(useUIStore.getState).mockReturnValue(createMockUIStoreState() as never);
     vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
       updateThread: mockUpdateThread,
       removeThread: mockRemoveThread,
     }) as never);
+  });
+
+  it("blocks Gmail permanent deletion before touching local data or the offline queue", async () => {
+    vi.mocked(getAccount).mockResolvedValue({ provider: "gmail_api" } as Awaited<ReturnType<typeof getAccount>>);
+    vi.mocked(useUIStore.getState).mockReturnValue(createMockUIStoreState({ isOnline: false }) as never);
+
+    await expect(permanentDeleteThread("acct-1", "t1", ["m1"])).resolves.toMatchObject({
+      success: false,
+      error: expect.stringContaining("open Trash in Gmail"),
+    });
+    await expect(executeQueuedAction("acct-1", "permanentDelete", { threadId: "t1", messageIds: ["m1"] }))
+      .rejects.toThrow("open Trash in Gmail");
+
+    expect(mockRemoveThread).not.toHaveBeenCalled();
+    expect(getDb).not.toHaveBeenCalled();
+    expect(enqueuePendingOperation).not.toHaveBeenCalled();
+    expect(getEmailProvider).not.toHaveBeenCalled();
   });
 
   describe("online execution", () => {

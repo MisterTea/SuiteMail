@@ -71,11 +71,12 @@ describe("GoogleCalendarProvider", () => {
   });
 
   describe("listCalendars", () => {
-    it("maps Google API response to CalendarInfo array", async () => {
+    it("lists writable and read-only shared calendars with their access roles", async () => {
       mockClient.request.mockResolvedValue({
         items: [
-          { id: "primary", summary: "My Calendar", backgroundColor: "#0000ff", primary: true },
-          { id: "work@example.com", summary: "Work", accessRole: "owner" },
+          { id: "primary", summary: "My Calendar", backgroundColor: "#0000ff", primary: true, accessRole: "owner" },
+          { id: "work@example.com", summary: "Work", accessRole: "writer" },
+          { id: "read@example.com", summary: "Read Only", accessRole: "reader" },
         ],
       });
 
@@ -85,8 +86,9 @@ describe("GoogleCalendarProvider", () => {
         `${CALENDAR_API_BASE}/users/me/calendarList`,
       );
       expect(result).toEqual([
-        { remoteId: "primary", displayName: "My Calendar", color: "#0000ff", isPrimary: true, canCreate: false, canInvite: false },
+        { remoteId: "primary", displayName: "My Calendar", color: "#0000ff", isPrimary: true, canCreate: true, canInvite: true },
         { remoteId: "work@example.com", displayName: "Work", color: null, isPrimary: false, canCreate: true, canInvite: true },
+        { remoteId: "read@example.com", displayName: "Read Only", color: null, isPrimary: false, canCreate: false, canInvite: false },
       ]);
     });
 

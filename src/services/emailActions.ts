@@ -3,6 +3,8 @@ import { isIOS } from "@/platform/ios";
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useToastStore } from "@/stores/toastStore";
+import { getAccount } from "@/services/db/accounts";
+import { GMAIL_PERMANENT_DELETE_UNAVAILABLE } from "@/services/email/types";
 import { getEmailProvider } from "@/services/email/providerFactory";
 import { enqueuePendingOperation } from "@/services/db/pendingOperations";
 import { classifyError } from "@/utils/networkErrors";
@@ -339,6 +341,10 @@ export async function executeEmailAction(
   accountId: string,
   action: EmailAction,
 ): Promise<ActionResult> {
+  if (action.type === "permanentDelete" && (await getAccount(accountId))?.provider === "gmail_api") {
+    return { success: false, error: GMAIL_PERMANENT_DELETE_UNAVAILABLE };
+  }
+
   // 1. Optimistic UI update
   applyOptimisticUpdate(action);
 
@@ -400,7 +406,10 @@ export async function executeQueuedAction(
   operationType: string,
   params: Record<string, unknown>,
 ): Promise<void> {
-  const action = { type: operationType, ...params } as EmailAction;
+  if (operationType === "permanentDelete" && (await getAccount(accountId))?.provider === "gmail_api") {
+    throw new Error(GMAIL_PERMANENT_DELETE_UNAVAILABLE);
+  }
+  const action = { ...params, type: operationType } as EmailAction;
   await executeViaProvider(accountId, action);
 }
 
@@ -525,11 +534,18 @@ export function trashThread(
   });
 }
 
-export function permanentDeleteThread(
+export async function permanentDeleteThread(
   accountId: string,
   threadId: string,
   messageIds: string[],
 ): Promise<ActionResult> {
+  const result = await executeEmailAction(accountId, {
+    type: "permanentDelete",
+    threadId,
+    messageIds,
+  });
+  if (!result.success) return result;
+
   try {
     useToastStore.getState().showToast({
       message: "Permanently deleted",
@@ -537,11 +553,7 @@ export function permanentDeleteThread(
   } catch {
     // ignore
   }
-  return executeEmailAction(accountId, {
-    type: "permanentDelete",
-    threadId,
-    messageIds,
-  });
+  return result;
 }
 
 export function markThreadRead(

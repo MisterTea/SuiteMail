@@ -248,9 +248,11 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
   const [showEmptyTrashConfirm, setShowEmptyTrashConfirm] = useState(false);
   const [isEmptyingTrash, setIsEmptyingTrash] = useState(false);
+  const canPermanentlyDelete = account?.provider !== "gmail_api";
+  const canBulkDelete = activeLabel !== "trash" || canPermanentlyDelete;
 
   const handleEmptyTrash = async () => {
-    if (!activeAccountId || threads.length === 0) return;
+    if (!activeAccountId || !canPermanentlyDelete || threads.length === 0) return;
     setIsEmptyingTrash(true);
     const ids = threads.map((t) => t.id);
     try {
@@ -264,7 +266,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   };
 
   const handleBulkDelete = async () => {
-    if (!activeAccountId || multiSelectCount === 0) return;
+    if (!activeAccountId || !canBulkDelete || multiSelectCount === 0) return;
     const isTrashView = activeLabel === "trash";
     const ids = [...selectedThreadIds];
     try {
@@ -784,7 +786,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
               Messages in Trash for more than 30 days are automatically deleted.
             </span>
           </div>
-          {filteredThreads.length > 0 && (
+          {canPermanentlyDelete && filteredThreads.length > 0 && (
             <button
               data-compact-toggle
               onClick={() => setShowEmptyTrashConfirm(true)}
@@ -987,7 +989,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
             allStarred={allStarred}
             isSpamView={activeLabel === "spam"}
             onArchive={handleBulkArchive}
-            onDelete={handleBulkDelete}
+            onDelete={canBulkDelete ? handleBulkDelete : undefined}
             onMarkRead={handleBulkMarkRead}
             onStar={handleBulkStar}
             onMoveToFolder={() => setIsMoveFolderOpen(true)}
@@ -1011,7 +1013,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       )}
 
       <ConfirmDialog
-        isOpen={showEmptyTrashConfirm}
+        isOpen={canPermanentlyDelete && showEmptyTrashConfirm}
         onClose={() => setShowEmptyTrashConfirm(false)}
         onConfirm={handleEmptyTrash}
         title="Empty Trash"

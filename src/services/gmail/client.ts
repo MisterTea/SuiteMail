@@ -597,22 +597,6 @@ export class GmailClient {
   }
 
   /**
-   * Permanently delete a thread (cannot be undone).
-   * Used when deleting from Trash.
-   */
-  async deleteThread(threadId: string): Promise<void> {
-    const token = await this.getValidToken();
-    const url = `${GMAIL_API_BASE}/users/me/threads/${threadId}`;
-    const response = await this.fetch(url, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) {
-      throw new Error(`Gmail API error: ${response.status} ${await response.text()}`);
-    }
-  }
-
-  /**
    * Send an email via Gmail API.
    * Accepts a raw RFC 2822 message encoded as base64url.
    */

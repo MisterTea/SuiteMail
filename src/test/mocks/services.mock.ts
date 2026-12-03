@@ -10,7 +10,6 @@ export function createMockGmailClient(
     deleteLabel: vi.fn(),
     updateLabel: vi.fn(),
     modifyThread: vi.fn(),
-    deleteThread: vi.fn(),
     getMessage: vi.fn(),
     getAttachment: vi.fn(),
     sendMessage: vi.fn(),

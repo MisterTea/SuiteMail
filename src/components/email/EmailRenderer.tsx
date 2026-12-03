@@ -12,6 +12,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { useToastStore } from "@/stores/toastStore";
 import type { DbAttachment } from "@/services/db/attachments";
 import { getEmailProvider } from "@/services/email/providerFactory";
+import { scrollEmailSelection } from "./scrollEmailSelection";
 
 interface EmailRendererProps {
   html: string | null;
@@ -62,6 +63,7 @@ export function EmailRenderer({
 }: EmailRendererProps) {
   const androidMobile = useNativePhone();
   const android = Capacitor.getPlatform() === "android";
+  const ios = Capacitor.getPlatform() === "ios";
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const rafRef = useRef<number>(0);
@@ -179,6 +181,7 @@ export function EmailRenderer({
 <html>
 <head>
   <meta charset="utf-8">
+  ${ios ? `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">` : ""}
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
   <meta name="color-scheme" content="light only">
   <style>
@@ -316,13 +319,15 @@ export function EmailRenderer({
       });
     };
     doc.addEventListener("click", handleClick, true);
+    const stopSelectionScroll = ios ? scrollEmailSelection(iframe, doc) : undefined;
 
     return () => {
+      stopSelectionScroll?.();
       doc.removeEventListener("click", handleClick, true);
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [bodyHtml, isDark, isPlainText, disableDarkMode, android, androidMobile]);
+  }, [bodyHtml, isDark, isPlainText, disableDarkMode, android, androidMobile, ios]);
 
   const handleLoadImages = useCallback(() => {
     setOverrideShow(true);
@@ -365,7 +370,9 @@ export function EmailRenderer({
       )}
       <iframe
         ref={iframeRef}
-        sandbox="allow-same-origin"
+        // WebKit needs this sandbox flag to dispatch pointer events to the
+        // parent's listeners. The frame's CSP blocks scripts in email content.
+        sandbox={ios ? "allow-same-origin allow-scripts" : "allow-same-origin"}
         className={`block w-full max-w-full min-w-0 border-0 ${!android && isDark && !isPlainText ? "rounded-md" : ""}`}
         style={{ overflow: "hidden" }}
         title="Email content"

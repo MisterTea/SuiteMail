@@ -95,3 +95,5 @@ export interface EmailProvider {
   testConnection(): Promise<{ success: boolean; message: string }>;
   getProfile(): Promise<{ email: string; name?: string }>;
 }
+
+export const GMAIL_PERMANENT_DELETE_UNAVAILABLE = "To permanently delete Gmail conversations, open Trash in Gmail.";

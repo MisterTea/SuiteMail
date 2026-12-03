@@ -8,7 +8,7 @@ The requested permissions match SuiteMail's mail and calendar integration: Gmail
 
 ## SuiteLeaf project
 
-SuiteMail uses Google Cloud project `suiteleaf` (project number `629221757863`). Gmail and Calendar APIs are enabled. The OAuth audience is External / Testing. Only accounts on the test-user list can authorize Gmail and Calendar access, and Google expires test authorizations after seven days. [Google Auth Platform audience settings](https://support.google.com/cloud/answer/15549945)
+SuiteMail uses Google Cloud project `suiteleaf` (project number `629221757863`). Gmail and Calendar APIs are enabled. Check the current publishing status in Google Auth Platform → Audience. While the project is in Testing, only listed test users can authorize Gmail and Calendar access, and Google expires those authorizations after seven days. [Google Auth Platform audience settings](https://support.google.com/cloud/answer/15549945)
 
 **SuiteMail Android Debug** and **SuiteMail Android Release** were registered in this project on 2026-11-24 for `com.suitemail.app`, using their existing signing certificates. They replace the corresponding registrations in `bits-and-bytes`. Existing Android installations can use the new registrations without rebuilding. Reconnect Google accounts in Settings after Google's changes propagate.
 
@@ -52,15 +52,21 @@ cd android
 
 No client ID or client secret is entered in SuiteMail for this device-only authorization flow. Google identifies the Android OAuth registration from the package and signing certificate. Server auth-code exchange and server-side refresh tokens are not used. A desktop OAuth client does not register an Android signing certificate.
 
-Scopes:
+Desktop and Android **Add Account** request the same scopes in the review build:
 
 ```text
 https://www.googleapis.com/auth/gmail.modify
 https://www.googleapis.com/auth/userinfo.email
 https://www.googleapis.com/auth/userinfo.profile
-https://www.googleapis.com/auth/calendar.readonly
+https://www.googleapis.com/auth/calendar.calendarlist.readonly
 https://www.googleapis.com/auth/calendar.events
 ```
+
+Set `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1` in the shell when running the desktop frontend build (for example, `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1 npm run build`) or building the Android APK (for example, `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1 npm run build:android`). Gradle reads the shell variable when building the APK. Standard builds request `calendar.readonly` in place of `calendar.calendarlist.readonly` until the new scope is approved and the build setting is enabled for release. Use the review build with a fresh test grant for recording. Compare each client's request with Google Auth Platform → Data Access before submitting.
+
+Android background mail workers request only `gmail.modify`. The iOS mailbox flow also requests only `gmail.modify`. Faster Gmail alerts use a separate Google identity flow on mobile. Identity permissions should be checked against each flow in the consent recording.
+
+`calendar.calendarlist.readonly` covers listing subscribed calendars and fetching their default reminders. `calendar.events` covers viewing events and making changes on writable calendars, including shared calendars the user does not own. Re-authorize from Settings if an existing grant lacks Calendar access. Reconnecting preserves local mail. Gmail API accounts support moving conversations to Trash. To purge Gmail conversations, open Trash in Gmail.
 
 Google configuration errors show the package/certificate registration requirement in the app. Without Play services, use IMAP / SMTP. Remove an account in SuiteMail to remove its local mailbox; to revoke Google's grants too, remove SuiteMail under your Google Account's third-party connections. Removal in SuiteMail does not sign the Google account out of Android.
 

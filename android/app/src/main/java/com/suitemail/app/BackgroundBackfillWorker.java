@@ -24,7 +24,6 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Runs Gmail historical metadata backfill in the background via WorkManager so accounts finish
@@ -171,11 +170,11 @@ public class BackgroundBackfillWorker extends Worker {
         }
         AuthorizationRequest request = AuthorizationRequest.builder()
             .setAccount(new Account(email, "com.google"))
-            .setRequestedScopes(GoogleAccountsPlugin.SCOPES.stream().map(Scope::new).collect(Collectors.toList()))
+            .setRequestedScopes(Collections.singletonList(new Scope(GoogleAccountsPlugin.MAIL_SCOPE)))
             .build();
         AuthorizationResult result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request), 30, TimeUnit.SECONDS);
         if (result.hasResolution() || result.getAccessToken() == null
-                || !result.getGrantedScopes().contains(GoogleAccountsPlugin.SCOPES.get(0))) {
+                || !result.getGrantedScopes().contains(GoogleAccountsPlugin.MAIL_SCOPE)) {
             throw new Reconnect();
         }
         token = result.getAccessToken();

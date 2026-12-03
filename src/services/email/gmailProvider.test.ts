@@ -161,14 +161,8 @@ describe("GmailApiProvider", () => {
     });
   });
 
-  describe("permanentDelete", () => {
-    it("calls deleteThread", async () => {
-      vi.mocked(mockClient.deleteThread).mockResolvedValue(undefined);
-
-      await provider.permanentDelete("thread-1", ["msg-1"]);
-
-      expect(mockClient.deleteThread).toHaveBeenCalledWith("thread-1");
-    });
+  it("directs users to Gmail for permanent deletion", async () => {
+    await expect(provider.permanentDelete("thread-1", ["msg-1"])).rejects.toThrow("open Trash in Gmail");
   });
 
   describe("markRead", () => {
