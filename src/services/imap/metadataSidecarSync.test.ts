@@ -5,6 +5,7 @@ import {
   buildSidecarEmail,
   pushSidecarMetadata,
   syncSidecarMetadata,
+  syncPendingSmartLabelMetadata,
   hasPendingMetadata,
   ensureMetadataDownloadedForEmail,
   syncBatchConversationLabelsToRemote,
@@ -70,6 +71,8 @@ vi.mock("../db/threadCrdtDocs", () => ({
 }));
 
 vi.mock("../db/metadataHistory", () => ({
+  getUnsyncedLedgerEntries: vi.fn(),
+  markLedgerEntriesSynced: vi.fn(),
   recordMetadataChange: vi.fn(async () => ({})),
   recordMetadataLedgerEntry: vi.fn(async () => {}),
   markMetadataChangeReverted: vi.fn(async () => {}),
@@ -88,6 +91,7 @@ vi.mock("../db/accounts", () => ({
     id: "acc-1",
     email: "user@example.com",
     provider: "imap",
+    imap_host: "imap.example.com",
   })),
 }));
 
@@ -101,6 +105,7 @@ vi.mock("../sync/outgoingSyncGuard", async (importOriginal) => {
 
 import { checkOutgoingSyncAllowed } from "../sync/outgoingSyncGuard";
 import { setConversationMetadataLabels } from "../crdt/metadataCrdt";
+import { getUnsyncedLedgerEntries, markLedgerEntriesSynced } from "../db/metadataHistory";
 
 const testConfig: ImapConfig = {
   host: "imap.example.com",
@@ -171,6 +176,36 @@ describe("metadataSidecarSync", () => {
     expect(emailStr).toContain("X-SuperMail-Sidecar: true");
     expect(emailStr).toContain("X-SuperMail-Metadata-Scope: personal");
     expect(emailStr).toContain("X-SuperMail-Conversation-Id: thread-456");
+  });
+
+  it("uploads complete per-message smart label responses to the private folder and retries a failed append", async () => {
+    const entry = {
+      id: "evaluation-1", conversationId: "thread-1", messageId: "msg-1", timestamp: 1710000000000,
+      action: "evaluate_smart_labels",
+      responses: [{ ruleId: "r1", matches: false, response: "No\nThis is an order confirmation — no interview." }],
+    };
+    const row = {
+      id: entry.id, account_id: "acc-1", conversation_id: entry.conversationId,
+      timestamp: entry.timestamp, entry_jsonl: JSON.stringify(entry), imap_uid: null, synced_to_imap: 0,
+    };
+    vi.mocked(getUnsyncedLedgerEntries).mockResolvedValueOnce([row]).mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+    mockCommands.imapListFolders.mockResolvedValueOnce([{ path: ".metadata" }]).mockResolvedValueOnce([{ path: ".metadata" }]);
+    mockCommands.imapAppendMessage.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await syncPendingSmartLabelMetadata("acc-1");
+      expect(markLedgerEntriesSynced).not.toHaveBeenCalled();
+      await syncPendingSmartLabelMetadata("acc-1");
+      expect(markLedgerEntriesSynced).toHaveBeenCalledWith([entry.id]);
+      expect(getUnsyncedLedgerEntries).toHaveBeenCalledWith("acc-1", "evaluate_smart_labels", 50);
+      const [, folder, raw] = mockCommands.imapAppendMessage.mock.calls[1]!;
+      expect(folder).toBe(".metadata");
+      const [headers, body] = Buffer.from(raw, "base64url").toString().split("\r\n\r\n");
+      expect(headers).toContain("X-SuperMail-Metadata-Scope: personal");
+      expect(parseMetadataLines(body!)).toEqual([entry]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("syncs sidecar metadata from server and reconciles into local database", async () => {

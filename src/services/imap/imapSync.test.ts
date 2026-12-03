@@ -79,6 +79,7 @@ vi.mock("./settingsSidecarSync", () => ({
 }));
 vi.mock("./metadataSidecarSync", () => ({
   syncSidecarMetadata: vi.fn().mockResolvedValue(0),
+  syncPendingSmartLabelMetadata: vi.fn().mockResolvedValue(undefined),
   syncBatchConversationLabelsToRemote: vi.fn().mockResolvedValue({ synced: 0, confirmed: true }),
 }));
 vi.mock("../crdt/metadataCrdt", () => ({

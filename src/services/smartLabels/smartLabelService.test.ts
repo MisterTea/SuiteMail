@@ -9,13 +9,17 @@ vi.mock("@/services/filters/filterEngine", () => ({
 }));
 
 vi.mock("@/services/ai/aiService", () => ({
-  classifyThreadsBySmartLabels: vi.fn(),
+  classifyMessageBySmartLabel: vi.fn(),
 }));
 
 import { getEnabledSmartLabelRules } from "@/services/db/smartLabelRules";
 import { messageMatchesFilter } from "@/services/filters/filterEngine";
-import { classifyThreadsBySmartLabels } from "@/services/ai/aiService";
+import { classifyMessageBySmartLabel } from "@/services/ai/aiService";
 import { matchSmartLabels } from "./smartLabelService";
+import { saveSmartLabelResponses } from "./smartLabelMetadata";
+
+vi.mock("./smartLabelMetadata", () => ({ saveSmartLabelResponses: vi.fn() }));
+vi.mock("@/services/imap/metadataSidecarSync", () => ({ syncPendingSmartLabelMetadata: vi.fn() }));
 import type { ParsedMessage } from "@/services/gmail/messageParser";
 
 function makeMessage(overrides: Partial<ParsedMessage> = {}): ParsedMessage {
@@ -47,162 +51,83 @@ function makeMessage(overrides: Partial<ParsedMessage> = {}): ParsedMessage {
   };
 }
 
+const interviewRule = {
+  id: "r1",
+  account_id: "acc-1",
+  label_id: "label-interviews",
+  ai_description: "Interview requests",
+  criteria_json: null,
+  is_enabled: 1,
+  sort_order: 0,
+  created_at: 100,
+};
+
+const orderRule = {
+  ...interviewRule,
+  id: "r2",
+  label_id: "label-orders",
+  ai_description: "Order confirmations",
+};
+
 describe("matchSmartLabels", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
-  it("returns empty when no rules exist", async () => {
+  it("returns no matches or evaluations when no rules exist", async () => {
     vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([]);
-
-    const result = await matchSmartLabels("acc-1", [makeMessage()]);
-
-    expect(result).toEqual([]);
-    expect(classifyThreadsBySmartLabels).not.toHaveBeenCalled();
+    await expect(matchSmartLabels("acc-1", [makeMessage()])).resolves.toEqual([]);
+    expect(classifyMessageBySmartLabel).not.toHaveBeenCalled();
+    expect(saveSmartLabelResponses).not.toHaveBeenCalled();
   });
 
-  it("matches via criteria fast path", async () => {
-    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
-      {
-        id: "r1",
-        account_id: "acc-1",
-        label_id: "label-jobs",
-        ai_description: "Job applications",
-        criteria_json: JSON.stringify({ from: "recruiter" }),
-        is_enabled: 1,
-        sort_order: 0,
-        created_at: 100,
-      },
-    ]);
-    vi.mocked(messageMatchesFilter).mockReturnValue(true);
-    vi.mocked(classifyThreadsBySmartLabels).mockResolvedValue(new Map());
+  it("checks each rule for each message, stores every full response, and applies only affirmative AI matches", async () => {
+    const messages = [makeMessage(), makeMessage({ id: "msg-2", subject: "Order" })];
+    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([interviewRule, orderRule]);
+    vi.mocked(classifyMessageBySmartLabel)
+      .mockResolvedValueOnce({ matches: true, response: "Yes\nThe sender requests an interview." })
+      .mockResolvedValueOnce({ matches: false, response: "No\nThere is no purchase." })
+      .mockResolvedValueOnce({ matches: null, response: "Unknown." })
+      .mockResolvedValueOnce({ matches: true, response: "Yes\nThe subject says order." });
 
-    const result = await matchSmartLabels("acc-1", [makeMessage()]);
+    const result = await matchSmartLabels("acc-1", [...messages, messages[0]!]);
 
-    expect(result).toEqual([{ threadId: "t1", labelIds: ["label-jobs"] }]);
-    expect(messageMatchesFilter).toHaveBeenCalled();
-  });
-
-  it("falls back to AI when no criteria match", async () => {
-    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
-      {
-        id: "r1",
-        account_id: "acc-1",
-        label_id: "label-jobs",
-        ai_description: "Job applications",
-        criteria_json: null,
-        is_enabled: 1,
-        sort_order: 0,
-        created_at: 100,
-      },
-    ]);
-    vi.mocked(classifyThreadsBySmartLabels).mockResolvedValue(
-      new Map([["t1", ["label-jobs"]]]),
+    expect(result).toEqual([{ threadId: "t1", labelIds: ["label-interviews", "label-orders"] }]);
+    expect(classifyMessageBySmartLabel).toHaveBeenCalledTimes(4);
+    expect(classifyMessageBySmartLabel).toHaveBeenNthCalledWith(
+      3, { fromAddress: "sender@example.com", subject: "Order", snippet: "Test snippet" }, "Interview requests",
     );
-
-    const result = await matchSmartLabels("acc-1", [makeMessage()]);
-
-    expect(result).toEqual([{ threadId: "t1", labelIds: ["label-jobs"] }]);
-    expect(classifyThreadsBySmartLabels).toHaveBeenCalled();
+    expect(saveSmartLabelResponses).toHaveBeenNthCalledWith(1, "acc-1", "t1", "msg-1", [
+      expect.objectContaining({ ruleId: "r1", matches: true, response: "Yes\nThe sender requests an interview." }),
+      expect.objectContaining({ ruleId: "r2", matches: false, response: "No\nThere is no purchase." }),
+    ]);
+    expect(saveSmartLabelResponses).toHaveBeenNthCalledWith(2, "acc-1", "t1", "msg-2", [
+      expect.objectContaining({ ruleId: "r1", matches: null, response: "Unknown." }),
+      expect.objectContaining({ ruleId: "r2", matches: true, response: "Yes\nThe subject says order." }),
+    ]);
   });
 
-  it("merges criteria and AI matches without duplicates", async () => {
-    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
-      {
-        id: "r1",
-        account_id: "acc-1",
-        label_id: "label-jobs",
-        ai_description: "Job applications",
-        criteria_json: JSON.stringify({ from: "recruiter" }),
-        is_enabled: 1,
-        sort_order: 0,
-        created_at: 100,
-      },
-      {
-        id: "r2",
-        account_id: "acc-1",
-        label_id: "label-orders",
-        ai_description: "Orders",
-        criteria_json: null,
-        is_enabled: 1,
-        sort_order: 1,
-        created_at: 200,
-      },
-    ]);
-    vi.mocked(messageMatchesFilter).mockReturnValue(true);
-    vi.mocked(classifyThreadsBySmartLabels).mockResolvedValue(
-      new Map([["t1", ["label-jobs", "label-orders"]]]),
-    );
+  it("keeps a criteria match and evaluates the other rules when a model call fails", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
+        { ...interviewRule, criteria_json: JSON.stringify({ from: "recruiter" }) },
+        orderRule,
+      ]);
+      vi.mocked(messageMatchesFilter).mockReturnValue(true);
+      vi.mocked(classifyMessageBySmartLabel)
+        .mockRejectedValueOnce(new Error("AI error"))
+        .mockResolvedValueOnce({ matches: false, response: "No\nNo order is mentioned." });
 
-    const result = await matchSmartLabels("acc-1", [makeMessage()]);
-
-    // Should have both labels but no duplicate label-jobs
-    expect(result).toHaveLength(1);
-    expect(result[0]!.labelIds).toContain("label-jobs");
-    expect(result[0]!.labelIds).toContain("label-orders");
-    expect(result[0]!.labelIds.filter((l) => l === "label-jobs")).toHaveLength(1);
-  });
-
-  it("deduplicates threads (uses first message per thread)", async () => {
-    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
-      {
-        id: "r1",
-        account_id: "acc-1",
-        label_id: "label-1",
-        ai_description: "Test",
-        criteria_json: null,
-        is_enabled: 1,
-        sort_order: 0,
-        created_at: 100,
-      },
-    ]);
-    vi.mocked(classifyThreadsBySmartLabels).mockResolvedValue(
-      new Map([["t1", ["label-1"]]]),
-    );
-
-    const msg1 = makeMessage({ id: "msg-1", threadId: "t1" });
-    const msg2 = makeMessage({ id: "msg-2", threadId: "t1" });
-
-    await matchSmartLabels("acc-1", [msg1, msg2]);
-
-    // AI should only receive one thread
-    expect(classifyThreadsBySmartLabels).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.objectContaining({ id: "t1" })]),
-      expect.anything(),
-    );
-    const threads = vi.mocked(classifyThreadsBySmartLabels).mock.calls[0]![0];
-    expect(threads).toHaveLength(1);
-  });
-
-  it("continues with criteria matches when AI fails", async () => {
-    vi.mocked(getEnabledSmartLabelRules).mockResolvedValue([
-      {
-        id: "r1",
-        account_id: "acc-1",
-        label_id: "label-jobs",
-        ai_description: "Job applications",
-        criteria_json: JSON.stringify({ from: "recruiter" }),
-        is_enabled: 1,
-        sort_order: 0,
-        created_at: 100,
-      },
-      {
-        id: "r2",
-        account_id: "acc-1",
-        label_id: "label-ai",
-        ai_description: "AI only rule",
-        criteria_json: null,
-        is_enabled: 1,
-        sort_order: 1,
-        created_at: 200,
-      },
-    ]);
-    vi.mocked(messageMatchesFilter).mockReturnValue(true);
-    vi.mocked(classifyThreadsBySmartLabels).mockRejectedValue(new Error("AI error"));
-
-    const result = await matchSmartLabels("acc-1", [makeMessage()]);
-
-    // Criteria match should still work
-    expect(result).toEqual([{ threadId: "t1", labelIds: ["label-jobs"] }]);
+      await expect(matchSmartLabels("acc-1", [makeMessage()])).resolves.toEqual([
+        { threadId: "t1", labelIds: ["label-interviews"] },
+      ]);
+      expect(classifyMessageBySmartLabel).toHaveBeenCalledTimes(2);
+      expect(saveSmartLabelResponses).toHaveBeenCalledWith("acc-1", "t1", "msg-1", [
+        expect.objectContaining({ ruleId: "r2", matches: false }),
+      ]);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

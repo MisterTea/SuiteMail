@@ -32,6 +32,8 @@ import {
   type PersonalMetadataState,
 } from "../crdt/metadataCrdt";
 import {
+  getUnsyncedLedgerEntries,
+  markLedgerEntriesSynced,
   recordMetadataLedgerEntry,
   markMetadataChangeReverted,
 } from "../db/metadataHistory";
@@ -42,6 +44,7 @@ import {
   buildOutgoingSyncRequest,
 } from "../sync/outgoingSyncGuard";
 import type { OutgoingDiffItem } from "@/stores/outgoingSyncStore";
+import { SMART_LABEL_EVALUATION_ACTION } from "../smartLabels/smartLabelMetadata";
 
 export {
   reverseMetadataChangesPastHour,
@@ -291,6 +294,32 @@ export async function appendLedgerEntriesToRemote(
   await imapAppendMessage(config, folder, base64Url, "(\\Seen)");
 }
 
+const pendingSmartLabelUploads = new Map<string, Promise<void>>();
+
+/** Upload locally recorded evaluations to the mailbox's private shadow folder. */
+export function syncPendingSmartLabelMetadata(accountId: string): Promise<void> {
+  const previous = pendingSmartLabelUploads.get(accountId) ?? Promise.resolve();
+  const upload = previous.then(async () => {
+    const account = await getAccount(accountId);
+    if (account?.provider !== "imap") return;
+    const config = buildImapConfig(account);
+
+    while (true) {
+      const rows = await getUnsyncedLedgerEntries(accountId, SMART_LABEL_EVALUATION_ACTION, 50);
+      if (rows.length === 0) break;
+      const entries: MetadataLedgerEntry[] = rows.map((row) => JSON.parse(row.entry_jsonl));
+      await appendLedgerEntriesToRemote(config, account.email, "smart-labels", entries);
+      await markLedgerEntriesSynced(rows.map((row) => row.id));
+    }
+  }).catch((error) => {
+    console.warn("Could not sync smart label metadata:", error);
+  }).finally(() => {
+    if (pendingSmartLabelUploads.get(accountId) === upload) pendingSmartLabelUploads.delete(accountId);
+  });
+  pendingSmartLabelUploads.set(accountId, upload);
+  return upload;
+}
+
 /**
  * Parse raw email body which can either be a JSONL stream (one JSON object per line)
  * or a single pretty-printed JSON payload.
@@ -399,7 +428,7 @@ export async function syncSidecarMetadata(
               entryJsonl: JSON.stringify(payload),
               imapUid: msg.uid,
               syncedToImap: true,
-            }).catch(() => {});
+            });
 
             if (payload.action === "revert" || payload.isReversion) {
               if (payload.revertedEntryId) {

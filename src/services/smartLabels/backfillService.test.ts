@@ -1,4 +1,6 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { MIGRATIONS } from "@/services/db/migrations";
 
 const mockSelect = vi.fn();
 const { mockGetDb } = vi.hoisted(() => ({
@@ -24,7 +26,51 @@ import { backfillSmartLabels } from "./backfillService";
 describe("backfillSmartLabels", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSelect.mockReset();
+    vi.mocked(matchSmartLabels).mockReset();
     mockGetDb.mockResolvedValue({ select: mockSelect, execute: vi.fn() });
+  });
+
+  it("loads the latest inbox message and its attachment status from the mailbox schema", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(MIGRATIONS[0]!.sql);
+      sqlite.exec(`
+        INSERT INTO accounts (id, email) VALUES ('acc-1', 'owner@example.com');
+        INSERT INTO threads (id, account_id, subject, last_message_at, has_attachments) VALUES
+          ('t1', 'acc-1', 'Interview request', 10, 1),
+          ('t2', 'acc-1', 'Inline image', 10, 1),
+          ('archived', 'acc-1', 'Archived', 12, 0);
+        INSERT INTO thread_labels (account_id, thread_id, label_id) VALUES
+          ('acc-1', 't1', 'INBOX'), ('acc-1', 't2', 'INBOX'), ('acc-1', 'archived', 'Label_1');
+        INSERT INTO messages (id, account_id, thread_id, from_address, date) VALUES
+          ('m1', 'acc-1', 't1', 'first@example.com', 10),
+          ('m2', 'acc-1', 't1', 'latest@example.com', 10),
+          ('m3', 'acc-1', 't2', 'inline@example.com', 10),
+          ('m4', 'acc-1', 'archived', 'archived@example.com', 12);
+        INSERT INTO attachments (id, account_id, message_id, is_inline) VALUES
+          ('file', 'acc-1', 'm2', 0), ('image', 'acc-1', 'm3', 1);
+      `);
+      mockSelect.mockImplementation(async (sql: string, params: SQLInputValue[]) =>
+        sqlite.prepare(sql.replace(/\$\d+/g, "?")).all(...params),
+      );
+      vi.mocked(matchSmartLabels).mockResolvedValueOnce([
+        { threadId: "t1", labelIds: ["interviews"] },
+      ]).mockResolvedValueOnce([]);
+
+      await expect(backfillSmartLabels("acc-1", 1)).resolves.toBe(1);
+
+      expect(matchSmartLabels).toHaveBeenCalledTimes(2);
+      expect(matchSmartLabels).toHaveBeenNthCalledWith(1, "acc-1", [
+        expect.objectContaining({ id: "m2", threadId: "t1", hasAttachments: true }),
+      ]);
+      expect(matchSmartLabels).toHaveBeenNthCalledWith(2, "acc-1", [
+        expect.objectContaining({ id: "m3", threadId: "t2", hasAttachments: false }),
+      ]);
+      expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "t1", "interviews");
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("processes inbox threads in batches", async () => {

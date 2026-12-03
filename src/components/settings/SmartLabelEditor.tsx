@@ -132,7 +132,7 @@ export function SmartLabelEditor() {
       const count = await backfillSmartLabels(activeAccountId);
       setBackfillResult(`Applied ${count} label${count !== 1 ? "s" : ""} to existing emails.`);
     } catch (err) {
-      setBackfillResult("Backfill failed. Check your AI provider settings.");
+      setBackfillResult("Couldn’t apply smart labels to existing emails.");
       console.error("Smart label backfill failed:", err);
     } finally {
       setBackfilling(false);

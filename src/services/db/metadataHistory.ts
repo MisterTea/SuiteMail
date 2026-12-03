@@ -140,26 +140,21 @@ export async function recordMetadataChange(
 export async function recordMetadataLedgerEntry(
   entry: NewMetadataLedgerEntry,
 ): Promise<void> {
-  const timestamp = entry.timestamp ?? Date.now();
-  try {
-    const db = await getDb();
-    await db.execute(
-      `INSERT OR IGNORE INTO metadata_ledger (
+  const db = await getDb();
+  await db.execute(
+    `INSERT OR IGNORE INTO metadata_ledger (
         id, account_id, conversation_id, timestamp, entry_jsonl, imap_uid, synced_to_imap
       ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [
-        entry.id,
-        entry.accountId,
-        entry.conversationId,
-        timestamp,
-        entry.entryJsonl,
-        entry.imapUid ?? null,
-        entry.syncedToImap ? 1 : 0,
-      ],
-    );
-  } catch (err) {
-    console.warn("[metadataHistory] Failed to write raw ledger entry:", err);
-  }
+    [
+      entry.id,
+      entry.accountId,
+      entry.conversationId,
+      entry.timestamp ?? Date.now(),
+      entry.entryJsonl,
+      entry.imapUid ?? null,
+      entry.syncedToImap ? 1 : 0,
+    ],
+  );
 }
 
 /**
@@ -314,12 +309,16 @@ export async function getMetadataLedgerEntries(
  */
 export async function getUnsyncedLedgerEntries(
   accountId: string,
+  action?: string,
+  limit = -1,
 ): Promise<MetadataLedgerRecord[]> {
   try {
     const db = await getDb();
     return await db.select<MetadataLedgerRecord[]>(
-      `SELECT * FROM metadata_ledger WHERE account_id = $1 AND synced_to_imap = 0 ORDER BY timestamp ASC`,
-      [accountId],
+      `SELECT * FROM metadata_ledger WHERE account_id = $1 AND synced_to_imap = 0
+       AND ($2 IS NULL OR json_extract(entry_jsonl, '$.action') = $2)
+       ORDER BY timestamp, id LIMIT $3`,
+      [accountId, action ?? null, limit],
     );
   } catch (err) {
     console.warn("[metadataHistory] Failed to get unsynced ledger entries:", err);
@@ -335,16 +334,12 @@ export async function markLedgerEntriesSynced(
   imapUid?: number,
 ): Promise<void> {
   if (ids.length === 0) return;
-  try {
-    const db = await getDb();
-    const placeholders = ids.map((_, i) => `$${i + 1}`).join(", ");
-    await db.execute(
-      `UPDATE metadata_ledger
-       SET synced_to_imap = 1, imap_uid = COALESCE($${ids.length + 1}, imap_uid)
+  const db = await getDb();
+  const placeholders = ids.map((_, i) => `$${i + 2}`).join(", ");
+  await db.execute(
+    `UPDATE metadata_ledger
+       SET synced_to_imap = 1, imap_uid = COALESCE($1, imap_uid)
        WHERE id IN (${placeholders})`,
-      [...ids, imapUid ?? null],
-    );
-  } catch (err) {
-    console.warn("[metadataHistory] Failed to mark ledger entries as synced:", err);
-  }
+    [imapUid ?? null, ...ids],
+  );
 }

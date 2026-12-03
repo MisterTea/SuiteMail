@@ -35,7 +35,7 @@ import {
   type ThreadGroup,
 } from "../threading/threadBuilder";
 import { getPendingOpsForResource } from "../db/pendingOperations";
-import { syncSidecarMetadata, syncBatchConversationLabelsToRemote } from "./metadataSidecarSync";
+import { syncSidecarMetadata, syncBatchConversationLabelsToRemote, syncPendingSmartLabelMetadata } from "./metadataSidecarSync";
 import { syncFilterSettings, syncSettingsForAccount } from "./settingsSidecarSync";
 import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
@@ -466,6 +466,7 @@ export async function imapInitialSync(
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in initial sync:`, err);
   }
+  void syncPendingSmartLabelMetadata(accountId);
 
   // ---------------------------------------------------------------------------
   // Phase 2: Streaming fetch & store
@@ -1025,6 +1026,7 @@ export async function imapDeltaSync(
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in delta sync:`, err);
   }
+  if (!inboxOnly) void syncPendingSmartLabelMetadata(accountId);
 
   const syncStateMap = new Map(syncStates.map((s) => [s.folder_path, s]));
   const checkpoints: FolderSyncState[] = [];

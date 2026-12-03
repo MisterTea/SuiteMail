@@ -6,6 +6,50 @@ let server: FakeServer;
 test.beforeAll(async () => { server = new FakeServer(3334); await server.start(); });
 test.afterAll(async () => { await server.stop(); });
 
+test('Android message actions leave room to dismiss and open message metadata', async ({ page }) => {
+  test.skip(process.env.SUITEMAIL_ANDROID !== '1', 'Requires the installed Android WebView');
+  server.reset();
+  const evaluation = {
+    id: 'evaluation-1',
+    conversationId: 't-welcome-1',
+    messageId: 'm-welcome-1',
+    timestamp: Date.now(),
+    action: 'evaluate_smart_labels',
+    responses: [{
+      ruleId: 'rule-1', labelId: 'interviews', description: 'Interview requests',
+      matches: false, matchedCriteria: false, response: 'No\nThis email is a welcome guide.',
+    }],
+  };
+  server.db.prepare(`INSERT INTO metadata_ledger (id, account_id, conversation_id, timestamp, entry_jsonl)
+    VALUES (?, ?, ?, ?, ?)`).run(evaluation.id, 'acc-test-1', evaluation.conversationId, evaluation.timestamp, JSON.stringify(evaluation));
+  server.db.prepare('UPDATE threads SET last_message_at = ? WHERE id = ?').run(evaluation.timestamp, evaluation.conversationId);
+  await page.addInitScript(getElectronBridgeScript(3334));
+  await page.goto('http://localhost:1420/#/mail/inbox');
+  await page.getByRole('button', { name: /Team Welcome & Onboarding Guide/ }).first().tap();
+
+  const more = page.getByRole('button', { name: 'More message actions' });
+  const actions = page.getByRole('dialog', { name: 'Message actions' });
+  await more.tap();
+  await expect(actions.getByRole('button', { name: 'View metadata' })).toBeVisible();
+  const [dialogBox, panelBox] = await Promise.all([actions.boundingBox(), actions.locator('.modal-panel').boundingBox()]);
+  expect(panelBox!.y - dialogBox!.y).toBeGreaterThanOrEqual(48);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart', touchPoints: [{ x: dialogBox!.x + dialogBox!.width / 2, y: dialogBox!.y + 24 }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(actions).toHaveCount(0);
+
+  await more.tap();
+  await actions.getByRole('button', { name: 'View metadata' }).tap();
+  await expect(actions).toHaveCount(0);
+  const metadata = page.getByRole('dialog', { name: 'Message metadata' });
+  await expect(metadata.getByText('No This email is a welcome guide.')).toBeVisible();
+  await metadata.getByRole('button', { name: 'Close' }).tap();
+  await expect(metadata).toHaveCount(0);
+});
+
 test('Android inbox syncs when a downward pull at the top is released', async ({ page }) => {
   test.skip(process.env.SUITEMAIL_ANDROID !== '1', 'Requires the installed Android WebView');
   server.reset();

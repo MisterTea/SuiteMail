@@ -13,7 +13,8 @@ import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
-import { Archive, Trash2, MailOpen, Mail, Star, Clock, Ban, Pin, MailMinus, BellRing, VolumeX, Reply, ReplyAll, Forward, FolderInput, Printer, Download, ExternalLink, PanelRightClose, PanelRightOpen, ListTodo, ArrowLeft, Menu, MoreHorizontal, Languages } from "lucide-react";
+import { MessageMetadataPopover } from "./MessageMetadataPopover";
+import { Archive, Trash2, MailOpen, Mail, Star, Clock, Ban, Pin, MailMinus, BellRing, VolumeX, Reply, ReplyAll, Forward, FolderInput, Printer, Download, ExternalLink, PanelRightClose, PanelRightOpen, ListTodo, ArrowLeft, Menu, MoreHorizontal, Languages, Info } from "lucide-react";
 import type { DbMessage } from "@/services/db/messages";
 import { insertFollowUpReminder, getFollowUpForThread, cancelFollowUpForThread } from "@/services/db/followUpReminders";
 import { Button } from "@/components/ui/Button";
@@ -51,6 +52,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const androidMobile = useNativePhone();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  const [metadataThreadId, setMetadataThreadId] = useState<string | null>(null);
   const updateThread = useThreadStore((s) => s.updateThread);
   const removeThread = useThreadStore((s) => s.removeThread);
   const activeAccountId = thread.accountId;
@@ -351,9 +353,11 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           ))}
         </div>
       )}
-      <Modal isOpen={showMore} onClose={()=>setShowMore(false)} title="Message actions" width="w-full max-w-md">
-        <div className="px-3 pb-4 space-y-1">
-          <p className="px-3 py-2 text-sm text-text-tertiary truncate">{thread.subject}</p>
+      {showMore && <Modal isOpen onClose={() => setShowMore(false)} title="Message actions" width="w-full max-w-md">
+        <div className={androidMobile
+          ? "max-h-[calc(var(--mobile-viewport-height,100dvh)-9rem)] overflow-y-auto overscroll-contain px-2 py-1"
+          : "space-y-1 px-3 pb-4"}>
+          {!androidMobile && <p className="truncate px-3 py-2 text-sm text-text-tertiary">{thread.subject}</p>}
           {[
             ...(androidMobile && hasLastMessage ? [
               {label:"Reply", title:"Reply (r)", icon:Reply, action:onReply, disabled:noReply},
@@ -361,6 +365,9 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
               {label:"Forward", title:"Forward (f)", icon:Forward, action:onForward},
             ] : []),
             ...(onTranslate ? [{label:translationLabel, title:translationLabel, icon:Languages, action:onTranslate, disabled:translating}] : []),
+            ...(activeAccountId && hasLastMessage ? [
+              { label: "View metadata", title: "View metadata", icon: Info, action: () => setMetadataThreadId(thread.id) },
+            ] : []),
             ...(androidMobile ? [
               {label:thread.isRead ? "Mark unread" : "Mark read", title:thread.isRead ? "Mark unread" : "Mark read", icon:Mail, action:handleToggleRead},
               {label:thread.isPinned ? "Unpin from top" : "Pin to top", title:thread.isPinned ? "Unpin (p)" : "Pin (p)", icon:Pin, action:handleTogglePin},
@@ -373,12 +380,20 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
             ] : []),
           ].map(({label,title,icon:Icon,action,disabled}) => (
             <button key={title} title={title} disabled={disabled} onClick={()=>{setShowMore(false);action?.();}}
-              className="flex w-full items-center gap-4 rounded-xl px-4 py-3 text-left text-base text-text-primary active:bg-accent/10 disabled:opacity-50">
-              <Icon size={22} className="shrink-0 text-text-secondary" /><span>{label}</span>
+              className={`flex w-full items-center rounded-xl text-left text-text-primary active:bg-accent/10 disabled:opacity-50 ${androidMobile ? "min-h-11 gap-3 px-3 py-1.5 text-sm" : "gap-4 px-4 py-3 text-base"}`}>
+              <Icon size={androidMobile ? 18 : 22} className="shrink-0 text-text-secondary" /><span>{label}</span>
             </button>
           ))}
         </div>
-      </Modal>
+      </Modal>}
+      {metadataThreadId === thread.id && activeAccountId && messages && (
+        <MessageMetadataPopover
+          accountId={activeAccountId}
+          threadId={thread.id}
+          messages={messages}
+          onClose={() => setMetadataThreadId(null)}
+        />
+      )}
       {!androidMobile && (<>
       <div className="flex items-center flex-nowrap gap-1 px-2 md:px-3.5 py-1.5 border-b border-border-primary/80 bg-bg-secondary/70 backdrop-blur-md overflow-x-auto scrollbar-none touch-pan-x shrink-0">
         {/* Mobile Back & Menu buttons */}
@@ -403,7 +418,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
             className="w-12 h-12 min-w-[48px] min-h-[48px] text-text-secondary hover:bg-bg-hover active:scale-90 transition-all rounded-full touch-manipulation"
           />
         </div>
-        {onTranslate && (
+        {(onTranslate || (activeAccountId && hasLastMessage)) && (
           <Button
             variant="secondary"
             iconOnly

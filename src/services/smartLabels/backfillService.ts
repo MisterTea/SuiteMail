@@ -31,15 +31,24 @@ export async function backfillSmartLabels(
   while (true) {
     // Fetch inbox threads with their latest message data
     const rows = await db.select<BackfillRow[]>(
-      `SELECT t.id AS thread_id, t.subject, t.snippet,
+      `SELECT t.id AS thread_id, COALESCE(m.subject, t.subject) AS subject,
+              COALESCE(m.snippet, t.snippet) AS snippet,
               m.from_address, m.from_name, m.body_text, m.body_html,
-              m.to_addresses, m.has_attachments, m.id
+              m.to_addresses, m.id,
+              EXISTS (
+                SELECT 1 FROM attachments a
+                WHERE a.account_id = m.account_id AND a.message_id = m.id AND a.is_inline = 0
+              ) AS has_attachments
        FROM threads t
        INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
-       LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
-         AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
+       INNER JOIN messages m ON m.account_id = t.account_id AND m.id = (
+         SELECT m2.id FROM messages m2
+         WHERE m2.account_id = t.account_id AND m2.thread_id = t.id
+         ORDER BY m2.date DESC, m2.id DESC
+         LIMIT 1
+       )
        WHERE t.account_id = $1 AND tl.label_id = 'INBOX'
-       ORDER BY t.last_message_at DESC
+       ORDER BY t.last_message_at DESC, t.id
        LIMIT $2 OFFSET $3`,
       [accountId, batchSize, offset],
     );

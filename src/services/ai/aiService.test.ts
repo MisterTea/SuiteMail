@@ -24,7 +24,7 @@ import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
 import type { GmailMessage } from "@/services/gmail/client";
 import { parseGmailMessage } from "@/services/gmail/messageParser";
 import { getMailboxAiBoolean } from "./mailboxAiSettings";
-import { classifyThreadsBySmartLabels, summarizeInboxThread, summarizeThread } from "./aiService";
+import { classifyMessageBySmartLabel, summarizeInboxThread, summarizeThread } from "./aiService";
 
 describe("Android email summaries", () => {
   const thread = { accountId: "mailbox", id: "thread", subject: "Science fair", lastMessageAt: 1, messageCount: 1 };
@@ -84,94 +84,32 @@ describe("Android email summaries", () => {
   });
 });
 
-describe("classifyThreadsBySmartLabels", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+describe("classifyMessageBySmartLabel", () => {
+  const email = {
+    fromAddress: "recruiter@example.com",
+    subject: "Panel interview",
+    snippet: "Could you send us your availability?",
+  };
+
+  it.each([
+    ["Yes\nThe recruiter asks for panel interview availability.", true],
+    ["  NO: It is a shipping confirmation.\r\nTracking is included.", false],
+    ["The answer is yes.", null],
+    ["Yes/no", null],
+    ["Yesterday was the interview.", null],
+    ["", null],
+  ])("reads only the leading decision and preserves the full response %j", async (response, matches) => {
+    mockComplete.mockResolvedValueOnce(response);
+    await expect(classifyMessageBySmartLabel(email, "Interview requests")).resolves.toEqual({ response, matches });
   });
 
-  const threads = [
-    { id: "t1", subject: "Software Engineer Position", snippet: "We're hiring...", fromAddress: "recruiter@company.com" },
-    { id: "t2", subject: "Your order shipped", snippet: "Package tracking...", fromAddress: "orders@shop.com" },
-    { id: "t3", subject: "Team standup notes", snippet: "Meeting recap...", fromAddress: "pm@work.com" },
-  ];
-
-  const labelRules = [
-    { labelId: "label-jobs", description: "Job applications and career opportunities" },
-    { labelId: "label-orders", description: "Shopping orders and delivery updates" },
-  ];
-
-  it("parses valid AI response into assignments map", async () => {
-    mockComplete.mockResolvedValueOnce("t1:label-jobs\nt2:label-orders");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.get("t1")).toEqual(["label-jobs"]);
-    expect(result.get("t2")).toEqual(["label-orders"]);
-    expect(result.has("t3")).toBe(false);
-  });
-
-  it("supports multi-label assignments", async () => {
-    mockComplete.mockResolvedValueOnce("t1:label-jobs,label-orders");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.get("t1")).toEqual(["label-jobs", "label-orders"]);
-  });
-
-  it("ignores invalid thread IDs", async () => {
-    mockComplete.mockResolvedValueOnce("invalid-id:label-jobs\nt1:label-jobs");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.size).toBe(1);
-    expect(result.has("invalid-id")).toBe(false);
-    expect(result.get("t1")).toEqual(["label-jobs"]);
-  });
-
-  it("ignores invalid label IDs", async () => {
-    mockComplete.mockResolvedValueOnce("t1:label-jobs,fake-label");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.get("t1")).toEqual(["label-jobs"]);
-  });
-
-  it("skips threads where all labels are invalid", async () => {
-    mockComplete.mockResolvedValueOnce("t1:fake-label");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.size).toBe(0);
-  });
-
-  it("handles empty AI response", async () => {
-    mockComplete.mockResolvedValueOnce("");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.size).toBe(0);
-  });
-
-  it("handles blank lines and whitespace in response", async () => {
-    mockComplete.mockResolvedValueOnce("\n  t1:label-jobs  \n\n  t2:label-orders\n");
-
-    const result = await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(result.size).toBe(2);
-    expect(result.get("t1")).toEqual(["label-jobs"]);
-    expect(result.get("t2")).toEqual(["label-orders"]);
-  });
-
-  it("passes label definitions and thread data to AI", async () => {
-    mockComplete.mockResolvedValueOnce("");
-
-    await classifyThreadsBySmartLabels(threads, labelRules);
-
-    expect(mockComplete).toHaveBeenCalledTimes(1);
-    const callArgs = mockComplete.mock.calls[0]![0] as { userContent: string };
-    expect(callArgs.userContent).toContain("label-jobs");
-    expect(callArgs.userContent).toContain("Job applications");
-    expect(callArgs.userContent).toContain("t1");
-    expect(callArgs.userContent).toContain("recruiter@company.com");
+  it("sends only one email and rule per call", async () => {
+    mockComplete.mockClear();
+    mockComplete.mockResolvedValueOnce("Yes\nIt asks to schedule an interview.");
+    await classifyMessageBySmartLabel(email, "Interview requests");
+    expect(mockComplete).toHaveBeenCalledExactlyOnceWith({
+      systemPrompt: expect.stringContaining("Yes or No"),
+      userContent: JSON.stringify({ description: "Interview requests", email }),
+    });
   });
 });

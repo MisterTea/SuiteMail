@@ -180,7 +180,7 @@ describe("metadataHistory", () => {
     await markLedgerEntriesSynced(["entry-1"], 999);
     expect(mockDb.execute).toHaveBeenCalledWith(
       expect.stringContaining("UPDATE metadata_ledger"),
-      ["entry-1", 999],
+      [999, "entry-1"],
     );
   });
 });
