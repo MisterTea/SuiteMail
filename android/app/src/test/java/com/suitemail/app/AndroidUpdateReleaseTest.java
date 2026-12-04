@@ -26,6 +26,14 @@ public class AndroidUpdateReleaseTest {
         assertEquals(-1, AndroidUpdateRelease.versionCode("0.1000.0"));
         assertEquals(-1, AndroidUpdateRelease.versionCode("999999999999999999999.0.0"));
     }
+    @Test public void decodesVersionCodesBackToVersionNames() {
+        assertEquals("0.1.0", AndroidUpdateRelease.versionName(AndroidUpdateRelease.versionCode("0.1.0")));
+        assertEquals("0.1.22", AndroidUpdateRelease.versionName(AndroidUpdateRelease.versionCode("0.1.22")));
+        assertEquals("2.15.999", AndroidUpdateRelease.versionName(AndroidUpdateRelease.versionCode("2.15.999")));
+        assertNull(AndroidUpdateRelease.versionName(0));
+        assertNull(AndroidUpdateRelease.versionName(-5));
+        assertNull(AndroidUpdateRelease.versionName(2_147_000_001L));
+    }
     @Test public void picksHighestEligibleVersionRegardlessOfOrder() throws Exception {
         JSONArray releases = new JSONArray().put(release("0.2.0")).put(release("0.10.0")).put(release("0.3.0"));
         assertEquals("0.10.0", AndroidUpdateRelease.select(releases, 1001, null, ARM64).version);

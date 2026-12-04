@@ -22,6 +22,16 @@ final class AndroidUpdateRelease {
         } catch (NumberFormatException e) { return -1; }
     }
 
+    static String versionName(long versionCode) {
+        if (versionCode < 1) return null;
+        long encoded = versionCode - 1;
+        long major = encoded / 1_000_000L;
+        if (major > 2146) return null;
+        long minor = (encoded / 1_000L) % 1_000L;
+        long patch = encoded % 1_000L;
+        return major + "." + minor + "." + patch;
+    }
+
     static AndroidUpdateRelease select(JSONArray releases, long installed, AndroidUpdateRelease best,
                                        String[] supportedAbis) throws Exception {
         for (int i = 0; i < releases.length(); i++) {

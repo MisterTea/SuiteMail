@@ -13,7 +13,7 @@ const adb = path.join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const gradle = path.join(root, 'android', process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
 const configPath = path.join(root,'android/app/src/main/assets/capacitor.config.json');
-const apk = path.join(root,'android/app/build/outputs/apk/debug/app-debug.apk');
+const apk = path.join(root,'android/app/build/outputs/apk/direct/debug/app-direct-debug.apk');
 const args = process.argv.slice(2);
 if (args.some(arg=>arg !== '--native')) throw new Error('Usage: npm run dev:android [-- --native]. Select a device with ANDROID_SERIAL.');
 let serial, server, child, originalConfig, forwarded = false, installed = false, stopping = false, restoring = false;
@@ -43,7 +43,7 @@ async function run(command, argv, capture = false) {
   });
 }
 const device = (...argv)=>run(adb,['-s',serial,...argv]);
-const assemble = ()=>run(gradle,['-p','android',`-PsuiteMailAbis=${process.env.ANDROID_ABIS || 'arm64-v8a'}`,'assembleDebug']);
+const assemble = ()=>run(gradle,['-p','android',`-PsuiteMailAbis=${process.env.ANDROID_ABIS || 'arm64-v8a'}`,'assembleDirectDebug']);
 const launch = async ()=>{
   await device('shell','am','force-stop','com.suitemail.app');
   await device('shell','am','start','-W','-n','com.suitemail.app/.MainActivity');

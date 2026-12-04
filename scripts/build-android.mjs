@@ -7,6 +7,9 @@ import { buildProtonBridge } from './proton-android/build.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const release = process.argv.includes('--release');
+const play = process.argv.includes('--play');
+const flavor = play ? 'play' : 'direct';
+const flavorCap = play ? 'Play' : 'Direct';
 const proton = release || process.env.ANDROID_PROTON_BRIDGE === '1';
 const protonFixture = process.env.ANDROID_PROTON_FIXTURE === '1';
 if (release && protonFixture) throw new Error('Android release builds cannot include the Proton test fixture');
@@ -64,7 +67,7 @@ const protonMode = release ? 'release' : protonFixture ? 'fixture' : 'device';
 const output = path.join(root,'dist-android');
 fs.mkdirSync(output,{recursive:true});
 
-function assemble(apkAbis, tasks, variant, fileName) {
+function runGradle(apkAbis, tasks) {
   const gradleArgs = ['-p', 'android', `-PsuiteMailAbis=${apkAbis.join(',')}`,
     ...(proton ? [`-PsuiteMailProtonPrototype=${protonMode}`] : []), ...tasks];
   if (process.platform === 'win32') {
@@ -73,17 +76,26 @@ function assemble(apkAbis, tasks, variant, fileName) {
   } else {
     run(path.join(root, 'android/gradlew'), gradleArgs);
   }
+}
+
+function assemble(apkAbis, tasks, variant, fileName) {
+  runGradle(apkAbis, tasks);
   const apk = path.join(output, fileName);
-  fs.copyFileSync(path.join(root, `android/app/build/outputs/apk/${variant}/app-${variant}.apk`), apk);
+  fs.copyFileSync(path.join(root, `android/app/build/outputs/apk/${flavor}/${variant}/app-${flavor}-${variant}.apk`), apk);
   console.log(`APK: ${apk}`);
 }
 
-if (release) {
+if (release && play) {
+  runGradle(abis, ['testPlayDebugUnitTest', 'bundlePlayRelease']);
+  const aab = path.join(output, `SuiteMail-${version}-android-play.aab`);
+  fs.copyFileSync(path.join(root, 'android/app/build/outputs/bundle/playRelease/app-play-release.aab'), aab);
+  console.log(`AAB: ${aab}`);
+} else if (release) {
   for (const [index, abi] of abis.entries()) {
-    assemble([abi], index === 0 ? ['testDebugUnitTest', 'assembleRelease'] : ['assembleRelease'],
+    assemble([abi], index === 0 ? ['testDirectDebugUnitTest', 'testPlayDebugUnitTest', 'assembleDirectRelease'] : ['assembleDirectRelease'],
       'release', `SuiteMail-${version}-android-${abi}.apk`);
   }
 } else {
-  const suffix = proton ? (protonFixture ? '-proton-fixture' : '-proton') : '';
-  assemble(abis, ['assembleDebug'], 'debug', `SuiteMail-${version}-android${suffix}-debug.apk`);
+  const suffix = (play ? '-play' : '') + (proton ? (protonFixture ? '-proton-fixture' : '-proton') : '');
+  assemble(abis, [`assemble${flavorCap}Debug`], 'debug', `SuiteMail-${version}-android${suffix}-debug.apk`);
 }

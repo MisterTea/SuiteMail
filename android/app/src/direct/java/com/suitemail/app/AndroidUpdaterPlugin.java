@@ -35,6 +35,7 @@ public class AndroidUpdaterPlugin extends Plugin {
     private static final long MAX_APK_BYTES = 512 * 1024 * 1024L;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean checking = new AtomicBoolean(), installing = new AtomicBoolean();
+    private final PlayStoreUpdater playUpdater = new PlayStoreUpdater();
     private volatile AndroidUpdateRelease available;
     private File ready;
 
@@ -45,13 +46,26 @@ public class AndroidUpdaterPlugin extends Plugin {
         return dir;
     }
 
+    private boolean usePlayStore() {
+        return InstallSource.isInstalledFromPlayStore(getContext());
+    }
+
     @Override public void load() {
+        playUpdater.registerLauncher(getActivity());
         // Cached APKs never outlive a process; they are downloaded and verified again before use.
         File[] files = cache().listFiles();
         if (files != null) for (File file : files) file.delete();
     }
 
+    @Override protected void handleOnResume() {
+        if (usePlayStore()) playUpdater.onResume(getContext(), getActivity());
+    }
+
     @PluginMethod public void check(PluginCall call) {
+        if (usePlayStore()) {
+            playUpdater.check(getContext(), call);
+            return;
+        }
         if (!checking.compareAndSet(false, true)) { call.reject("An update check is already running."); return; }
         executor.execute(() -> {
             try {
@@ -88,6 +102,10 @@ public class AndroidUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod public void install(PluginCall call) {
+        if (usePlayStore()) {
+            playUpdater.install(getContext(), getActivity(), call);
+            return;
+        }
         AndroidUpdateRelease update = available;
         if (update == null) { call.reject("Check for an update first."); return; }
         if (!installing.compareAndSet(false, true)) { call.reject("An update is already being installed."); return; }
