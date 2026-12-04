@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   addMailNotificationListener: vi.fn(),
   addListener: vi.fn(),
   getSetting: vi.fn(),
+  getThreadById: vi.fn(),
   navigateToLabel: vi.fn(),
 }));
 
@@ -20,7 +21,7 @@ vi.mock("@capacitor/local-notifications", () => ({ LocalNotifications: {
   schedule: vi.fn(),
 } }));
 vi.mock("../db/settings", () => ({ getSetting: mocks.getSetting, setSetting: vi.fn(async () => {}), addSettingChangeListener: vi.fn() }));
-vi.mock("../db/threads", () => ({ getThreadById: vi.fn() }));
+vi.mock("../db/threads", () => ({ getThreadById: mocks.getThreadById }));
 vi.mock("../ai/providerManager", () => ({ isAiAvailable: vi.fn() }));
 vi.mock("../ai/aiService", () => ({ summarizeInboxThread: vi.fn() }));
 vi.mock("../backgroundCheckers", () => ({ createBackgroundChecker: () => ({ start: vi.fn() }) }));
@@ -34,12 +35,14 @@ async function setup(platform: "android" | "ios") {
   vi.resetModules();
   mocks.getPlatform.mockReturnValue(platform);
   const { useAccountStore } = await import("@/stores/accountStore");
+  const { useUIStore } = await import("@/stores/uiStore");
   useAccountStore.setState({ accounts: [ACCOUNT, OTHER_ACCOUNT], activeAccountId: OTHER_ACCOUNT.id });
+  useUIStore.setState({ readFilter: "all" });
   const appReady = await import("../appReady");
   const manager = await import("./notificationManager");
   const hints = await import("./openHints");
   await manager.initNotifications();
-  return { useAccountStore, appReady, hints };
+  return { useAccountStore, useUIStore, appReady, hints };
 }
 
 function localNotificationListener() {
@@ -129,6 +132,39 @@ describe("opening a notification", () => {
     appReady.markAppReady();
     nativeOpenListener()({ accountId: "a1" });
     await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox"));
+  });
+
+  it("clears the unread filter when opening a notification for an already-read email", async () => {
+    const { appReady, useUIStore } = await setup("android");
+    useUIStore.setState({ readFilter: "unread" });
+    mocks.getThreadById.mockResolvedValueOnce({ id: "t1", account_id: "a1", is_read: 1, latest_message_id: "m1" });
+    appReady.markAppReady();
+
+    nativeOpenListener()(context);
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
+    expect(useUIStore.getState().readFilter).toBe("all");
+  });
+
+  it("keeps the unread filter when opening a notification for an unread email", async () => {
+    const { appReady, useUIStore } = await setup("android");
+    useUIStore.setState({ readFilter: "unread" });
+    mocks.getThreadById.mockResolvedValueOnce({ id: "t1", account_id: "a1", is_read: 0, latest_message_id: "m1" });
+    appReady.markAppReady();
+
+    nativeOpenListener()(context);
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
+    expect(useUIStore.getState().readFilter).toBe("unread");
+  });
+
+  it("clears the read filter when opening a notification for an unread email", async () => {
+    const { appReady, useUIStore } = await setup("android");
+    useUIStore.setState({ readFilter: "read" });
+    mocks.getThreadById.mockResolvedValueOnce({ id: "t1", account_id: "a1", is_read: 0, latest_message_id: "m1" });
+    appReady.markAppReady();
+
+    nativeOpenListener()(context);
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
+    expect(useUIStore.getState().readFilter).toBe("all");
   });
 
   it("gives up waiting for startup after the timeout so a failed startup can't swallow the tap", async () => {

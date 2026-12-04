@@ -1,6 +1,7 @@
 import { useUIStore } from "@/stores/uiStore";
+import { useThreadStore } from "@/stores/threadStore";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
-import { navigateToLabel } from "@/router/navigate";
+import { getSelectedThreadId, navigateBack, navigateToLabel } from "@/router/navigate";
 import { useState, useRef, useCallback } from "react";
 import { useAccountStore, type Account } from "@/stores/accountStore";
 import { Inbox, ChevronDown, Check, Plus, UserPlus, Calendar, Shield } from "lucide-react";
@@ -29,12 +30,20 @@ export function AccountSwitcher({
 
   const handleSwitch = useCallback(
     (id: string) => {
+      const changed = unified || id !== activeAccountId;
       setActiveAccount(id);
-      if (unified) navigateToLabel("inbox");
+      if (changed) {
+        useThreadStore.getState().selectThread(null);
+      }
+      if (unified) {
+        navigateToLabel("inbox");
+      } else if (changed && getSelectedThreadId()) {
+        navigateBack();
+      }
       useUIStore.getState().setMobileSidebarOpen(false);
       setOpen(false);
     },
-    [setActiveAccount, unified],
+    [activeAccountId, setActiveAccount, unified],
   );
 
   const handleAdd = useCallback(() => {
@@ -105,6 +114,7 @@ export function AccountSwitcher({
           )}
           {canUnify && (
             <button type="button" onClick={() => {
+                useThreadStore.getState().selectThread(null);
                 navigateToLabel("unified");
                 useUIStore.getState().setMobileSidebarOpen(false);
                 setOpen(false);

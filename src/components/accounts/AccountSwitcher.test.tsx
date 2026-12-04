@@ -1,13 +1,31 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+
+const mockNavigateBack = vi.fn();
+const mockNavigateToLabel = vi.fn();
+const mockGetSelectedThreadId = vi.fn<() => string | null>(() => null);
+
+vi.mock("@/router/navigate", () => ({
+  navigateBack: (...args: unknown[]) => mockNavigateBack(...args),
+  navigateToLabel: (...args: unknown[]) => mockNavigateToLabel(...args),
+  getSelectedThreadId: () => mockGetSelectedThreadId(),
+}));
+
 import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountStore } from "@/stores/accountStore";
+import { useThreadStore } from "@/stores/threadStore";
 
 describe("AccountSwitcher", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSelectedThreadId.mockReturnValue(null);
     useAccountStore.setState({
       accounts: [],
       activeAccountId: null,
+    });
+    useThreadStore.setState({
+      selectedThreadId: null,
+      selectedThreadIds: new Set(),
     });
   });
 
@@ -145,5 +163,75 @@ describe("AccountSwitcher", () => {
 
     // Dropdown is open, user email appears in trigger and dropdown
     expect(screen.getAllByText("user@proton.me").length).toBe(2);
+  });
+
+  it("clears selected message and multi-select when switching accounts", () => {
+    mockGetSelectedThreadId.mockReturnValue("thread-1");
+    useAccountStore.setState({
+      accounts: [
+        {
+          id: "1",
+          email: "john@example.com",
+          displayName: "John Doe",
+          avatarUrl: null,
+          isActive: true,
+        },
+        {
+          id: "2",
+          email: "jane@example.com",
+          displayName: "Jane Smith",
+          avatarUrl: null,
+          isActive: true,
+        },
+      ],
+      activeAccountId: "1",
+    });
+    useThreadStore.setState({
+      selectedThreadId: "thread-1",
+      selectedThreadIds: new Set(["thread-1", "thread-2"]),
+    });
+
+    render(<AccountSwitcher collapsed={false} onAddAccount={() => {}} />);
+    fireEvent.click(screen.getByText("John Doe"));
+    fireEvent.click(screen.getByText("Jane Smith"));
+
+    expect(useAccountStore.getState().activeAccountId).toBe("2");
+    expect(useThreadStore.getState().selectedThreadId).toBeNull();
+    expect(useThreadStore.getState().selectedThreadIds.size).toBe(0);
+    expect(mockNavigateBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears message selection when switching to All Accounts", () => {
+    useAccountStore.setState({
+      accounts: [
+        {
+          id: "1",
+          email: "john@example.com",
+          displayName: "John Doe",
+          avatarUrl: null,
+          isActive: true,
+        },
+        {
+          id: "2",
+          email: "jane@example.com",
+          displayName: "Jane Smith",
+          avatarUrl: null,
+          isActive: true,
+        },
+      ],
+      activeAccountId: "1",
+    });
+    useThreadStore.setState({
+      selectedThreadId: "thread-1",
+      selectedThreadIds: new Set(["thread-1", "thread-2"]),
+    });
+
+    render(<AccountSwitcher collapsed={false} onAddAccount={() => {}} />);
+    fireEvent.click(screen.getByText("John Doe"));
+    fireEvent.click(screen.getByText("All Accounts"));
+
+    expect(useThreadStore.getState().selectedThreadId).toBeNull();
+    expect(useThreadStore.getState().selectedThreadIds.size).toBe(0);
+    expect(mockNavigateToLabel).toHaveBeenCalledWith("unified");
   });
 });

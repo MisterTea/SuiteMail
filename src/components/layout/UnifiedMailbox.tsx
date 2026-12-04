@@ -5,12 +5,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Inbox, Menu, Search } from "lucide-react";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
-import { type Thread } from "@/stores/threadStore";
+import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { navigateToLabel, navigateToThread } from "@/router/navigate";
 import { getUnifiedThreads } from "@/services/db/unifiedMail";
 import { getThreadById } from "@/services/db/threads";
 import { mapDbThread } from "@/services/db/mapThread";
+import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { MailListScrollArea } from "./MailListScrollArea";
 
@@ -82,7 +83,10 @@ export function UnifiedMailbox() {
       setError(false);
       try {
         const rows = await getUnifiedThreads(mailAccounts.map((account) => account.id), query.trim() ? null : label, query.trim(), limit + 1, 0);
-        const results = await Promise.all(rows.slice(0, limit).map(mapDbThread));
+        const mapped = await Promise.all(rows.slice(0, limit).map(mapDbThread));
+        const results = !query.trim() && label === "INBOX"
+          ? mapped.filter((thread) => !isPendingInboxRemoval(thread.accountId, thread.id))
+          : mapped;
         if (current) {
           setThreads(results);
           setHasMore(rows.length > limit);
@@ -115,7 +119,7 @@ export function UnifiedMailbox() {
           {!query.trim() && <div className="flex flex-wrap gap-1" aria-label="Mail folders">
             {VIEWS.map((view) => (
               <button key={view.name} type="button" aria-pressed={label === view.label} className={`px-2 py-2 rounded-md text-sm ${label === view.label ? "bg-accent/15 text-accent" : "hover:bg-bg-hover"}`}
-                onClick={() => { setLabel(view.label); setLimit(PAGE_SIZE); navigateToLabel("unified"); }}>
+                onClick={() => { setLabel(view.label); setLimit(PAGE_SIZE); useThreadStore.getState().selectThread(null); navigateToLabel("unified"); }}>
                 {view.name}
               </button>
             ))}

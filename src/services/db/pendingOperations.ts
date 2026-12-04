@@ -138,7 +138,7 @@ export async function getPendingOpsForResource(
   const db = await getDb();
   return db.select<PendingOperation[]>(
     `SELECT * FROM pending_operations
-     WHERE account_id = $1 AND resource_id = $2 AND status = 'pending'
+     WHERE account_id = $1 AND resource_id = $2 AND status IN ('pending', 'executing')
      ORDER BY created_at ASC`,
     [accountId, resourceId],
   );

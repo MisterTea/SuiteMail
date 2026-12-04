@@ -306,4 +306,19 @@ describe("EmailList focused and other empty states", () => {
 
     vi.mocked(getThreadsForAccount).mockResolvedValue([]);
   });
+
+  it("clears multi-select message selection when changing mailbox label", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    const { rerender } = render(<EmailList />);
+    await waitFor(() => expect(useThreadStore.getState().isLoading).toBe(false));
+
+    act(() => {
+      useThreadStore.setState({ selectedThreadIds: new Set(["t-1", "t-2"]) });
+    });
+    expect(useThreadStore.getState().selectedThreadIds.size).toBe(2);
+
+    vi.mocked(useActiveLabel).mockReturnValue("sent");
+    rerender(<EmailList />);
+    await waitFor(() => expect(useThreadStore.getState().selectedThreadIds.size).toBe(0));
+  });
 });

@@ -25,7 +25,13 @@ import {
   getThreadsForOtherInbox,
   getUnreadFocusedInboxCount,
   getUnreadOtherInboxCount,
+  setThreadLabels,
 } from "./threads";
+import {
+  beginPendingInboxRemoval,
+  clearPendingInboxRemoval,
+  resetPendingInboxRemovals,
+} from "@/services/sync/pendingInboxRemovals";
 import { createMockDb } from "@/test/mocks";
 
 const mockDb = createMockDb();
@@ -266,5 +272,27 @@ describe("threads service - is_filtered filtering", () => {
 
     await getThreadsForOtherInbox("acc-1", 50, 0, "read");
     expect(mockDb.select.mock.calls[4]![0]).toContain("t.is_read = 1");
+  });
+
+  it("setThreadLabels strips INBOX while a thread has a pending inbox removal", async () => {
+    resetPendingInboxRemovals();
+    beginPendingInboxRemoval("acc-1", "thread-1");
+
+    await setThreadLabels("acc-1", "thread-1", ["INBOX", "STARRED", "UNREAD"]);
+
+    const insertedLabels = mockDb.execute.mock.calls
+      .filter((call) => String(call[0]).includes("INSERT OR IGNORE INTO thread_labels"))
+      .map((call) => (call[1] as unknown[])[2]);
+    expect(insertedLabels).toEqual(["STARRED", "UNREAD"]);
+
+    mockDb.execute.mockClear();
+    clearPendingInboxRemoval("acc-1", "thread-1");
+
+    await setThreadLabels("acc-1", "thread-1", ["INBOX", "STARRED"]);
+    const restoredLabels = mockDb.execute.mock.calls
+      .filter((call) => String(call[0]).includes("INSERT OR IGNORE INTO thread_labels"))
+      .map((call) => (call[1] as unknown[])[2]);
+    expect(restoredLabels).toEqual(["INBOX", "STARRED"]);
+    resetPendingInboxRemovals();
   });
 });

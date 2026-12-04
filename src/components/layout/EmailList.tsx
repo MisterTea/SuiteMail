@@ -32,6 +32,7 @@ import { addSettingChangeListener } from "@/services/db/settings";
 import { AICORE_READY_EVENT } from "@/services/ai/providers/aicoreProvider";
 import { MANUAL_MAIL_REFRESH_EVENT, refreshMail } from "@/services/gmail/refreshMail";
 import { archiveThread, trashThread, permanentDeleteThread, spamThread, markThreadRead, starThread } from "@/services/emailActions";
+import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { BatchActionBar } from "../email/BatchActionBar";
 import { MoveToFolderDialog } from "../email/MoveToFolderDialog";
 import { Trash2, X, Filter, ChevronRight, Package, FolderSearch, Pin, PenSquare, Menu, RotateCcw, Search, RefreshCw } from "lucide-react";
@@ -52,6 +53,15 @@ import { Capacitor } from "@capacitor/core";
 import { isAiAvailable } from "@/services/ai/providerManager";
 
 const PAGE_SIZE = 50;
+
+function isInboxLabelView(label: string): boolean {
+  return (
+    label === "inbox" ||
+    label === "focused" ||
+    label === "other" ||
+    Boolean(gmailViewLabelIds(label)?.includes("INBOX"))
+  );
+}
 
 function threadsAreEqual(a: Thread[], b: Thread[]): boolean {
   if (a.length !== b.length) return false;
@@ -388,7 +398,11 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
   useEffect(() => {
     clearSearch();
-  }, [activeAccountId, activeLabel, activeCategory, clearSearch]);
+    clearMultiSelect();
+    return () => {
+      clearMultiSelect();
+    };
+  }, [activeAccountId, activeLabel, activeCategory, clearSearch, clearMultiSelect]);
 
   // Keep the inbox route compatible with the selected account's provider.
   useEffect(() => {
@@ -478,6 +492,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         mapped.push(...retained.filter((thread) => latestThreads.get(thread.id)?.accountId === activeAccountId));
       }
 
+      if (isInboxLabelView(activeLabel)) {
+        mapped = mapped.filter((thread) => !isPendingInboxRemoval(thread.accountId, thread.id));
+      }
+
       if (request !== threadLoadRequest.current) return;
       if (!background || forceUpdate || !threadsAreEqual(useThreadStore.getState().threads, mapped)) {
         setThreads(mapped);
@@ -488,7 +506,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     } finally {
       if (!background && request === threadLoadRequest.current) setLoading(false);
     }
-  }, [activeAccountId, isSmartFolder, activeSmartFolder, isUnreadFolder, readFilter, openedUnreadIds, fetchThreadPage, setThreads, setLoading, mapDbThreads]);
+  }, [activeAccountId, activeLabel, isSmartFolder, activeSmartFolder, isUnreadFolder, readFilter, openedUnreadIds, fetchThreadPage, setThreads, setLoading, mapDbThreads]);
 
   const loadMore = useCallback(async () => {
     if (!activeAccountId || isSmartFolder || loadingMoreRef.current || !hasMore) return;
@@ -500,7 +518,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       const existing = useThreadStore.getState().threads;
       const offset = existing.length;
       const dbThreads = await fetchThreadPage(PAGE_SIZE, offset);
-      const mapped = await mapDbThreads(dbThreads);
+      const mappedRaw = await mapDbThreads(dbThreads);
+      const mapped = isInboxLabelView(activeLabel)
+        ? mappedRaw.filter((thread) => !isPendingInboxRemoval(thread.accountId, thread.id))
+        : mappedRaw;
       if (request !== threadLoadRequest.current) return;
       if (mapped.length > 0) {
         const current = useThreadStore.getState().threads;
@@ -519,7 +540,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [activeAccountId, isSmartFolder, hasMore, fetchThreadPage, setThreads, mapDbThreads]);
+  }, [activeAccountId, activeLabel, isSmartFolder, hasMore, fetchThreadPage, setThreads, mapDbThreads]);
 
   useEffect(() => {
     void loadThreads();

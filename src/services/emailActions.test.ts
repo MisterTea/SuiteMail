@@ -63,6 +63,10 @@ import {
 } from "./emailActions";
 import { navigateToThread, navigateBack, getSelectedThreadId } from "@/router/navigate";
 import { createMockEmailProvider, createMockUIStoreState, createMockThreadStoreState } from "@/test/mocks";
+import {
+  isPendingInboxRemoval,
+  resetPendingInboxRemovals,
+} from "@/services/sync/pendingInboxRemovals";
 
 const mockProvider = createMockEmailProvider();
 
@@ -371,6 +375,49 @@ describe("emailActions", () => {
       });
       expect(result.success).toBe(true);
       expect(mockProvider.createDraft).toHaveBeenCalledWith("base64data", undefined);
+    });
+  });
+
+  describe("pending inbox removal guard", () => {
+    beforeEach(() => {
+      resetPendingInboxRemovals();
+    });
+
+    it("marks thread as pending inbox removal while archive is in flight and during grace window", async () => {
+      let resolveArchive: (() => void) | undefined;
+      mockProvider.archive.mockImplementationOnce(
+        () => new Promise<void>((resolve) => { resolveArchive = resolve; }),
+      );
+
+      const promise = archiveThread("acct-1", "t1", ["m1"]);
+      // Synchronously marked before DB update or provider call resolves
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(true);
+
+      await vi.waitFor(() => expect(resolveArchive).toBeDefined());
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(true);
+
+      resolveArchive!();
+      const result = await promise;
+      expect(result.success).toBe(true);
+      // Still guarded during post-commit grace window
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(true);
+      resetPendingInboxRemovals();
+    });
+
+    it("clears pending inbox removal on permanent archive failure", async () => {
+      mockProvider.archive.mockRejectedValueOnce(new Error("Invalid request"));
+
+      const result = await archiveThread("acct-1", "t1", ["m1"]);
+      expect(result.success).toBe(false);
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(false);
+    });
+
+    it("clears pending inbox removal when addLabel restores INBOX", async () => {
+      await archiveThread("acct-1", "t1", ["m1"]);
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(true);
+
+      await executeEmailAction("acct-1", { type: "addLabel", threadId: "t1", labelId: "INBOX" });
+      expect(isPendingInboxRemoval("acct-1", "t1")).toBe(false);
     });
   });
 });

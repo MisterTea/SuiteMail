@@ -1,4 +1,5 @@
 import { getDb } from "./connection";
+import { isPendingInboxRemoval } from "../sync/pendingInboxRemovals";
 
 export interface DbThread {
   id: string;
@@ -156,6 +157,9 @@ export async function setThreadLabels(
   threadId: string,
   labelIds: string[],
 ): Promise<void> {
+  const effectiveLabelIds = isPendingInboxRemoval(accountId, threadId)
+    ? labelIds.filter((labelId) => labelId !== "INBOX")
+    : labelIds;
   const db = await getDb();
   // Remove existing labels
   await db.execute(
@@ -163,7 +167,7 @@ export async function setThreadLabels(
     [accountId, threadId],
   );
   // Insert new labels
-  for (const labelId of labelIds) {
+  for (const labelId of effectiveLabelIds) {
     await db.execute(
       "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, $3)",
       [accountId, threadId, labelId],

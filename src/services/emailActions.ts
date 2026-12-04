@@ -10,6 +10,11 @@ import { enqueuePendingOperation } from "@/services/db/pendingOperations";
 import { classifyError } from "@/utils/networkErrors";
 import { getDb } from "@/services/db/connection";
 import { navigateToThread, navigateBack, getSelectedThreadId } from "@/router/navigate";
+import {
+  beginPendingInboxRemoval,
+  clearPendingInboxRemoval,
+  finishPendingInboxRemoval,
+} from "@/services/sync/pendingInboxRemovals";
 
 // ---------------------------------------------------------------------------
 // Action types
@@ -337,6 +342,30 @@ async function executeViaProvider(
   }
 }
 
+function getInboxRemovalThreadId(action: EmailAction): string | null {
+  switch (action.type) {
+    case "archive":
+    case "trash":
+    case "permanentDelete":
+    case "moveToFolder":
+      return action.threadId;
+    case "spam":
+      return action.isSpam ? action.threadId : null;
+    default:
+      return null;
+  }
+}
+
+function getInboxRestoreThreadId(action: EmailAction): string | null {
+  if (action.type === "addLabel" && action.labelId === "INBOX") {
+    return action.threadId;
+  }
+  if (action.type === "spam" && !action.isSpam) {
+    return action.threadId;
+  }
+  return null;
+}
+
 export async function executeEmailAction(
   accountId: string,
   action: EmailAction,
@@ -345,55 +374,75 @@ export async function executeEmailAction(
     return { success: false, error: GMAIL_PERMANENT_DELETE_UNAVAILABLE };
   }
 
-  // 1. Optimistic UI update
-  applyOptimisticUpdate(action);
+  const inboxRestoreThreadId = getInboxRestoreThreadId(action);
+  if (inboxRestoreThreadId) {
+    clearPendingInboxRemoval(accountId, inboxRestoreThreadId);
+  }
 
-  // 2. Local DB update
+  const inboxRemovalThreadId = getInboxRemovalThreadId(action);
+  if (inboxRemovalThreadId) {
+    beginPendingInboxRemoval(accountId, inboxRemovalThreadId);
+  }
+
+  let removalOutcome: "succeeded" | "queued" | "failed" = "failed";
   try {
-    await applyLocalDbUpdate(accountId, action);
-    if (typeof window !== "undefined" && "threadId" in action) {
-      window.dispatchEvent(new Event("suitemail-thread-changed"));
+    // 1. Optimistic UI update
+    applyOptimisticUpdate(action);
+
+    // 2. Local DB update
+    try {
+      await applyLocalDbUpdate(accountId, action);
+      if (typeof window !== "undefined" && "threadId" in action) {
+        window.dispatchEvent(new Event("suitemail-thread-changed"));
+      }
+    } catch (err) {
+      console.warn("Local DB update failed:", err);
     }
-  } catch (err) {
-    console.warn("Local DB update failed:", err);
-  }
 
-  // 3. If offline, queue
-  const iosSend = action.type === "sendMessage" && isIOS();
-  if (!useUIStore.getState().isOnline) {
-    if (iosSend) return { success: false, error: "You’re offline. Your message is saved in Drafts." };
-    await enqueuePendingOperation(
-      accountId,
-      action.type,
-      getResourceId(action),
-      actionToParams(action),
-    );
-    return { success: true, queued: true };
-  }
-
-  // 4. Try online execution
-  try {
-    const data = await executeViaProvider(accountId, action);
-    return { success: true, data };
-  } catch (err) {
-    const classified = classifyError(err);
-
-    if (classified.isRetryable) {
-      if (iosSend) return { success: false, error: "Delivery couldn’t be confirmed. Check Sent before trying again. Your draft is saved." };
-      // Queue for retry
+    // 3. If offline, queue
+    const iosSend = action.type === "sendMessage" && isIOS();
+    if (!useUIStore.getState().isOnline) {
+      if (iosSend) return { success: false, error: "You’re offline. Your message is saved in Drafts." };
       await enqueuePendingOperation(
         accountId,
         action.type,
         getResourceId(action),
         actionToParams(action),
       );
+      removalOutcome = "queued";
       return { success: true, queued: true };
     }
 
-    // Permanent error — revert optimistic update
-    revertOptimisticUpdate(action);
-    console.error(`Email action ${action.type} failed permanently:`, err);
-    return { success: false, error: classified.message };
+    // 4. Try online execution
+    try {
+      const data = await executeViaProvider(accountId, action);
+      removalOutcome = "succeeded";
+      return { success: true, data };
+    } catch (err) {
+      const classified = classifyError(err);
+
+      if (classified.isRetryable) {
+        if (iosSend) return { success: false, error: "Delivery couldn’t be confirmed. Check Sent before trying again. Your draft is saved." };
+        // Queue for retry
+        await enqueuePendingOperation(
+          accountId,
+          action.type,
+          getResourceId(action),
+          actionToParams(action),
+        );
+        removalOutcome = "queued";
+        return { success: true, queued: true };
+      }
+
+      // Permanent error — revert optimistic update
+      revertOptimisticUpdate(action);
+      console.error(`Email action ${action.type} failed permanently:`, err);
+      return { success: false, error: classified.message };
+    }
+  } finally {
+    if (inboxRemovalThreadId) {
+      finishPendingInboxRemoval(accountId, inboxRemovalThreadId, removalOutcome);
+    }
   }
 }
 
@@ -410,7 +459,19 @@ export async function executeQueuedAction(
     throw new Error(GMAIL_PERMANENT_DELETE_UNAVAILABLE);
   }
   const action = { ...params, type: operationType } as EmailAction;
-  await executeViaProvider(accountId, action);
+  const inboxRemovalThreadId = getInboxRemovalThreadId(action);
+  if (inboxRemovalThreadId) {
+    beginPendingInboxRemoval(accountId, inboxRemovalThreadId);
+  }
+  let succeeded = false;
+  try {
+    await executeViaProvider(accountId, action);
+    succeeded = true;
+  } finally {
+    if (inboxRemovalThreadId) {
+      finishPendingInboxRemoval(accountId, inboxRemovalThreadId, succeeded ? "succeeded" : "failed");
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +496,7 @@ export function archiveThread(
         ? {
             label: "Undo",
             onClick: async () => {
+              clearPendingInboxRemoval(accountId, threadId);
               useToastStore.getState().dismissToast();
               const currentStore = useThreadStore.getState();
               if (currentStore?.threads && !currentStore.threads.some((t) => t.id === threadId)) {
@@ -491,6 +553,7 @@ export function trashThread(
         ? {
             label: "Undo",
             onClick: async () => {
+              clearPendingInboxRemoval(accountId, threadId);
               useToastStore.getState().dismissToast();
               const currentStore = useThreadStore.getState();
               if (currentStore?.threads && !currentStore.threads.some((t) => t.id === threadId)) {

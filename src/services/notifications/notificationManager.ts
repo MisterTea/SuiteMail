@@ -6,9 +6,11 @@ import { LocalNotifications } from "@capacitor/local-notifications";
 import { getDb } from "../db/connection";
 import { getMessagesForThread } from "../db/messages";
 import { getThreadById } from "../db/threads";
+import { getThreadForReading } from "../db/threadForReading";
 import { getVipSenders } from "../db/notificationVips";
 import { useAccountStore } from "@/stores/accountStore";
 import { useToastStore } from "@/stores/toastStore";
+import { useUIStore } from "@/stores/uiStore";
 import { areMailboxNotificationsEnabled, getAccountNotificationPreferences, isDuringQuietHours } from "./notificationPreferences";
 import { createBackgroundChecker } from "../backgroundCheckers";
 import { normalizeEmail } from "@/utils/emailUtils";
@@ -563,7 +565,8 @@ export async function openNotification(context?: NotificationContext): Promise<v
   if (!context?.accountId && !context?.threadId) return;
   console.info(`[notifications] Opening notification thread=${context.threadId ?? "-"} account=${context.accountId ?? "-"} (app ${ready ? "already running" : `started up, waited ${Date.now() - tappedAt}ms`})`);
   const { accounts, activeAccountId, setActiveAccount } = useAccountStore.getState();
-  const account = accounts.find((item) => item.id === (context.accountId ?? activeAccountId));
+  const targetAccountId = context.accountId ?? activeAccountId;
+  const account = accounts.find((item) => item.id === targetAccountId);
   if (context.accountId) {
     if (!account) {
       // The account was removed since the notification was posted.
@@ -574,6 +577,22 @@ export async function openNotification(context?: NotificationContext): Promise<v
   }
   const inboxLabel = account?.provider === "ews" ? "focused" : "inbox";
   if (context.threadId) {
+    if (targetAccountId) {
+      const { readFilter, setReadFilter } = useUIStore.getState();
+      if (readFilter !== "all") {
+        try {
+          const row = await getThreadForReading(targetAccountId, context.threadId);
+          if (
+            (readFilter === "unread" && row?.is_read === 1) ||
+            (readFilter === "read" && row?.is_read === 0)
+          ) {
+            setReadFilter("all");
+          }
+        } catch {
+          // Don't block opening the notification if the read-state lookup fails.
+        }
+      }
+    }
     if (context.accountId) rememberThreadHint(context.accountId, context.threadId, context);
     navigateToLabel(inboxLabel, { threadId: context.threadId });
   } else {
