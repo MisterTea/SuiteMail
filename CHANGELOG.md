@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.23 (2026-12-04)
+
+* Request read-only access to the Google Calendar list while retaining event editing on calendars where the user has write access.
+* Improve inbox updates after moving conversations and refine thread navigation.
+* Separate direct-download and Google Play Android build variants.
+
 ## 0.1.22 (2026-12-02)
 
 * Filter unread and read conversations directly in SQL and preserve loaded pagination depth across sync reloads so the conversation list stays steady while syncing.
