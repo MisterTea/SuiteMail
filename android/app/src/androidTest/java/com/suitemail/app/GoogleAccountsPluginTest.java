@@ -14,24 +14,19 @@ public class GoogleAccountsPluginTest {
     private static final String EMAIL = "mailbox@example.com";
 
     @Test public void mailboxReauthorizationTargetsTheExistingAccount() {
-        AuthorizationRequest request = GoogleAccountsPlugin.buildAuthorizationRequest(EMAIL, true);
+        AuthorizationRequest request = GoogleAccountsPlugin.buildAuthorizationRequest(EMAIL);
 
         assertEquals(EMAIL, request.getAccount().name);
     }
 
-    @Test public void mailboxAuthorizationStillRequestsMailAndCalendar() {
-        assertMailboxScopes(false, "calendar.readonly");
-        assertMailboxScopes(true, "calendar.calendarlist.readonly");
-    }
-
-    private void assertMailboxScopes(boolean narrowCalendarAccess, String calendarListScope) {
-        AuthorizationRequest request = GoogleAccountsPlugin.buildAuthorizationRequest("", narrowCalendarAccess);
+    @Test public void mailboxAuthorizationRequestsTheExactScopes() {
+        AuthorizationRequest request = GoogleAccountsPlugin.buildAuthorizationRequest("");
 
         assertEquals(Set.of(
             new Scope("https://www.googleapis.com/auth/gmail.modify"),
             new Scope("https://www.googleapis.com/auth/userinfo.email"),
             new Scope("https://www.googleapis.com/auth/userinfo.profile"),
-            new Scope("https://www.googleapis.com/auth/" + calendarListScope),
+            new Scope("https://www.googleapis.com/auth/calendar.calendarlist.readonly"),
             new Scope("https://www.googleapis.com/auth/calendar.events")
         ), new HashSet<>(request.getRequestedScopes()));
         assertEquals(AuthorizationRequest.Prompt.SELECT_ACCOUNT, request.getPrompt());

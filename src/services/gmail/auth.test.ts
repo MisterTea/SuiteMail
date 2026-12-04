@@ -7,23 +7,23 @@ vi.mock("@/platform", () => ({
   platformOpenUrl: vi.fn(),
 }));
 
-const baseScopes = [
+const scopesWithoutCalendarList = [
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/userinfo.email",
   "https://www.googleapis.com/auth/userinfo.profile",
 ];
-const legacyCalendarList = "https://www.googleapis.com/auth/calendar.readonly";
-const narrowCalendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+const expectedScopes = [
+  ...scopesWithoutCalendarList,
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+];
 
 describe("startOAuthFlow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("VITE_GOOGLE_CALENDAR_LIST_SCOPE", "0");
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -39,12 +39,7 @@ describe("startOAuthFlow", () => {
     );
   });
 
-  it.each([
-    { review: "0", calendarList: legacyCalendarList },
-    { review: "1", calendarList: narrowCalendarList },
-  ])("requests the exact desktop OAuth scopes with review flag $review", async ({ review, calendarList }) => {
-    vi.stubEnv("VITE_GOOGLE_CALENDAR_LIST_SCOPE", review);
-    const expectedScopes = [...baseScopes, calendarList];
+  it("requests the exact desktop OAuth scopes", async () => {
     let capturedState: string | undefined;
 
     vi.mocked(platform.platformInvoke).mockImplementation(async (cmd: string, args: unknown) => {
@@ -109,7 +104,7 @@ describe("startOAuthFlow", () => {
     expect(openedUrl).toContain("code_challenge=");
     expect(openedUrl).toContain("code_challenge_method=S256");
     expect(openedUrl).toContain(`state=${capturedState}`);
-    expect(new URL(openedUrl).searchParams.get("scope")?.split(" ").sort()).toEqual(expectedScopes.sort());
+    expect(new URL(openedUrl).searchParams.get("scope")?.split(" ").sort()).toEqual([...expectedScopes].sort());
   });
 
   it.each([true, false])("passes the client secret and accepts a complete grant only (%s)", async (complete) => {
@@ -133,7 +128,7 @@ describe("startOAuthFlow", () => {
             access_token: "mock-token",
             expires_in: 3600,
             token_type: "Bearer",
-            scope: (complete ? [...baseScopes, legacyCalendarList] : baseScopes).join(" "),
+            scope: (complete ? expectedScopes : scopesWithoutCalendarList).join(" "),
           }),
         };
       }

@@ -4,7 +4,7 @@ Google (Gmail) in Add Account now opens Google Play services' native account/con
 
 No Google password, desktop client secret, or Google refresh token is required or stored for this Android path. Access tokens are encrypted through the existing SQLite account layer. Play services owns token caching and renewal. SuiteMail silently checks authorization for the particular email after startup and periodically during use; a Gmail 401 clears the rejected native token before a single retry. Missing/revoked access surfaces a reconnect error, never a background consent window. Cancelled or incomplete authorization does not create an account. IMAP / SMTP remains a separate app-password alternative.
 
-The requested permissions match SuiteMail's mail and calendar integration: Gmail modify (including read, send and label operations), Google profile/email, calendar read, and calendar events. Mail and calendar grants are checked before accepting an account, so declining them cannot create an account that immediately fails silent renewal. The selected identity is fetched from Google's userinfo endpoint; identity is not inferred from an arbitrary account name supplied by the frontend.
+The requested permissions match SuiteMail's mail and calendar integration: Gmail modify (including read, send and label operations), Google profile/email, read-only calendar list access, and calendar events. Mail and calendar grants are checked before accepting an account, so declining them cannot create an account that immediately fails silent renewal. The selected identity is fetched from Google's userinfo endpoint; identity is not inferred from an arbitrary account name supplied by the frontend.
 
 ## SuiteLeaf project
 
@@ -52,7 +52,7 @@ cd android
 
 No client ID or client secret is entered in SuiteMail for this device-only authorization flow. Google identifies the Android OAuth registration from the package and signing certificate. Server auth-code exchange and server-side refresh tokens are not used. A desktop OAuth client does not register an Android signing certificate.
 
-Desktop and Android **Add Account** request the same scopes in the review build:
+Desktop and Android **Add Account** request the same scopes:
 
 ```text
 https://www.googleapis.com/auth/gmail.modify
@@ -61,8 +61,6 @@ https://www.googleapis.com/auth/userinfo.profile
 https://www.googleapis.com/auth/calendar.calendarlist.readonly
 https://www.googleapis.com/auth/calendar.events
 ```
-
-Set `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1` in the shell when running the desktop frontend build (for example, `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1 npm run build`) or building the Android APK (for example, `VITE_GOOGLE_CALENDAR_LIST_SCOPE=1 npm run build:android`). Gradle reads the shell variable when building the APK. Standard builds request `calendar.readonly` in place of `calendar.calendarlist.readonly` until the new scope is approved and the build setting is enabled for release. Use the review build with a fresh test grant for recording. Compare each client's request with Google Auth Platform → Data Access before submitting.
 
 Android background mail workers request only `gmail.modify`. The iOS mailbox flow also requests only `gmail.modify`. Faster Gmail alerts use a separate Google identity flow on mobile. Identity permissions should be checked against each flow in the consent recording.
 

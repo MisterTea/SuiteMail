@@ -40,14 +40,11 @@ public class GoogleAccountsPlugin extends Plugin {
     private static final String EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
     static final String MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
     private static final String PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile";
-    private static final String CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
-
-    private static List<String> requiredScopes(boolean narrowCalendarAccess) {
-        String calendarListScope = narrowCalendarAccess
-            ? "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-            : "https://www.googleapis.com/auth/calendar.readonly";
-        return Arrays.asList(MAIL_SCOPE, calendarListScope, CALENDAR_EVENTS_SCOPE);
-    }
+    private static final List<String> REQUIRED_SCOPES = Arrays.asList(
+        MAIL_SCOPE,
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events"
+    );
 
     private ActivityResultLauncher<IntentSenderRequest> consent;
     private PluginCall interactiveCall;
@@ -163,7 +160,7 @@ public class GoogleAccountsPlugin extends Plugin {
     }
 
     private void request(PluginCall call, String email, boolean interactive) {
-        Identity.getAuthorizationClient(getActivity()).authorize(buildAuthorizationRequest(email, narrowCalendarAccess()))
+        Identity.getAuthorizationClient(getActivity()).authorize(buildAuthorizationRequest(email))
             .addOnSuccessListener(result -> {
                 if (result.hasResolution()) {
                     if (!interactive) {
@@ -177,12 +174,8 @@ public class GoogleAccountsPlugin extends Plugin {
             .addOnFailureListener(e -> failure(call, e));
     }
 
-    private boolean narrowCalendarAccess() {
-        return getContext().getResources().getBoolean(R.bool.google_calendar_list_scope);
-    }
-
-    static AuthorizationRequest buildAuthorizationRequest(String email, boolean narrowCalendarAccess) {
-        List<Scope> scopes = requiredScopes(narrowCalendarAccess).stream().map(Scope::new)
+    static AuthorizationRequest buildAuthorizationRequest(String email) {
+        List<Scope> scopes = REQUIRED_SCOPES.stream().map(Scope::new)
             .collect(Collectors.toList());
         scopes.add(new Scope(EMAIL_SCOPE));
         scopes.add(new Scope(PROFILE_SCOPE));
@@ -195,7 +188,7 @@ public class GoogleAccountsPlugin extends Plugin {
 
     private void complete(PluginCall call, AuthorizationResult result) {
         String token = result.getAccessToken();
-        if (token == null || token.isEmpty() || !result.getGrantedScopes().containsAll(requiredScopes(narrowCalendarAccess()))) {
+        if (token == null || token.isEmpty() || !result.getGrantedScopes().containsAll(REQUIRED_SCOPES)) {
             reject(call, "Mail and calendar access was not fully granted. Allow the requested access when reconnecting.", "GOOGLE_PERMISSION_REQUIRED"); return;
         }
         JSObject data = new JSObject();
