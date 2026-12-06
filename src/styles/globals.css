@@ -640,8 +640,29 @@ body {
 .native-phone #root > .h-screen {
   height: calc(100dvh - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
 }
+@media (min-width: 768px) {
+  .native-phone #root {
+    padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  }
+  .native-phone #root > .h-screen {
+    height: calc(
+      100dvh
+      - var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+      - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+    );
+  }
+}
 .native-phone [role="dialog"] {
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+.native-phone [role="dialog"] .modal-panel {
+  max-height: calc(
+    var(--mobile-viewport-height, 100dvh)
+    - var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+    - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+    - 16px
+  );
 }
 
 /* Native phone ergonomics. */
@@ -717,23 +738,33 @@ body {
   .native-phone [data-android-feedback][data-composer-open] { bottom: calc(144px + var(--safe-area-inset-bottom, 0px)); }
   .native-phone [data-android-feedback][data-bulk-selected] { bottom: calc(216px + var(--safe-area-inset-bottom, 0px)); }
   .native-phone [role="dialog"] { overscroll-behavior: contain; }
-  .native-phone [role="dialog"] .modal-panel { max-height: calc(var(--mobile-viewport-height, 100dvh) - 32px); }
+  .native-phone [role="dialog"] .modal-panel {
+    max-height: calc(
+      var(--mobile-viewport-height, 100dvh)
+      - var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+      - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+      - 16px
+    );
+  }
   .native-phone [role="dialog"] h3 { font-size: 18px; }
   .native-phone [role="dialog"] button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 }
 .native-phone[data-mobile-keyboard="open"] [data-android-feedback] {
-  top: max(16px, calc(var(--mobile-viewport-height, 100dvh) - 72px));
+  top: max(calc(16px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))), calc(var(--mobile-viewport-height, 100dvh) - 72px));
   right: 16px;
   bottom: auto;
 }
 .native-phone[data-mobile-keyboard="open"] [data-android-feedback][data-composer-open] {
-  top: max(16px, calc(var(--mobile-viewport-height, 100dvh) - 200px));
+  top: max(calc(16px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))), calc(var(--mobile-viewport-height, 100dvh) - 200px));
 }
 @media (max-width: 767px) {
   .native-phone [data-message-sender-row] { flex-direction: column; align-items: flex-start; gap: 4px; }
   .native-phone [data-message-address-inline] { display: none; }
   .native-phone [data-message-date] { background: transparent; border: 0; padding: 0; }
-  .native-phone aside { padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); }
+  .native-phone aside {
+    padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  }
 }
 @media (max-width: 767px) {
   .native-phone [data-thread-pin-toggle] { display: none; }

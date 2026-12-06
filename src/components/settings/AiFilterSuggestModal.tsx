@@ -382,7 +382,7 @@ export function AiFilterSuggestModal({
       aria-modal="true"
       aria-labelledby="filter-modal-title"
       className={`fixed inset-0 z-[70] flex items-center justify-center ${androidMobile ? "p-0" : "p-4"}`}
-      style={androidMobile ? { height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined}
+      style={androidMobile ? { top: "var(--mobile-viewport-top, 0px)", height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined}
     >
       {/* Backdrop */}
       <div
@@ -921,8 +921,7 @@ export function AiFilterSuggestModal({
         </div>
 
         {/* Footer / User Decision */}
-        <div className={`shrink-0 px-5 py-3.5 border-t border-border-primary bg-bg-secondary ${androidMobile ? "[&>div]:flex-col [&>div]:gap-2 [&>div>span]:hidden [&>div>div]:w-full [&>div>div]:justify-end [&>div>div]:flex-col-reverse [&>div>div>button]:w-full [&>div>div>button]:justify-center [&_button]:min-h-12 [&_button]:text-sm" : "flex items-center justify-between"}`}
-          style={androidMobile ? { paddingBottom: "max(12px, var(--safe-area-inset-bottom, 0px))" } : undefined}>
+        <div className={`shrink-0 px-5 py-3.5 border-t border-border-primary bg-bg-secondary ${androidMobile ? "[&>div]:flex-col [&>div]:gap-2 [&>div>span]:hidden [&>div>div]:w-full [&>div>div]:justify-end [&>div>div]:flex-col-reverse [&>div>div>button]:w-full [&>div>div>button]:justify-center [&_button]:min-h-12 [&_button]:text-sm" : "flex items-center justify-between"}`}>
           {!suggestedFilter ? (
             mode === "ai" ? (
               <div className="flex items-center justify-between w-full">

@@ -119,7 +119,7 @@ export function AgentConsentPopover() {
       />
 
       {/* Popover Card */}
-      <div className="relative bg-bg-primary border border-border-primary rounded-xl glass-modal shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[85vh]">
+      <div className="relative bg-bg-primary border border-border-primary rounded-xl glass-modal shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[min(85vh,calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-2rem))]">
         {/* Header */}
         <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-border-primary bg-bg-secondary">
           <div className="p-1 rounded-md bg-bg-tertiary">{icon}</div>

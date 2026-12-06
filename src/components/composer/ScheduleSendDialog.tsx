@@ -224,7 +224,7 @@ export function ScheduleSendDialog({ onSchedule, onClose }: ScheduleSendDialogPr
         </div>
       }
     >
-      <div className="p-4 space-y-3.5 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] sm:pb-4">
+      <div className={`p-4 space-y-3.5 ${android ? "pb-6" : "pb-[max(1.5rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"} sm:pb-4`}>
         {android && <p className="text-sm text-text-secondary" role="note">Keep SuiteMail open and connected to send at the selected time. If the app is closed, sending waits until you reopen it. This also applies to repeated sends.</p>}
         {/* Recurrence Selector */}
         <div className="flex items-center justify-between px-3.5 py-2.5 bg-bg-secondary/70 hover:bg-bg-secondary rounded-xl border border-border-primary/60 transition-colors min-h-[48px]">

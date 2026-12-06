@@ -277,6 +277,10 @@ export function MoveToFolderDialog({
     >
       <div
         ref={overlayRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Move to folder"
+        style={android ? { top: "var(--mobile-viewport-top, 0px)", bottom: "auto", height: "var(--mobile-viewport-height, 100dvh)" } : undefined}
         className="fixed inset-0 z-50 flex items-end sm:items-start justify-center p-0 sm:p-4 pt-0 sm:pt-[14vh]"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
@@ -287,7 +291,7 @@ export function MoveToFolderDialog({
           aria-hidden="true"
         />
         <div
-          className="modal-panel relative flex flex-col bg-bg-primary/95 dark:bg-bg-primary/95 backdrop-blur-xl border-t sm:border border-border-primary/80 dark:border-white/10 rounded-t-[28px] sm:rounded-2xl glass-modal w-full sm:w-[380px] max-h-[85vh] sm:max-h-[80vh] shadow-2xl overflow-hidden transition-all duration-200 pb-safe"
+          className={`modal-panel relative flex flex-col bg-bg-primary/95 dark:bg-bg-primary/95 backdrop-blur-xl border-t sm:border border-border-primary/80 dark:border-white/10 rounded-t-[28px] sm:rounded-2xl glass-modal w-full sm:w-[380px] max-h-[85vh] sm:max-h-[80vh] shadow-2xl overflow-hidden transition-all duration-200 ${android ? "pb-3" : "pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"} sm:pb-0`}
           onKeyDown={handleKeyDown}
         >
           {/* Mobile Sheet Drag Handle */}

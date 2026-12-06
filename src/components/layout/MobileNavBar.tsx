@@ -63,7 +63,7 @@ export function MobileNavBar() {
     {floatingFeedback}
     <nav
       aria-label="Mobile navigation"
-      className={`md:hidden fixed bottom-0 left-0 right-0 z-30 grid items-center py-1.5 border-t border-border-primary bg-bg-primary/95 backdrop-blur-md glass-panel shadow-lg select-none ${showCompose ? "grid-cols-8" : "grid-cols-7"}`}
+      className={`md:hidden fixed bottom-0 left-0 right-0 z-30 grid items-center pt-1.5 pb-[max(0.375rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] border-t border-border-primary bg-bg-primary/95 backdrop-blur-md glass-panel shadow-lg select-none ${showCompose ? "grid-cols-8" : "grid-cols-7"}`}
     >
       {/* Menu / Folders Drawer Trigger */}
       <button

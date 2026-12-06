@@ -1001,7 +1001,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       >
         <div
           ref={multiSelectBarRef}
-          data-bulk-anchor className="absolute bottom-[calc(max(5.25rem,4.25rem+env(safe-area-inset-bottom,0px)))] md:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto"
+          data-bulk-anchor className="absolute bottom-[calc(max(5.25rem,4.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto"
         >
           <BatchActionBar
             selectedCount={multiSelectCount}

@@ -179,7 +179,13 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
 
   return (
     <CSSTransition nodeRef={overlayRef} in={isOpen} timeout={200} classNames="modal" unmountOnExit>
-    <div ref={overlayRef} className="fixed inset-0 z-[60] flex items-start justify-center pt-[15vh]">
+    <div
+      ref={overlayRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      className="fixed inset-0 z-[60] flex items-start justify-center px-4 pt-[max(15vh,calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem))] pb-[max(1rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"
+    >
       <div className="absolute inset-0 bg-black/30 glass-backdrop" onClick={onClose} />
       <div className="relative bg-bg-primary border border-border-primary rounded-lg glass-modal w-full max-w-lg overflow-hidden modal-panel">
         {/* Input */}

@@ -133,4 +133,23 @@ describe("Modal", () => {
       focus.mockRestore();
     }
   });
+
+  it("uses the mobile viewport container on native phones so safe-area padding keeps sheets inside bounds", () => {
+    nativePhone.value = true;
+    try {
+      render(
+        <Modal isOpen={true} onClose={() => {}} title="PDF Preview" panelClassName="max-w-[90vw] max-h-[85vh] flex flex-col">
+          <p>PDF pages</p>
+        </Modal>,
+      );
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveStyle({
+        top: "var(--mobile-viewport-top, 0px)",
+        bottom: "auto",
+        height: "var(--mobile-viewport-height, 100dvh)",
+      });
+    } finally {
+      nativePhone.value = false;
+    }
+  });
 });

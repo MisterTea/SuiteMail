@@ -217,6 +217,7 @@ export function SnoozeDialog({ isOpen = true, onSnooze, onClose }: SnoozeDialogP
         role="dialog"
         aria-modal="true"
         aria-labelledby="snooze-dialog-title"
+        style={android ? { top: "var(--mobile-viewport-top, 0px)", bottom: "auto", height: "var(--mobile-viewport-height, 100dvh)" } : undefined}
         className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
@@ -235,7 +236,7 @@ export function SnoozeDialog({ isOpen = true, onSnooze, onClose }: SnoozeDialogP
             transform: dragOffset > 0 ? `translateY(${dragOffset}px)` : undefined,
             transition: dragOffset > 0 ? "none" : undefined,
           }}
-          className="modal-panel relative flex flex-col w-full sm:w-[420px] max-w-full sm:max-w-md bg-bg-primary dark:bg-zinc-900 border-t sm:border border-border-primary/80 rounded-t-[28px] sm:rounded-2xl shadow-2xl overflow-hidden transition-all duration-150 max-h-[88dvh] sm:max-h-[85dvh] pb-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] sm:pb-3"
+          className={`modal-panel relative flex flex-col w-full sm:w-[420px] max-w-full sm:max-w-md bg-bg-primary dark:bg-zinc-900 border-t sm:border border-border-primary/80 rounded-t-[28px] sm:rounded-2xl shadow-2xl overflow-hidden transition-all duration-150 max-h-[88dvh] sm:max-h-[85dvh] ${android ? "pb-3" : "pb-[max(1.25rem,calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+0.75rem))]"} sm:pb-3`}
         >
           {/* Mobile Drag Handle (Material 3 pill affordance) */}
           <div

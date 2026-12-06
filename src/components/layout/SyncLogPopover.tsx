@@ -70,7 +70,7 @@ export function SyncLogPopover({ onClose }: SyncLogPopoverProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg max-h-[80vh] flex flex-col rounded-xl border border-border-primary bg-bg-primary shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[min(80vh,calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-2rem))] flex flex-col rounded-xl border border-border-primary bg-bg-primary shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border-primary">
           <div className="min-w-0">
             <h3 id="sync-log-popover-title" className="text-sm font-semibold text-text-primary">

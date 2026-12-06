@@ -63,9 +63,14 @@ export function AskInbox({ isOpen, onClose }: AskInboxProps) {
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-start justify-center pt-[10vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ask My Inbox"
+      className="fixed inset-0 z-[60] flex items-start justify-center px-4 pt-[max(10vh,calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+1rem))] pb-[max(1rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"
+    >
       <div className="absolute inset-0 bg-black/30 glass-backdrop" onClick={onClose} />
-      <div className="relative bg-bg-primary border border-border-primary rounded-lg glass-modal w-full max-w-lg overflow-hidden flex flex-col max-h-[70vh]">
+      <div className="relative bg-bg-primary border border-border-primary rounded-lg glass-modal w-full max-w-lg overflow-hidden flex flex-col max-h-[min(70vh,calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-2rem))]">
         {/* Header */}
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border-primary bg-bg-secondary">
           <Sparkles size={16} className="text-accent" />

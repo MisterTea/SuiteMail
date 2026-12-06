@@ -356,7 +356,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       )}
       {showMore && <Modal isOpen onClose={() => setShowMore(false)} title="Message actions" width="w-full max-w-md">
         <div className={androidMobile
-          ? "max-h-[calc(var(--mobile-viewport-height,100dvh)-9rem)] overflow-y-auto overscroll-contain px-2 py-1"
+          ? "max-h-[calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-6rem)] overflow-y-auto overscroll-contain px-2 py-1"
           : "space-y-1 px-3 pb-4"}>
           {!androidMobile && <p className="truncate px-3 py-2 text-sm text-text-tertiary">{thread.subject}</p>}
           {[

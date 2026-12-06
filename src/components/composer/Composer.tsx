@@ -1143,7 +1143,7 @@ export function Composer() {
           {showMore && <div className="flex flex-wrap items-center gap-2 w-full pb-1"><SignatureSelector /><TemplatePicker editor={editor} /><button type="button" className="min-h-[40px] px-3 text-sm text-danger" onClick={() => setConfirmDiscard(true)}>Discard draft</button></div>}
         </div>}
         {/* Footer */}
-        <div data-composer-footer className="shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div data-composer-footer className={`shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl ${androidMobile ? "pb-3" : "pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"}`}>
           <div className={androidMobile ? "hidden" : "flex items-center gap-2 sm:gap-3 min-w-0"}>
             <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-bg-tertiary/50 border border-border-primary/40 text-xs text-text-secondary font-medium min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>

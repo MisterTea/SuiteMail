@@ -82,7 +82,7 @@ export function ScheduledSendToast() {
         ref={toastRef}
         role="status"
         aria-live="polite"
-        className="fixed bottom-[calc(max(5.5rem,4.5rem+env(safe-area-inset-bottom,0px)))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] sm:w-auto sm:max-w-xl bg-text-primary text-bg-primary rounded-2xl sm:rounded-xl shadow-2xl overflow-hidden border border-border-primary/20 backdrop-blur-md transition-all"
+        className="fixed bottom-[calc(max(5.5rem,4.5rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1.5rem)] sm:w-auto sm:max-w-xl bg-text-primary text-bg-primary rounded-2xl sm:rounded-xl shadow-2xl overflow-hidden border border-border-primary/20 backdrop-blur-md transition-all"
       >
         <div className="px-3.5 sm:px-4 py-2 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
           {/* Status icon, chip & delivery description */}

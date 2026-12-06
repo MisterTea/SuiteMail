@@ -65,13 +65,13 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         aria-labelledby={renderHeader === undefined ? titleId : undefined}
-        style={androidMobile ? {top:"var(--safe-area-inset-top, 0px)",bottom:"auto",height:"calc(var(--mobile-viewport-height, 100dvh) - var(--safe-area-inset-top, 0px))"} : undefined}
+        style={androidMobile ? {top:"var(--mobile-viewport-top, 0px)",bottom:"auto",height:"var(--mobile-viewport-height, 100dvh)"} : undefined}
         className={`fixed inset-0 ${zIndex} flex items-end sm:items-center justify-center p-0 sm:p-4`}
         onContextMenu={(e) => e.stopPropagation()}
       >
         <div className="absolute inset-0 bg-black/40 glass-backdrop transition-opacity" onClick={onClose} />
         <div
-          className={`modal-panel relative bg-bg-primary border border-border-primary rounded-t-2xl sm:rounded-xl glass-modal shadow-2xl w-full sm:w-auto max-w-full sm:max-w-md max-h-[90dvh] overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0 ${width}${panelClassName ? ` ${panelClassName}` : ""}`}
+          className={`modal-panel relative bg-bg-primary border border-border-primary rounded-t-2xl sm:rounded-xl glass-modal shadow-2xl w-full sm:w-auto max-w-full sm:max-w-md max-h-[90dvh] overflow-y-auto ${androidMobile ? "pb-3" : "pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"} sm:pb-0 ${width}${panelClassName ? ` ${panelClassName}` : ""}`}
         >
           {renderHeader !== undefined ? (
             renderHeader
