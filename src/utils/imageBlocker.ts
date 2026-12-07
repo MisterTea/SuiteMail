@@ -39,3 +39,11 @@ export function restoreRemoteImages(html: string): string {
 export function hasBlockedImages(html: string): boolean {
   return /data-blocked-src\s*=\s*["']https?:\/\//i.test(html);
 }
+
+/** Upgrade image sources in sanitized email HTML before the browser requests them. */
+export function upgradeHttpImageSources(html: string): string {
+  return html.replace(
+    /(<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*["'])http:\/\//gi,
+    "$1https://",
+  );
+}

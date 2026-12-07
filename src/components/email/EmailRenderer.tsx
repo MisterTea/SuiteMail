@@ -3,9 +3,10 @@ import { Capacitor } from "@capacitor/core";
 import { useRef, useCallback, useLayoutEffect, useMemo, useState, useEffect } from "react";
 import { ImageOff } from "lucide-react";
 import { platformOpenUrl as openUrl } from "@/platform";
-import { stripRemoteImages, hasBlockedImages } from "@/utils/imageBlocker";
+import { stripRemoteImages, hasBlockedImages, upgradeHttpImageSources } from "@/utils/imageBlocker";
 import { auditTrackingPixels, type DetectedTracker } from "@/utils/trackingPixels";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
+import { recordDiagnosticLog } from "@/services/diagnostics/diagnosticLogs";
 import { escapeHtml, sanitizeHtml } from "@/utils/sanitize";
 import { applyEmailDarkMode, emailDisablesDarkMode } from "@/utils/emailDarkMode";
 import { useUIStore } from "@/stores/uiStore";
@@ -47,6 +48,26 @@ function makeSenderWidthsResponsive(doc: Document) {
       const value = style.getPropertyValue(property);
       if (value) style.setProperty(property, `var(--suitemail-email-min-width, ${value})`, style.getPropertyPriority(property));
     }
+  }
+}
+
+function describeImageSource(source: string | null): string {
+  if (!source?.trim()) return "missing source";
+  try {
+    const url = new URL(source);
+    switch (url.protocol) {
+      case "https:":
+      case "http:":
+        return `${url.protocol}//${url.hostname}`;
+      case "cid:":
+        return "unresolved inline attachment (cid)";
+      case "data:":
+        return "embedded image (data URI)";
+      default:
+        return "unsupported source scheme";
+    }
+  } catch {
+    return source.trim().startsWith("//") ? "protocol-relative source" : "relative or invalid source";
   }
 }
 
@@ -144,8 +165,8 @@ export function EmailRenderer({
     let body = sanitizedBody
       ?? `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
 
-    if (shouldBlock && sanitizedBody) {
-      body = stripRemoteImages(body);
+    if (sanitizedBody) {
+      body = shouldBlock ? stripRemoteImages(body) : upgradeHttpImageSources(body);
     }
 
     // Replace cid: references with resolved data URIs
@@ -175,6 +196,18 @@ export function EmailRenderer({
     if (!doc) return;
 
     doc.open();
+    const reportedImages = new WeakSet<HTMLImageElement>();
+    const reportImageError = (image: HTMLImageElement) => {
+      if (reportedImages.has(image) || image.hasAttribute("data-blocked-src")) return;
+      reportedImages.add(image);
+      const source = image.currentSrc || image.getAttribute("src");
+      recordDiagnosticLog("warn", ["[email-image] Failed to load", describeImageSource(source)]);
+    };
+    const onImageError = (event: Event) => {
+      const target = event.target as HTMLImageElement | null;
+      if (target?.tagName === "IMG") reportImageError(target);
+    };
+    if (!isPlainText) doc.addEventListener("error", onImageError, true);
     // Start HTML from sender colors, then selectively darken before the first paint.
     const plainTextDark = isDark && isPlainText;
     doc.write(`<!DOCTYPE html>
@@ -271,6 +304,13 @@ export function EmailRenderer({
 <body>${bodyHtml}</body>
 </html>`);
     doc.close();
+    if (!isPlainText) {
+      for (const image of doc.images) {
+        if (!image.getAttribute("src")?.trim() && !image.getAttribute("srcset")?.trim()) {
+          reportImageError(image);
+        }
+      }
+    }
     if (!isPlainText) makeSenderWidthsResponsive(doc);
     if (isDark && !isPlainText && !disableDarkMode) {
       applyEmailDarkMode(doc);
@@ -323,6 +363,7 @@ export function EmailRenderer({
 
     return () => {
       stopSelectionScroll?.();
+      doc.removeEventListener("error", onImageError, true);
       doc.removeEventListener("click", handleClick, true);
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);

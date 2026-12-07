@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { stripRemoteImages, restoreRemoteImages, hasBlockedImages } from "./imageBlocker";
+import { stripRemoteImages, restoreRemoteImages, hasBlockedImages, upgradeHttpImageSources } from "./imageBlocker";
 
 describe("stripRemoteImages", () => {
   it("blocks remote http images", () => {
@@ -90,5 +90,21 @@ describe("hasBlockedImages", () => {
   it("returns false for data-blocked-src with data: URI", () => {
     const html = '<img data-blocked-src="data:image/png;base64,abc" />';
     expect(hasBlockedImages(html)).toBe(false);
+  });
+});
+
+describe("upgradeHttpImageSources", () => {
+  it("upgrades HTTP image sources and preserves the rest of each URL", () => {
+    const html = `<img alt="a > b" src="http://cdn.example.com/logo.png?v=1&amp;k=2"><img src='HTTP://cdn.example.com/photo.png'>`;
+    expect(upgradeHttpImageSources(html)).toBe(
+      `<img alt="a > b" src="https://cdn.example.com/logo.png?v=1&amp;k=2"><img src='https://cdn.example.com/photo.png'>`,
+    );
+  });
+
+  it("preserves blocked images, HTTPS images, inline images, and links", () => {
+    const html = '<img data-blocked-src="http://cdn.example.com/logo.png" src="">'
+      + '<img src="https://cdn.example.com/logo.png"><img src="cid:logo"><img src="data:image/png;base64,abc">'
+      + '<a href="http://example.com/">Link</a>';
+    expect(upgradeHttpImageSources(html)).toBe(html);
   });
 });
