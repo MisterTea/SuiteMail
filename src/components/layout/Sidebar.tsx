@@ -11,6 +11,12 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useLabelStore, type Label } from "@/stores/labelStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { subscribeToSyncedMailRules } from "@/services/db/mailRuleChanges";
+import { addSettingChangeListener } from "@/services/db/settings";
+import {
+  defaultShowFoldersForProvider,
+  getMailboxShowFolders,
+  showFoldersSettingKey,
+} from "@/services/sync/mailboxFolderVisibility";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useActiveLabel, useActiveCategory, useActiveSettingsTab } from "@/hooks/useRouteNavigation";
 import { navigateToLabel, navigateToSettings } from "@/router/navigate";
@@ -28,6 +34,7 @@ import {
   Calendar,
   Settings,
   Plus,
+  Folder,
   Tag,
   ChevronDown,
   ChevronUp,
@@ -257,13 +264,13 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   const activeCategory = useActiveCategory();
   const openComposer = useComposerStore((s) => s.openComposer);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
-  const isGmailAccount = useAccountStore((s) =>
-    isGmailProvider(s.accounts.find((account) => account.id === s.activeAccountId)?.provider),
+  const activeAccountProvider = useAccountStore((s) =>
+    s.accounts.find((account) => account.id === s.activeAccountId)?.provider,
   );
-  const isEwsAccount = useAccountStore((s) =>
-    s.accounts.find((account) => account.id === s.activeAccountId)?.provider === "ews",
-  );
+  const isGmailAccount = isGmailProvider(activeAccountProvider);
+  const isEwsAccount = activeAccountProvider === "ews";
   const labels = useLabelStore((s) => s.labels);
+  const folders = useLabelStore((s) => s.folders);
   const loadLabels = useLabelStore((s) => s.loadLabels);
   const deleteLabel = useLabelStore((s) => s.deleteLabel);
   const loadedSmartFolders = useSmartFolderStore((s) => s.folders);
@@ -330,6 +337,34 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   }, [visibleNavItems, isEwsAccount, isGmailAccount]);
 
   const [labelsExpanded, setLabelsExpanded] = useState(false);
+  const [foldersExpanded, setFoldersExpanded] = useState(false);
+  const [showFolders, setShowFolders] = useState(() =>
+    defaultShowFoldersForProvider(activeAccountProvider),
+  );
+
+  useEffect(() => {
+    if (!activeAccountId) {
+      setShowFolders(false);
+      return;
+    }
+    let cancelled = false;
+    const key = showFoldersSettingKey(activeAccountId);
+    const load = () => {
+      getMailboxShowFolders(activeAccountId, activeAccountProvider)
+        .then((visible) => { if (!cancelled) setShowFolders(visible); })
+        .catch(() => {
+          if (!cancelled) setShowFolders(defaultShowFoldersForProvider(activeAccountProvider));
+        });
+    };
+    load();
+    const unsub = addSettingChangeListener(({ key: changedKey }) => {
+      if (changedKey === key) load();
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [activeAccountId, activeAccountProvider]);
   const [isManualSyncing, setIsSyncing] = useState(false);
   const isAccountSyncing = useUIStore((s) =>
     activeLabel === "unified"
@@ -823,6 +858,77 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                 </button>
               );
             })}
+          </>
+        )}
+
+        {/* Server folders (per-mailbox device-local setting) */}
+        {showFolders && folders.length > 0 && (
+          <>
+            {!collapsed && (
+              <div className="flex items-center justify-between px-3 pt-4 pb-1">
+                <span className="text-xs font-medium text-sidebar-text/60 uppercase tracking-wider">
+                  Folders
+                </span>
+              </div>
+            )}
+            {folders.slice(0, LABELS_COLLAPSED_COUNT).map((folder) => (
+              <button
+                key={folder.id}
+                onClick={() => handleNavigate(folder.id)}
+                className={`group flex items-center w-full rounded-md text-sm transition-colors ${
+                  collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-1.5"
+                } ${
+                  activeLabel === folder.id
+                    ? "bg-sidebar-active text-sidebar-text font-medium"
+                    : "text-sidebar-text/70 hover:bg-sidebar-hover hover:text-sidebar-text"
+                }`}
+                title={folder.name}
+              >
+                <Folder size={14} className="shrink-0 text-sidebar-text/60" />
+                {!collapsed && <span className="truncate flex-1 text-left">{folder.name}</span>}
+              </button>
+            ))}
+            {folders.length > LABELS_COLLAPSED_COUNT && (
+              <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${foldersExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                <div className="overflow-hidden">
+                  {folders.slice(LABELS_COLLAPSED_COUNT).map((folder) => (
+                    <button
+                      key={folder.id}
+                      onClick={() => handleNavigate(folder.id)}
+                      className={`group flex items-center w-full rounded-md text-sm transition-colors ${
+                        collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-1.5"
+                      } ${
+                        activeLabel === folder.id
+                          ? "bg-sidebar-active text-sidebar-text font-medium"
+                          : "text-sidebar-text/70 hover:bg-sidebar-hover hover:text-sidebar-text"
+                      }`}
+                      title={folder.name}
+                    >
+                      <Folder size={14} className="shrink-0 text-sidebar-text/60" />
+                      {!collapsed && <span className="truncate flex-1 text-left">{folder.name}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!collapsed && folders.length > LABELS_COLLAPSED_COUNT && (
+              <button
+                onClick={() => setFoldersExpanded((v) => !v)}
+                className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-sidebar-text/60 hover:text-sidebar-text transition-colors"
+              >
+                {foldersExpanded ? (
+                  <>
+                    <ChevronUp size={12} />
+                    <span>Show less</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={12} />
+                    <span>{folders.length - LABELS_COLLAPSED_COUNT} more</span>
+                  </>
+                )}
+              </button>
+            )}
           </>
         )}
 

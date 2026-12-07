@@ -15,6 +15,7 @@ import { AiCoreStartup } from "./components/ai/AiCoreStartup";
 import { OutgoingSyncPopover } from "./components/sync/OutgoingSyncPopover";
 import { StartupTelemetryPopover } from "./components/settings/StartupTelemetryPopover";
 import { useUIStore } from "./stores/uiStore";
+import { MESSAGE_ACTION_LAYOUT_KEY, parseMessageActionLayout } from "./constants/messageActions";
 import { hasMailAccount, useAccountStore } from "./stores/accountStore";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { runMigrations } from "./services/db/migrations";
@@ -205,12 +206,14 @@ export default function App() {
       const detail = (e as CustomEvent<{ threadIds: string[] }>).detail;
       setMoveToFolderState({ open: true, threadIds: detail.threadIds });
     };
+    const handleOpenAddAccount = () => setShowAddAccount(true);
     window.addEventListener("suitemail-toggle-command-palette", togglePalette);
     window.addEventListener("suitemail-toggle-shortcuts-help", toggleHelp);
     window.addEventListener("suitemail-toggle-ask-inbox", toggleAskInbox);
     window.addEventListener("suitemail-suggest-filter", handleOpenFilterModal);
     window.addEventListener("suitemail-create-filter", handleOpenFilterModal);
     window.addEventListener("suitemail-move-to-folder", handleMoveToFolder);
+    window.addEventListener("suitemail-open-add-account", handleOpenAddAccount);
     return () => {
       window.removeEventListener("suitemail-toggle-command-palette", togglePalette);
       window.removeEventListener("suitemail-toggle-shortcuts-help", toggleHelp);
@@ -218,6 +221,7 @@ export default function App() {
       window.removeEventListener("suitemail-suggest-filter", handleOpenFilterModal);
       window.removeEventListener("suitemail-create-filter", handleOpenFilterModal);
       window.removeEventListener("suitemail-move-to-folder", handleMoveToFolder);
+      window.removeEventListener("suitemail-open-add-account", handleOpenAddAccount);
     };
   }, []);
 
@@ -346,13 +350,17 @@ export default function App() {
         }
 
         // Restore sidebar nav config
-        const savedNavConfig = await getSetting("sidebar_nav_config");
+        const [savedNavConfig, savedMessageActions] = await Promise.all([
+          getSetting("sidebar_nav_config"),
+          getSetting(MESSAGE_ACTION_LAYOUT_KEY),
+        ]);
         if (savedNavConfig) {
           try {
             const parsed = JSON.parse(savedNavConfig);
             if (Array.isArray(parsed)) ui.restoreSidebarNavConfig(parsed);
           } catch { /* ignore malformed JSON */ }
         }
+        ui.restoreMessageActionLayout(parseMessageActionLayout(savedMessageActions));
 
         // Load custom keyboard shortcuts
         await useShortcutStore.getState().loadKeyMap();

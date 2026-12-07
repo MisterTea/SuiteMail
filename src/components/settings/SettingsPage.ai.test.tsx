@@ -121,7 +121,7 @@ describe("SettingsPage AI sections", () => {
 
     expect(screen.getByRole("heading", { name: "General settings" })).toBeInTheDocument();
     const navButtons = screen.getByRole("navigation", { name: "Settings categories" }).querySelectorAll("button");
-    expect([...navButtons].map((b) => b.textContent)).toEqual(["General", "Accounts", "Shortcuts", "AI", "About", "Developer"]);
+    expect([...navButtons].map((b) => b.textContent)).toEqual(["General", "Compose", "Accounts", "Shortcuts", "AI", "About", "Developer"]);
 
     await waitFor(() => {
       expect(screen.getByText("Provider")).toBeInTheDocument();

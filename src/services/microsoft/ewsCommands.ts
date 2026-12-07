@@ -102,6 +102,15 @@ export function ewsSetFocused(
   return call("ews_set_focused", { token, anchor, messageId, focused });
 }
 
+export function ewsSetCategories(
+  token: string,
+  anchor: string,
+  messageId: string,
+  categories: string[],
+): Promise<void> {
+  return call("ews_set_categories", { token, anchor, messageId, categories });
+}
+
 export function ewsDeleteMessage(token: string, anchor: string, messageId: string): Promise<void> {
   return call("ews_delete_message", { token, anchor, messageId });
 }

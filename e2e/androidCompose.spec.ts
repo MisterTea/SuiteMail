@@ -30,19 +30,25 @@ test("Android reply uses the available space and inserts a formatted AI reply", 
     await page.setViewportSize({ width: 390, height: 1000 });
     await page.goto("/#/mail/inbox");
     await page.getByRole("button", { name: /Team Welcome & Onboarding Guide/ }).tap();
-    await page.getByRole("button", { name: "More message actions" }).tap();
-    await page.getByRole("dialog", { name: "Message actions" })
+    await page.getByTestId("android-message-actions")
       .getByRole("button", { name: "Reply all", exact: true }).tap();
 
     const composer = page.getByRole("dialog", { name: "Reply all", exact: true });
     const body = composer.getByRole("textbox", { name: "Message body" });
-    const footer = composer.locator("[data-composer-footer]");
+    const actions = composer.locator("[data-composer-accessories]");
+    const send = actions.getByRole("button", { name: "Send", exact: true });
     await expect(body).toBeVisible();
+    await expect(send).toBeEnabled();
+    await expect(composer.locator("[data-composer-footer]")).toHaveCount(0);
     await expect.poll(async () => (await body.boundingBox())?.height).toBeGreaterThan(160);
-    await expect.poll(async () => {
-      const bounds = await footer.boundingBox();
+    const toolbarBottom = async () => {
+      const bounds = await actions.boundingBox();
       return bounds && Math.round(bounds.y + bounds.height);
-    }).toBe(999);
+    };
+    await expect.poll(toolbarBottom).toBe(999);
+    await page.evaluate(() => document.documentElement.style.setProperty("--safe-area-inset-bottom", "24px"));
+    await expect.poll(toolbarBottom).toBe(975);
+    await page.evaluate(() => document.documentElement.style.removeProperty("--safe-area-inset-bottom"));
 
     await composer.getByRole("button", { name: "Slots", exact: true }).tap();
     const slots = page.getByRole("dialog", { name: "Share Calendar Availability" });
@@ -66,8 +72,13 @@ test("Android reply uses the available space and inserts a formatted AI reply", 
     await expect(body.locator("p")).toHaveText(["Thanks for inviting me.", "Friday works for me."]);
     expect(await page.evaluate(() => sessionStorage.getItem("composeReplyPrompt"))).toContain("Can you visit the lab on Friday?");
 
-    await page.setViewportSize({ width: 390, height: 550 });
-    await expect(footer.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 360, height: 550 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect.poll(async () => {
+      const sendBounds = await send.boundingBox();
+      const scheduleBounds = await actions.getByRole("button", { name: "Send later", exact: true }).boundingBox();
+      return sendBounds && scheduleBounds && Math.abs(sendBounds.y - scheduleBounds.y);
+    }).toBeLessThanOrEqual(4);
     await expect(composer.getByRole("button", { name: "Attach", exact: true })).toBeInViewport({ ratio: 1 });
   } finally {
     await server.stop();

@@ -18,7 +18,7 @@ use io_msgraph::v1::rest::users::messages::{
 use io_msgraph::v1::field::MsgraphField;
 use io_msgraph::v1::page::MsgraphPage;
 
-const MESSAGE_SELECT: &str = "id,subject,bodyPreview,body,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,sentDateTime,isRead,isDraft,hasAttachments,internetMessageId,internetMessageHeaders,importance,flag,parentFolderId,conversationId";
+const MESSAGE_SELECT: &str = "id,subject,bodyPreview,body,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,sentDateTime,isRead,isDraft,hasAttachments,internetMessageId,internetMessageHeaders,importance,flag,parentFolderId,conversationId,categories";
 const PAGE_SIZE: u32 = 25;
 const FOLDER_CAP: usize = 500;
 const ATTACHMENT_CAP: usize = 20;
@@ -191,6 +191,14 @@ fn message_dto(message: MsgraphMessage, attachments: Vec<GraphAttachmentDto>) ->
         conversation_id: nonempty(message.conversation_id),
         attachments,
         inference_classification: None,
+        categories: message
+            .categories
+            .into_option()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect(),
     }
 }
 
@@ -557,6 +565,30 @@ pub async fn msgraph_update_flags(
                 }),
             });
         }
+        client
+            .message_update(&message_id, &message)
+            .map_err(map_graph_error)?;
+        Ok(())
+    })
+    .await
+}
+
+pub async fn msgraph_set_categories(
+    token: String,
+    message_id: String,
+    categories: Vec<String>,
+) -> Result<(), String> {
+    blocking(move || {
+        let mut client = connect(&token)?;
+        let cleaned: Vec<String> = categories
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        let message = MsgraphMessage {
+            categories: MsgraphField::Set(cleaned),
+            ..Default::default()
+        };
         client
             .message_update(&message_id, &message)
             .map_err(map_graph_error)?;

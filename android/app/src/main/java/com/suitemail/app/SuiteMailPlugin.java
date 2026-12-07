@@ -285,6 +285,10 @@ public class SuiteMailPlugin extends Plugin {
                     String msg = args.optString("message", "");
                     if ("warn".equals(level)) {
                         android.util.Log.w("SuiteMailJs", msg);
+                    } else if ("info".equals(level)) {
+                        android.util.Log.i("SuiteMailJs", msg);
+                    } else if ("log".equals(level)) {
+                        android.util.Log.d("SuiteMailJs", msg);
                     } else {
                         android.util.Log.e("SuiteMailJs", msg);
                     }

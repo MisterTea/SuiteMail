@@ -4,6 +4,7 @@ import { getThreadCrdtDoc, upsertThreadCrdtDoc, type CrdtScope } from "../db/thr
 import { setThreadCategory } from "../db/threadCategories";
 import { insertFollowUpReminder, cancelFollowUpForThread } from "../db/followUpReminders";
 import { setThreadLabels } from "../db/threads";
+import { imapMetadataLabelName, upsertLabel } from "../db/labels";
 import { getDb } from "../db/connection";
 import { recordMetadataChange } from "../db/metadataHistory";
 
@@ -304,6 +305,18 @@ export async function reconcilePersonalMetadataToDb(
       : undefined;
   if (labelsToReconcile !== undefined) {
     try {
+      for (const labelId of labelsToReconcile) {
+        const labelName = imapMetadataLabelName(labelId);
+        if (labelName) {
+          await upsertLabel({
+            id: labelId,
+            accountId,
+            name: labelName,
+            type: "user",
+            imapFolderPath: null,
+          });
+        }
+      }
       await setThreadLabels(accountId, threadId, labelsToReconcile);
     } catch (e) {
       console.warn(`[metadataCrdt] Could not update thread labels for ${threadId}:`, e);

@@ -263,7 +263,8 @@ final class MailNotifications {
             builder.setStyle(new NotificationCompat.BigTextStyle().bigText(largeBody));
         }
         boolean grouped = group != null && !group.isEmpty();
-        if (grouped) builder.setGroup(group);
+        // Android otherwise automatically groups four or more notifications from the app.
+        builder.setGroup(grouped ? group : "mail:" + id);
 
         long when = normalizeTimestampMs(timestampMs);
         if (when > 0) {

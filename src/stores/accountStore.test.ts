@@ -93,6 +93,26 @@ describe("accountStore", () => {
     expect(state.activeAccountId).toBeNull();
   });
 
+  it("prefers another mail account over a CalDAV account when removing the active mailbox", () => {
+    const caldavAccount: Account = {
+      id: "cal-1",
+      email: "cal@example.com",
+      displayName: "Calendar",
+      avatarUrl: null,
+      isActive: true,
+      provider: "caldav",
+    };
+    useAccountStore.setState({
+      accounts: [caldavAccount, mockAccount, mockAccount2],
+      activeAccountId: "acc-1",
+    });
+    useAccountStore.getState().removeAccount("acc-1");
+
+    const state = useAccountStore.getState();
+    expect(state.activeAccountId).toBe("acc-2");
+    expect(setSetting).toHaveBeenLastCalledWith("active_account_id", "acc-2");
+  });
+
   it("should set accounts from array", () => {
     useAccountStore.getState().setAccounts([mockAccount, mockAccount2]);
     const state = useAccountStore.getState();

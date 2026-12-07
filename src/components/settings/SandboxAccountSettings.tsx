@@ -23,7 +23,7 @@ export function SandboxAccountSettings() {
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   };
-  return <section className="mb-6 space-y-2" aria-label="Sandbox account">
+  return <section className="py-1.5 space-y-2" aria-label="Sandbox account">
     <div className="flex items-center justify-between gap-3">
       <div><h3 className="text-sm font-medium">Sandbox account</h3>
         <p className="text-xs text-text-secondary">Try features with 75 generated emails. Sending stays local and gets one automatic reply per conversation. Disabling keeps your sandbox mail.</p></div>

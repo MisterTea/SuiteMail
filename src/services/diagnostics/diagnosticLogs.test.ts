@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
+const capacitorMocks = vi.hoisted(() => ({
+  isNativePlatform: vi.fn(() => false),
+  getPlatform: vi.fn(() => "web"),
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: capacitorMocks,
+}));
+
 vi.mock("@/platform", () => ({
   platformInvoke: vi.fn(async () => ""),
 }));
@@ -17,16 +26,23 @@ vi.mock("@/services/db/accounts", () => ({
   ]),
 }));
 
+import { platformInvoke } from "@/platform";
 import {
   redactSensitiveText,
   recordDiagnosticLog,
   clearDiagnosticLogs,
   getDiagnosticLogEntries,
   buildDiagnosticLogPackage,
+  isVerboseLogcatEnabled,
+  setVerboseLogcatEnabled,
 } from "./diagnosticLogs";
 
 describe("diagnosticLogs", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    capacitorMocks.isNativePlatform.mockReturnValue(false);
+    capacitorMocks.getPlatform.mockReturnValue("web");
+    setVerboseLogcatEnabled(false);
     clearDiagnosticLogs();
   });
 
@@ -50,5 +66,35 @@ describe("diagnosticLogs", () => {
     expect(pkg.content).toContain("a***@proton.me");
     expect(pkg.content).not.toContain("alice@proton.me");
     expect(pkg.content).toContain("[ERROR] Sync failed: Error: boom");
+  });
+
+  it("only forwards info/log to Android logcat when verbose logcat is enabled", () => {
+    capacitorMocks.isNativePlatform.mockReturnValue(true);
+    capacitorMocks.getPlatform.mockReturnValue("android");
+
+    recordDiagnosticLog("info", ["[notifications] Opening thread t1"]);
+    recordDiagnosticLog("log", ["debug line"]);
+    expect(platformInvoke).not.toHaveBeenCalled();
+
+    recordDiagnosticLog("warn", ["something warned"]);
+    expect(platformInvoke).toHaveBeenCalledWith("log_diagnostic", {
+      level: "warn",
+      message: "something warned",
+    });
+
+    vi.mocked(platformInvoke).mockClear();
+    setVerboseLogcatEnabled(true);
+    expect(isVerboseLogcatEnabled()).toBe(true);
+
+    recordDiagnosticLog("info", ["Authorization: Bearer ya29.secret_token opened t1"]);
+    recordDiagnosticLog("log", ["route changed"]);
+    expect(platformInvoke).toHaveBeenCalledWith("log_diagnostic", {
+      level: "info",
+      message: "Authorization: Bearer [REDACTED] opened t1",
+    });
+    expect(platformInvoke).toHaveBeenCalledWith("log_diagnostic", {
+      level: "log",
+      message: "route changed",
+    });
   });
 });

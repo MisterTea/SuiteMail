@@ -3,6 +3,7 @@ import { getAccount } from "../db/accounts";
 import { getDb } from "../db/connection";
 import { deleteLabel, upsertLabel } from "../db/labels";
 import { getMessagesForThread, relinkMessageId } from "../db/messages";
+import { getThreadLabelIds } from "../db/threads";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import {
   ewsCreateDraftMime,
@@ -17,10 +18,11 @@ import {
   ewsPing,
   ewsRenameFolder,
   ewsSendMime,
+  ewsSetCategories,
   ewsSetFocused,
   ewsUpdateFlags,
 } from "../microsoft/ewsCommands";
-import { graphMessageToStored, graphMoveDestination, mapGraphFolder } from "../microsoft/graphModel";
+import { categoryNameFromLabelId, graphMessageToStored, graphMoveDestination, mapGraphFolder } from "../microsoft/graphModel";
 import { ewsFolderIdForLabel, syncEwsAccount } from "../microsoft/ewsSync";
 
 export class EwsProvider implements EmailProvider {
@@ -224,6 +226,15 @@ export class EwsProvider implements EmailProvider {
     await this.moveAll(ids, graphMoveDestination(folderPath));
   }
 
+  private async setCategories(threadId: string, categories: string[]): Promise<void> {
+    const ids = await this.messageIds(threadId, []);
+    if (ids.length === 0) return;
+    const { token, email } = await this.session();
+    for (const id of ids) {
+      await ewsSetCategories(token, email, id, categories);
+    }
+  }
+
   async addLabel(threadId: string, labelId: string): Promise<void> {
     if (labelId === "FOCUSED") {
       const ids = await this.messageIds(threadId, []);
@@ -231,6 +242,16 @@ export class EwsProvider implements EmailProvider {
       for (const id of ids) {
         await ewsSetFocused(token, email, id, true);
       }
+      return;
+    }
+    const categoryName = categoryNameFromLabelId(labelId);
+    if (categoryName) {
+      const existing = await getThreadLabelIds(this.accountId, threadId);
+      const categories = [...new Set([
+        ...existing.map(categoryNameFromLabelId).filter((c): c is string => c !== null),
+        categoryName,
+      ])];
+      await this.setCategories(threadId, categories);
       return;
     }
     if (labelId === "INBOX") {
@@ -252,6 +273,15 @@ export class EwsProvider implements EmailProvider {
       for (const id of ids) {
         await ewsSetFocused(token, email, id, false);
       }
+      return;
+    }
+    const categoryName = categoryNameFromLabelId(labelId);
+    if (categoryName) {
+      const existing = await getThreadLabelIds(this.accountId, threadId);
+      const categories = existing
+        .map(categoryNameFromLabelId)
+        .filter((c): c is string => c !== null && c !== categoryName);
+      await this.setCategories(threadId, categories);
       return;
     }
     if (labelId === "INBOX") {

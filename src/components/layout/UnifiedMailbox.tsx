@@ -7,16 +7,19 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
+import { useScrollReset } from "@/hooks/useScrollReset";
 import { navigateToLabel, navigateToThread } from "@/router/navigate";
 import { getUnifiedThreads } from "@/services/db/unifiedMail";
 import { getThreadById } from "@/services/db/threads";
 import { mapDbThread } from "@/services/db/mapThread";
+import { MANUAL_MAIL_REFRESH_EVENT } from "@/services/gmail/refreshMail";
 import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { MailListScrollArea } from "./MailListScrollArea";
 
 const PAGE_SIZE = 50;
 const VIEWS = [
+  { name: "Unread", label: "UNREAD" },
   { name: "Inbox", label: "INBOX" },
   { name: "All mail", label: null },
   { name: "Starred", label: "STARRED" },
@@ -31,10 +34,15 @@ function mailboxThreadKey(thread: Thread): string {
 export function UnifiedMailbox() {
   const accounts = useAccountStore((s) => s.accounts);
   const mailAccounts = useMemo(() => accounts.filter((account) => account.provider !== "caldav"), [accounts]);
+  const accountIds = useMemo(() => mailAccounts.map((account) => account.id), [mailAccounts]);
   const selectedKey = useSelectedThreadId();
-  const [label, setLabel] = useState<string | null>("INBOX");
+  const [label, setLabel] = useState<(typeof VIEWS)[number]["label"]>("UNREAD");
+  const scrollRef = useScrollReset(label);
   const [query, setQuery] = useState("");
-  const deviceDrafts = useIOSDrafts(mailAccounts.map((account) => account.id).join(","), isIOS() && label === "DRAFT" && !query.trim());
+  const trimmedQuery = query.trim();
+  const isUnreadView = label === "UNREAD" && !trimmedQuery;
+  const sessionUnread = useMemo(() => isUnreadView ? new Map<string, [string, string]>() : null, [isUnreadView]);
+  const deviceDrafts = useIOSDrafts(accountIds.join(","), isIOS() && label === "DRAFT" && !trimmedQuery);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [revision, setRevision] = useState(0);
@@ -66,15 +74,23 @@ export function UnifiedMailbox() {
 
   useEffect(() => {
     const reload = () => setRevision((value) => value + 1);
+    const onManualRefresh = (event: Event) => {
+      const refreshedIds = (event as CustomEvent<string[]>).detail;
+      if (!refreshedIds.some((id) => accountIds.includes(id))) return;
+      sessionUnread?.clear();
+      reload();
+    };
     window.addEventListener("suitemail-sync-done", reload);
     window.addEventListener("suitemail-sync-progress", reload);
     window.addEventListener("suitemail-thread-changed", reload);
+    window.addEventListener(MANUAL_MAIL_REFRESH_EVENT, onManualRefresh);
     return () => {
       window.removeEventListener("suitemail-sync-done", reload);
       window.removeEventListener("suitemail-sync-progress", reload);
       window.removeEventListener("suitemail-thread-changed", reload);
+      window.removeEventListener(MANUAL_MAIL_REFRESH_EVENT, onManualRefresh);
     };
-  }, []);
+  }, [accountIds, sessionUnread]);
 
   useEffect(() => {
     let current = true;
@@ -82,12 +98,21 @@ export function UnifiedMailbox() {
       setLoading(true);
       setError(false);
       try {
-        const rows = await getUnifiedThreads(mailAccounts.map((account) => account.id), query.trim() ? null : label, query.trim(), limit + 1, 0);
+        const rows = await getUnifiedThreads(
+          accountIds, trimmedQuery ? null : label, trimmedQuery, limit + 1, 0,
+          sessionUnread ? [...sessionUnread.values()] : [],
+        );
         const mapped = await Promise.all(rows.slice(0, limit).map(mapDbThread));
-        const results = !query.trim() && label === "INBOX"
+        const results = !trimmedQuery && label === "INBOX"
           ? mapped.filter((thread) => !isPendingInboxRemoval(thread.accountId, thread.id))
           : mapped;
         if (current) {
+          // Remember displayed unread threads so subsequent queries can include them after they are read.
+          if (sessionUnread) {
+            for (const thread of results) {
+              if (!thread.isRead) sessionUnread.set(mailboxThreadKey(thread), [thread.accountId, thread.id]);
+            }
+          }
           setThreads(results);
           setHasMore(rows.length > limit);
         }
@@ -101,7 +126,7 @@ export function UnifiedMailbox() {
       current = false;
       clearTimeout(timer);
     };
-  }, [mailAccounts, label, query, limit, revision]);
+  }, [accountIds, label, trimmedQuery, limit, revision, sessionUnread]);
 
   return (
     <div data-mail-layout className={`flex flex-1 min-w-0 min-h-0 pb-14 md:pb-0 ${readingPane === "bottom" ? "flex-col" : "flex-row"}`}>
@@ -116,16 +141,27 @@ export function UnifiedMailbox() {
             <Search size={16} />
             <input type="search" aria-label="Search all accounts" placeholder="Search all accounts" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE); }} className="w-full bg-transparent py-2 outline-none" />
           </label>
-          {!query.trim() && <div className="flex flex-wrap gap-1" aria-label="Mail folders">
+          {!trimmedQuery && <div className="flex flex-wrap gap-1" aria-label="Mail folders">
             {VIEWS.map((view) => (
               <button key={view.name} type="button" aria-pressed={label === view.label} className={`px-2 py-2 rounded-md text-sm ${label === view.label ? "bg-accent/15 text-accent" : "hover:bg-bg-hover"}`}
-                onClick={() => { setLabel(view.label); setLimit(PAGE_SIZE); useThreadStore.getState().selectThread(null); navigateToLabel("unified"); }}>
+                onClick={() => {
+                  if (view.label !== label) {
+                    setThreads([]);
+                    setHasMore(false);
+                    setLoading(true);
+                    setError(false);
+                  }
+                  setLabel(view.label);
+                  setLimit(PAGE_SIZE);
+                  useThreadStore.getState().selectThread(null);
+                  navigateToLabel("unified");
+                }}>
                 {view.name}
               </button>
             ))}
           </div>}
         </div>
-        <MailListScrollArea unified>
+        <MailListScrollArea unified scrollRef={scrollRef}>
           {error && <p role="alert" className="p-4 text-sm text-danger">Couldn’t load mail from your accounts.</p>}
           <IOSDrafts drafts={deviceDrafts} />
           {!error && !threads.length && !deviceDrafts.length && <p className="p-4 text-sm text-text-secondary">{loading ? "Loading mail…" : "No conversations found."}</p>}

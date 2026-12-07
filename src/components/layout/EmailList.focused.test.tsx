@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { navigateToLabel } from "@/router/navigate";
+import { navigateToLabel, isNavigationPending } from "@/router/navigate";
 import { EmailList } from "./EmailList";
 import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
@@ -25,6 +25,7 @@ vi.mock("@/hooks/useRouteNavigation", () => ({
 vi.mock("@/router/navigate", () => ({
   navigateToThread: vi.fn(),
   navigateToLabel: vi.fn(),
+  isNavigationPending: vi.fn(() => false),
 }));
 
 vi.mock("@/services/db/connection", async (importOriginal) => ({
@@ -42,9 +43,10 @@ vi.mock("@/services/db/threads", () => ({
   deleteThread: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/services/db/threadCategories", () => ({
+vi.mock("@/services/db/threadCategories", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/services/db/threadCategories")>(),
   getCategoriesForThreads: vi.fn().mockResolvedValue(new Map()),
-  getCategoryUnreadCounts: vi.fn().mockResolvedValue({}),
+  getCategoryUnreadCounts: vi.fn().mockResolvedValue(new Map()),
 }));
 
 vi.mock("@/services/db/followUpReminders", () => ({
@@ -60,7 +62,7 @@ vi.mock("@/services/db/bundleRules", () => ({
 describe("EmailList focused and other empty states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUIStore.setState({ accountSyncProgress: {}, accountSyncError: {}, readFilter: "all" });
+    useUIStore.setState({ accountSyncProgress: {}, accountSyncError: {}, readFilter: "all", inboxViewMode: "unified" });
     useSmartFolderStore.setState({ folders: [] });
     useThreadStore.getState().setThreads([]);
     useAccountStore.setState({
@@ -79,6 +81,25 @@ describe("EmailList focused and other empty states", () => {
     });
     vi.mocked(useSelectedThreadId).mockReturnValue(null);
     vi.mocked(useActiveCategory).mockReturnValue("All");
+  });
+
+  it("resets the mail list scroll when the inbox category changes", async ({ onTestFinished }) => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      disconnect() {}
+    });
+    onTestFinished(() => vi.unstubAllGlobals());
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useAccountStore.setState(({ accounts }) => ({ accounts: [{ ...accounts[0]!, provider: "gmail_api" }] }));
+    useUIStore.setState({ inboxViewMode: "split" });
+    const { container, rerender } = render(<EmailList />);
+    await screen.findByRole("button", { name: "Check for new mail" });
+    const pane = container.querySelector("[data-email-scroll]")!;
+    pane.scrollTop = 300;
+
+    vi.mocked(useActiveCategory).mockReturnValue("Updates");
+    await act(async () => rerender(<EmailList />));
+    expect(pane.scrollTop).toBe(0);
   });
 
   it("explains an empty inbox when the last sync failed", async () => {
@@ -148,6 +169,36 @@ describe("EmailList focused and other empty states", () => {
     expect(await screen.findByRole("button", { name: "Check for new mail" })).toBeEnabled();
   });
 
+  it("shows a determinate progress bar only when a delta sync is large enough", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useAccountStore.setState(({ accounts }) => ({ accounts: [{ ...accounts[0]!, provider: "gmail_api" }] }));
+    const { setAccountSyncing } = useUIStore.getState();
+    render(<EmailList />);
+
+    // Small sync: no progress bar
+    act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 5, total: 0 }));
+    expect(screen.getByRole("status")).toHaveTextContent("5 messages synced");
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+    // Large sync with known total: determinate progress bar from 0% -> 50% -> 100%
+    act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 0, total: 60 }));
+    expect(screen.getByRole("status")).toHaveTextContent("Syncing 0 of 60 messages (0%)");
+    const bar = screen.getByRole("progressbar", { name: "Syncing mail" });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 30, total: 60 }));
+    expect(screen.getByRole("status")).toHaveTextContent("Syncing 30 of 60 messages (50%)");
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+
+    // Large sync without known total: indeterminate progress bar
+    act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 25, total: 0 }));
+    expect(screen.getByRole("status")).toHaveTextContent("25 messages synced");
+    expect(screen.getByRole("progressbar", { name: "Syncing mail" })).not.toHaveAttribute("aria-valuenow");
+
+    act(() => setAccountSyncing("acc1", false));
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("shows initial sync progress from the moment a mailbox is added until sync completes", async () => {
     vi.mocked(useActiveLabel).mockReturnValue("inbox");
     useAccountStore.getState().addAccount({
@@ -201,6 +252,39 @@ describe("EmailList focused and other empty states", () => {
     vi.mocked(useActiveLabel).mockReturnValue("inbox");
     render(<EmailList />);
     await waitFor(() => expect(navigateToLabel).toHaveBeenCalledWith("focused"));
+  });
+
+  it("preserves the selected thread when normalizing EWS Focused to Gmail Inbox", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("focused");
+    vi.mocked(useSelectedThreadId).mockReturnValue("thread-texas-fishing");
+    render(<EmailList />);
+
+    act(() => {
+      useAccountStore.setState({
+        accounts: [{ id: "gmail", email: "user@gmail.com", displayName: "User", avatarUrl: null, isActive: true, provider: "gmail_api" }],
+        activeAccountId: "gmail",
+      });
+    });
+
+    await waitFor(() => expect(navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "thread-texas-fishing" }));
+  });
+
+  it("does not override an in-flight route navigation when switching providers", async () => {
+    vi.mocked(useActiveLabel).mockReturnValue("focused");
+    vi.mocked(isNavigationPending).mockReturnValue(true);
+    try {
+      render(<EmailList />);
+      act(() => {
+        useAccountStore.setState({
+          accounts: [{ id: "gmail", email: "user@gmail.com", displayName: "User", avatarUrl: null, isActive: true, provider: "gmail_api" }],
+          activeAccountId: "gmail",
+        });
+      });
+      await waitFor(() => expect(useThreadStore.getState().isLoading).toBe(false));
+      expect(navigateToLabel).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(isNavigationPending).mockReturnValue(false);
+    }
   });
 
   it("does not present the unfiltered list as search results while a search is pending", async () => {

@@ -11,7 +11,7 @@ final class BackgroundMail {
     private static let cacheFreshnessInterval: TimeInterval = 45 * 60
     private static let notifiedIDsKey = "gmail-notified-message-ids"
     private static let maxNotifiedIDs = 200
-    private static let maxIndividualNotifications = 3
+    private static let maxIndividualNotifications = 7
     // Background refresh and silent push both have up to 30 seconds total.
     private static let refreshBudget: TimeInterval = 28
     private let identifier = "com.suitemail.app.gmail-refresh"
@@ -498,25 +498,42 @@ final class BackgroundMail {
         guard let affected = try? await Self.committed([prune] + statements) else { return }
         let claimed = zip(ordered, affected.dropFirst()).compactMap { $0.1 > 0 ? $0.0 : nil }
         guard !claimed.isEmpty else { return }
-        do {
-            try Task.checkCancellation()
+        let batches = claimed.count > Self.maxIndividualNotifications ? [claimed] : claimed.map { [$0] }
+        let summarize = claimed.count <= Self.maxIndividualNotifications
+            ? await shouldSummarize(accountId: id, deadline: deadline) : false
+        for batch in batches {
+            let message = batch.count == 1 ? arrivals[batch[0]] : nil
+            let subject = (message?["subject"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let identifier: String
             let content = UNMutableNotificationContent()
-            content.title = email
-            content.body = claimed.count == 1 ? "New email" : "\(claimed.count) new emails"
-            content.sound = .default
-            content.threadIdentifier = "mailbox:\(id)"
-            content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
-            let message = claimed.count == 1 ? arrivals[claimed[0]] : nil
-            let subject = message?["subject"] as? String ?? ""
-            let summarize = message != nil ? await shouldSummarize(accountId: id, deadline: deadline) : false
-            try await postNotification(identifier: "suitemail-provider-\(id)", content: content,
-                                       subject: subject, summarize: summarize, deadline: deadline) { _ in
-                message.flatMap { MailNotificationSummary.providerBody($0, provider: provider) }
+            if let message {
+                identifier = "suitemail-provider-\(id)-\(batch[0])"
+                let from = message["from"] as? [String: Any]
+                let address = (provider == "msgraph" ? from?["address"] : message["from_address"]) as? String ?? ""
+                let name = ((provider == "msgraph" ? from?["name"] : message["from_name"]) as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                content.title = name.isEmpty ? (address.isEmpty ? "New mail" : address) : name
+                content.subtitle = subject.isEmpty ? "(No subject)" : subject
+                content.body = content.subtitle
+                content.threadIdentifier = identifier
+            } else {
+                identifier = "suitemail-provider-\(id)"
+                content.title = email
+                content.body = "\(batch.count) new emails"
+                content.threadIdentifier = "mailbox:\(id)"
             }
-        } catch {
-            _ = try? await Self.committed(claimed.map {
-                ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND message_id = $2", [id, $0])
-            })
+            content.sound = .default
+            content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
+            do {
+                try await postNotification(identifier: identifier, content: content,
+                                           subject: subject, summarize: summarize, deadline: deadline) { _ in
+                    message.flatMap { MailNotificationSummary.providerBody($0, provider: provider) }
+                }
+            } catch {
+                _ = try? await Self.committed(batch.map {
+                    ("DELETE FROM background_mail_alerts WHERE account_id = $1 AND message_id = $2", [id, $0])
+                })
+            }
         }
     }
 
@@ -688,24 +705,6 @@ final class BackgroundMail {
 
         // Newest messages first.
         let ordered = Array(addedMessageIDs.reversed())
-        if ordered.count > Self.maxIndividualNotifications {
-            guard await shouldNotifyForAccount(accountId: accountId, fromAddress: "") else { return }
-            let content = UNMutableNotificationContent()
-            content.title = accountEmail
-            content.body = "\(ordered.count) new emails"
-            content.sound = .default
-            content.threadIdentifier = "mailbox:\(accountId)"
-            content.userInfo = [
-                "accountId": accountId,
-                "cap_extra": ["accountId": accountId],
-            ]
-            let request = UNNotificationRequest(identifier: "suitemail-batch-\(accountId)", content: content, trigger: nil)
-            try? await UNUserNotificationCenter.current().add(request)
-            for id in ordered where notifiedSet.insert(id).inserted { notifiedList.append(id) }
-            saveNotifiedIDs(notifiedList)
-            return
-        }
-
         var arrivals: [NotifiableMessage] = []
         for msgId in ordered {
             guard !Task.isCancelled, Date() < deadline else { break }
@@ -739,6 +738,7 @@ final class BackgroundMail {
                     if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
                     continue
                 }
+                guard await shouldNotifyForAccount(accountId: accountId, fromAddress: sender.address) else { continue }
                 let subject = subjectRaw.trimmingCharacters(in: .whitespacesAndNewlines)
                 let snippet = MailNotificationSummary.decodeHtmlEntities(json["snippet"] as? String ?? "")
                     .components(separatedBy: .whitespacesAndNewlines)
@@ -757,16 +757,37 @@ final class BackgroundMail {
             }
         }
 
+        if arrivals.count > Self.maxIndividualNotifications {
+            let content = UNMutableNotificationContent()
+            content.title = accountEmail
+            content.body = "\(arrivals.count) new emails"
+            content.sound = .default
+            content.threadIdentifier = "mailbox:\(accountId)"
+            content.userInfo = ["accountId": accountId, "cap_extra": ["accountId": accountId]]
+            let request = UNNotificationRequest(identifier: "suitemail-batch-\(accountId)", content: content, trigger: nil)
+            do {
+                try Task.checkCancellation()
+                try await UNUserNotificationCenter.current().add(request)
+                for item in arrivals where notifiedSet.insert(item.messageId).inserted {
+                    notifiedList.append(item.messageId)
+                }
+            } catch {
+                // Leave eligible messages unclaimed if the summary could not be posted.
+            }
+            saveNotifiedIDs(notifiedList)
+            return
+        }
+
         let summarize = !arrivals.isEmpty ? await shouldSummarize(accountId: accountId, deadline: deadline) : false
         for item in arrivals {
             guard !Task.isCancelled else { break }
-            guard await shouldNotifyForAccount(accountId: accountId, fromAddress: item.fromAddress) else { continue }
+            let identifier = "suitemail-\(accountId)-\(item.messageId)"
             let content = UNMutableNotificationContent()
             content.title = item.fromName
             content.subtitle = item.subject
             content.body = item.snippet.isEmpty ? item.subject : item.snippet
             content.sound = .default
-            content.threadIdentifier = "mailbox:\(accountId)"
+            content.threadIdentifier = identifier
             content.categoryIdentifier = NotificationActionRules.categoryIdentifier
             let extra: [String: String] = [
                 "accountId": accountId,
@@ -782,7 +803,7 @@ final class BackgroundMail {
                 "cap_extra": extra,
             ]
             do {
-                try await postNotification(identifier: "suitemail-\(accountId)-\(item.messageId)", content: content,
+                try await postNotification(identifier: identifier, content: content,
                                            subject: item.subject, summarize: summarize, deadline: deadline) { limit in
                     await self.gmailSummaryBody(for: item, token: token, deadline: limit)
                 }

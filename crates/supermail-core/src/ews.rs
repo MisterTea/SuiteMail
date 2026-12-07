@@ -755,6 +755,17 @@ fn message_from_node(node: &Node, fallback_folder: Option<&str>) -> Option<Graph
         conversation_id: conversation,
         attachments,
         inference_classification: message_inference_classification(node),
+        categories: node
+            .child("Categories")
+            .map(|cats| {
+                cats.children
+                    .iter()
+                    .filter(|c| c.name == "String")
+                    .map(|c| c.text.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -881,7 +892,7 @@ fn load_checkpoint(value: &str) -> Checkpoint {
 }
 
 fn item_shape() -> &'static str {
-    r#"<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:ConversationId"/><t:FieldURI FieldURI="item:Flag"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:InReplyTo"/><t:FieldURI FieldURI="message:References"/><t:FieldURI FieldURI="item:Importance"/><t:ExtendedFieldURI PropertyTag="0x1213" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="InferenceClassificationResult" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="OriginalInferenceClassification" PropertyType="Integer"/></t:AdditionalProperties></m:ItemShape>"#
+    r#"<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:ConversationId"/><t:FieldURI FieldURI="item:Flag"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:InReplyTo"/><t:FieldURI FieldURI="message:References"/><t:FieldURI FieldURI="item:Importance"/><t:ExtendedFieldURI PropertyTag="0x1213" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="InferenceClassificationResult" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="OriginalInferenceClassification" PropertyType="Integer"/></t:AdditionalProperties></m:ItemShape>"#
 }
 
 async fn get_items(
@@ -1345,6 +1356,49 @@ pub async fn ews_set_focused(
         .into_iter()
         .next()
         .ok_or_else(|| "Exchange did not update the message.".to_string())?;
+    if let Some(err) = response_failure(message) {
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub async fn ews_set_categories(
+    token: String,
+    anchor: String,
+    message_id: String,
+    categories: Vec<String>,
+) -> Result<(), String> {
+    let message_id = assert_id(&message_id, "Message")?;
+    let cleaned: Vec<String> = categories
+        .into_iter()
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    let updates = if cleaned.is_empty() {
+        r#"<t:DeleteItemField><t:FieldURI FieldURI="item:Categories"/></t:DeleteItemField>"#.to_string()
+    } else {
+        let strings: String = cleaned
+            .iter()
+            .map(|c| format!("<t:String>{}</t:String>", xml_escape(c)))
+            .collect();
+        format!(
+            r#"<t:SetItemField><t:FieldURI FieldURI="item:Categories"/><t:Message><t:Categories>{strings}</t:Categories></t:Message></t:SetItemField>"#
+        )
+    };
+    let root = ews_call(
+        &token,
+        &anchor,
+        "UpdateItem",
+        format!(
+            "<m:UpdateItem ConflictResolution=\"AlwaysOverwrite\" MessageDisposition=\"SaveOnly\"><m:ItemChanges><t:ItemChange><t:ItemId Id=\"{}\"/><t:Updates>{updates}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>",
+            xml_escape(&message_id)
+        ),
+    )
+    .await?;
+    let message = response_messages(&root)
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Exchange did not update the message categories.".to_string())?;
     if let Some(err) = response_failure(message) {
         return Err(err);
     }

@@ -1,5 +1,19 @@
 import { getDb } from "./connection";
 import { getGmailClient } from "@/services/gmail/tokenManager";
+import { getAccount } from "./accounts";
+import { categoryLabelId } from "@/services/microsoft/graphModel";
+
+export const IMAP_METADATA_LABEL_PREFIX = "label:";
+
+export function imapMetadataLabelId(name: string): string {
+  return `${IMAP_METADATA_LABEL_PREFIX}${name.trim()}`;
+}
+
+export function imapMetadataLabelName(labelId: string): string | null {
+  if (!labelId.startsWith(IMAP_METADATA_LABEL_PREFIX)) return null;
+  const name = labelId.slice(IMAP_METADATA_LABEL_PREFIX.length).trim();
+  return name.length > 0 ? name : null;
+}
 
 export interface DbLabel {
   id: string;
@@ -112,17 +126,24 @@ export async function ensureLabelOrFolder(
 
   // Create new label locally and in remote provider if available
   let newId = `label_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const account = await getAccount(accountId).catch(() => null);
 
-  try {
-    const client = await getGmailClient(accountId);
-    if (client) {
-      const remote = await client.createLabel(trimmed);
-      if (remote?.id) {
-        newId = remote.id;
+  if (account?.provider === "ews" || account?.provider === "msgraph") {
+    newId = categoryLabelId(trimmed);
+  } else if (account?.provider === "imap") {
+    newId = imapMetadataLabelId(trimmed);
+  } else {
+    try {
+      const client = await getGmailClient(accountId);
+      if (client) {
+        const remote = await client.createLabel(trimmed);
+        if (remote?.id) {
+          newId = remote.id;
+        }
       }
+    } catch {
+      // Best effort remote creation for Gmail accounts; offline fallback to local ID
     }
-  } catch {
-    // Best effort remote creation for Gmail accounts; IMAP and offline fallback to local ID
   }
 
   await upsertLabel({

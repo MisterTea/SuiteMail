@@ -341,6 +341,38 @@ describe("deltaSync incremental changes", () => {
     expect(client.getThreads).toHaveBeenNthCalledWith(2, ["T"], "full");
     expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "unknown" }));
   });
+
+  it("reports fetch progress during large delta syncs and stays quiet for small ones", async () => {
+    const smallProgress = vi.fn();
+    const smallClient = createMockClient(
+      [{ messagesAdded: [{ message: { id: "m1", threadId: "m1", labelIds: ["INBOX"] } }] }],
+      () => null,
+      (id) => message(id, id, ["INBOX"]),
+    );
+    await deltaSync(smallClient, "account-1", "99", undefined, undefined, smallProgress);
+    expect(smallProgress).not.toHaveBeenCalled();
+
+    const largeProgress = vi.fn();
+    const added = Array.from({ length: 24 }, (_, i) => ({
+      message: { id: `m${i}`, threadId: `m${i}`, labelIds: ["INBOX"] },
+    }));
+    const largeClient = createMockClient(
+      [{ messagesAdded: added }],
+      () => null,
+      (id) => message(id, id, ["INBOX"]),
+    );
+    vi.mocked(largeClient.getMessages).mockImplementation(async (ids, _format, onProgress) => {
+      onProgress?.(12, ids.length);
+      onProgress?.(ids.length, ids.length);
+      return new Map(ids.map((id) => [id, message(id, id, ["INBOX"])]));
+    });
+
+    await deltaSync(largeClient, "account-1", "99", undefined, undefined, largeProgress);
+
+    expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 0, total: 24 });
+    expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 12, total: 24 });
+    expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 24, total: 24 });
+  });
 });
 
 

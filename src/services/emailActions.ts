@@ -109,11 +109,12 @@ export function removeThreadAndAdvance(threadId: string): void {
   const nextId = getNextThreadId(threadId);
   const wasViewed = getSelectedThreadId() === threadId;
   useThreadStore.getState().removeThread(threadId);
+  if (!wasViewed) return;
   if (typeof window !== "undefined" && window.innerWidth < 768) {
     navigateBack();
   } else if (nextId) {
     navigateToThread(nextId);
-  } else if (wasViewed) {
+  } else {
     navigateBack();
   }
 }

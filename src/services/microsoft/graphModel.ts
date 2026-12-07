@@ -43,6 +43,7 @@ export interface GraphMessageDto {
   conversationId?: string | null;
   attachments?: GraphAttachmentDto[];
   inferenceClassification?: string | null;
+  categories?: string[];
 }
 
 export interface GraphFolderDto {
@@ -63,6 +64,19 @@ export interface GraphStoredMessage {
   isImportant: boolean;
   isDraft: boolean;
   isFocused: boolean;
+  categories: string[];
+}
+
+export const EXCHANGE_CATEGORY_PREFIX = "category:";
+
+export function categoryLabelId(name: string): string {
+  return `${EXCHANGE_CATEGORY_PREFIX}${name.trim()}`;
+}
+
+export function categoryNameFromLabelId(labelId: string): string | null {
+  if (!labelId.startsWith(EXCHANGE_CATEGORY_PREFIX)) return null;
+  const name = labelId.slice(EXCHANGE_CATEGORY_PREFIX.length).trim();
+  return name.length > 0 ? name : null;
 }
 
 const WELL_KNOWN_LABELS: Record<
@@ -201,6 +215,9 @@ export function graphMessageToStored(message: GraphMessageDto): GraphStoredMessa
     isImportant: message.importance === "high",
     isDraft: message.isDraft ?? false,
     isFocused,
+    categories: (message.categories ?? [])
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0),
   };
 }
 

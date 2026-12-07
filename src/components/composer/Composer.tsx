@@ -729,6 +729,21 @@ export function Composer() {
   const isFullpage = viewMode === "fullpage";
   useEffect(() => { if (lastSavedAt) setSaveError(""); }, [lastSavedAt]);
 
+  const sendButton = (
+    <button
+      type="button"
+      onClick={handleSend}
+      disabled={to.length === 0 || closing}
+      style={androidMobile ? { minHeight: 48 } : undefined}
+      className={`min-h-[48px] sm:min-h-0 flex items-center gap-2 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation ${
+        androidMobile ? "ml-auto shrink-0 rounded-xl px-3" : "px-5 py-2 sm:px-3.5 sm:py-1.5"
+      }`}
+    >
+      <Send size={15} className="opacity-90" aria-hidden="true" />
+      <span>Send</span>
+    </button>
+  );
+
   return (
     <CSSTransition nodeRef={overlayRef} in={isOpen} timeout={200} classNames="slide-up" unmountOnExit>
     <div ref={overlayRef} style={androidMobile ? { top: "var(--mobile-viewport-top, 0px)", height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined} className={`fixed inset-0 z-[60] flex ${isFullpage ? "items-stretch justify-center p-0 sm:p-4" : "items-end justify-center pb-0 sm:pb-4"} pointer-events-none`}>
@@ -1136,15 +1151,15 @@ export function Composer() {
 
         </div>
         {androidMobile && <div data-composer-attachments className="shrink-0 border-t border-border-secondary"><AttachmentPicker /></div>}
-        {androidMobile && <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-3 border-t border-border-secondary">
-          <button type="button" className="min-h-[40px] px-3 text-sm" aria-expanded={showFormatting} onClick={() => setShowFormatting(!showFormatting)}>Format</button>
-          <button type="button" className="min-h-[40px] px-3 text-sm" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>More</button>
-          <button type="button" className="min-h-[40px] px-3 text-sm text-accent" disabled={!to.length} onClick={() => setShowSchedule(true)}>Send later</button>
+        {androidMobile ? <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-1 border-t border-border-secondary">
+          <button type="button" className="min-h-[40px] px-2.5 text-sm" aria-expanded={showFormatting} onClick={() => setShowFormatting(!showFormatting)}>Format</button>
+          <button type="button" className="min-h-[40px] px-2.5 text-sm" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>More</button>
+          <button type="button" className="min-h-[40px] px-2.5 text-sm text-accent" disabled={!to.length} onClick={() => setShowSchedule(true)}>Send later</button>
+          {sendButton}
           {showMore && <div className="flex flex-wrap items-center gap-2 w-full pb-1"><SignatureSelector /><TemplatePicker editor={editor} /><button type="button" className="min-h-[40px] px-3 text-sm text-danger" onClick={() => setConfirmDiscard(true)}>Discard draft</button></div>}
-        </div>}
-        {/* Footer */}
-        <div data-composer-footer className={`shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl ${androidMobile ? "pb-3" : "pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"}`}>
-          <div className={androidMobile ? "hidden" : "flex items-center gap-2 sm:gap-3 min-w-0"}>
+        </div> :
+        <div data-composer-footer className="shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-bg-tertiary/50 border border-border-primary/40 text-xs text-text-secondary font-medium min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
               <span className="truncate max-w-[110px] sm:max-w-[170px]">{fromEmail ?? activeAccount?.email ?? "No account"}</span>
@@ -1187,32 +1202,22 @@ export function Composer() {
             <SignatureSelector />
             <TemplatePicker editor={editor} />
           </div>
-          <div className={androidMobile ? "flex w-full justify-end gap-2" : "flex items-center gap-2 shrink-0"}>
-            {!androidMobile && (
-              <Button
-                variant="secondary"
-                onClick={() => void handleDiscard()}
-                className="min-h-[48px] sm:min-h-0 px-4 py-2 sm:px-3 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation"
-                title="Discard this draft and close"
-                aria-label="Discard draft"
-              >
-                Discard
-              </Button>
-            )}
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="secondary"
+              onClick={() => void handleDiscard()}
+              className="min-h-[48px] sm:min-h-0 px-4 py-2 sm:px-3 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation"
+              title="Discard this draft and close"
+              aria-label="Discard draft"
+            >
+              Discard
+            </Button>
             <div className="inline-flex items-stretch rounded-xl shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden group/split">
-              <button
-                onClick={handleSend}
-                disabled={to.length === 0 || closing}
-                style={androidMobile ? { minHeight: 48 } : undefined}
-                className="min-h-[48px] sm:min-h-0 px-5 py-2 sm:px-3.5 sm:py-1.5 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation"
-              >
-                <Send size={15} className="opacity-90" />
-                <span>Send</span>
-              </button>
+              {sendButton}
               <button
                 onClick={() => setShowSchedule((prev) => !prev)}
                 disabled={to.length === 0}
-                className={`${androidMobile ? "hidden" : ""} min-h-[48px] min-w-[48px] sm:min-h-0 sm:min-w-0 px-3 py-2 sm:px-2 sm:py-1.5 text-white bg-accent hover:bg-accent-hover active:brightness-95 border-l border-white/25 transition-all duration-150 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 group/btn touch-manipulation`}
+                className="min-h-[48px] min-w-[48px] sm:min-h-0 sm:min-w-0 px-3 py-2 sm:px-2 sm:py-1.5 text-white bg-accent hover:bg-accent-hover active:brightness-95 border-l border-white/25 transition-all duration-150 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 group/btn touch-manipulation"
                 title="Schedule send"
                 aria-label="Schedule send"
                 aria-expanded={showSchedule}
@@ -1226,7 +1231,7 @@ export function Composer() {
               </button>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
 
       <Modal isOpen={confirmDiscard} onClose={() => !discarding && setConfirmDiscard(false)} title="Discard this draft?" zIndex="z-[80]">

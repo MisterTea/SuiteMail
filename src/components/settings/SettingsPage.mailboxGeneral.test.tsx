@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   tab: "mailbox-general" as string,
   platform: "web",
   settings: {} as Record<string, string>,
+  navigateToLabel: vi.fn(),
   navigateToSettings: vi.fn(),
   forceFullSync: vi.fn(async () => {}),
   triggerSync: vi.fn(async () => {}),
@@ -55,7 +56,7 @@ vi.mock("@/platform", () => ({
 }));
 
 vi.mock("@/router/navigate", () => ({
-  navigateToLabel: vi.fn(),
+  navigateToLabel: (...args: unknown[]) => mocks.navigateToLabel(...args),
   navigateToSettings: (...args: unknown[]) => mocks.navigateToSettings(...args),
 }));
 
@@ -194,6 +195,23 @@ describe("Mailbox General and Accounts settings reorganization", () => {
   it("sets mailbox-general as the first tab of Mailbox settings", () => {
     expect(SETTINGS_GROUPS.mailbox.firstTab).toBe("mailbox-general");
     expect(getSettingsGroup("mailbox-general")).toBe("mailbox");
+  });
+
+  it.each([
+    ["general", "about", "About"],
+    ["mailbox-general", "composing", "Composing"],
+  ])("resets scroll when switching from %s to %s", async (from, to, heading) => {
+    mocks.tab = from;
+    const { rerender } = render(<SettingsPage />);
+    const pane = screen.getByRole("heading", { name: "General", level: 2 }).closest(".overflow-y-auto")!;
+    pane.scrollTop = 300;
+
+    await act(async () => rerender(<SettingsPage />));
+    expect(pane.scrollTop).toBe(300);
+
+    mocks.tab = to;
+    await act(async () => rerender(<SettingsPage />));
+    expect(screen.getByRole("heading", { name: heading, level: 2 }).closest(".overflow-y-auto")!.scrollTop).toBe(0);
   });
 
   it("removes Trusted image senders from General settings > General", async () => {
@@ -452,5 +470,68 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     expect(await toggle("Enable notifications")).toBeChecked();
     expect(await toggle("Smart notifications")).toBeChecked();
     expect(screen.getByRole("button", { name: "Updates" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("exits settings to the remaining mailbox's inbox when removing a mailbox", async () => {
+    mocks.tab = "mailbox-general";
+    const openAddAccount = vi.fn();
+    window.addEventListener("suitemail-open-add-account", openAddAccount);
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+      await waitFor(() => expect(mocks.deleteAccount).toHaveBeenCalledExactlyOnceWith("acc-1"));
+      expect(useAccountStore.getState().activeAccountId).toBe("acc-2");
+      expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox");
+      expect(openAddAccount).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("suitemail-open-add-account", openAddAccount);
+    }
+  });
+
+  it("exits settings and opens Add Account when removing the last mailbox", async () => {
+    mocks.tab = "mailbox-general";
+    useAccountStore.setState({
+      accounts: [
+        { id: "cal-1", email: "cal@example.com", displayName: "Cal", avatarUrl: null, isActive: true, provider: "caldav" },
+        { id: "acc-1", email: "work@example.com", displayName: "Work", avatarUrl: null, isActive: true, provider: "gmail_api" },
+      ],
+      activeAccountId: "acc-1",
+    });
+    const openAddAccount = vi.fn();
+    window.addEventListener("suitemail-open-add-account", openAddAccount);
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+      await waitFor(() => expect(mocks.deleteAccount).toHaveBeenCalledExactlyOnceWith("acc-1"));
+      expect(mocks.navigateToLabel).toHaveBeenCalledExactlyOnceWith("inbox");
+      expect(openAddAccount).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("suitemail-open-add-account", openAddAccount);
+    }
+  });
+
+  it("stays in settings when removing a calendar-only CalDAV account", async () => {
+    mocks.tab = "accounts";
+    useAccountStore.setState({
+      accounts: [
+        { id: "acc-1", email: "work@example.com", displayName: "Work", avatarUrl: null, isActive: true, provider: "gmail_api" },
+        { id: "cal-1", email: "cal@example.com", displayName: "Cal", avatarUrl: null, isActive: true, provider: "caldav" },
+      ],
+      activeAccountId: "acc-1",
+    });
+    const openAddAccount = vi.fn();
+    window.addEventListener("suitemail-open-add-account", openAddAccount);
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+      await waitFor(() => expect(mocks.deleteAccount).toHaveBeenCalledExactlyOnceWith("cal-1"));
+      expect(mocks.navigateToLabel).not.toHaveBeenCalled();
+      expect(openAddAccount).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("suitemail-open-add-account", openAddAccount);
+    }
   });
 });

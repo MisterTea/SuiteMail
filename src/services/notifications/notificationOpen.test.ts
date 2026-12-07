@@ -167,6 +167,24 @@ describe("opening a notification", () => {
     expect(useUIStore.getState().readFilter).toBe("all");
   });
 
+  it("switches accounts only after resolving the read-filter lookup so navigation isn't raced", async () => {
+    const { appReady, useAccountStore, useUIStore } = await setup("android");
+    useUIStore.setState({ readFilter: "unread" });
+    let resolveLookup: ((row: unknown) => void) | undefined;
+    mocks.getThreadById.mockImplementationOnce(() => new Promise((resolve) => { resolveLookup = resolve; }));
+    appReady.markAppReady();
+
+    nativeOpenListener()(context);
+    await vi.waitFor(() => expect(resolveLookup).toBeDefined());
+    expect(useAccountStore.getState().activeAccountId).toBe(OTHER_ACCOUNT.id);
+    expect(mocks.navigateToLabel).not.toHaveBeenCalled();
+
+    resolveLookup!({ id: "t1", account_id: "a1", is_read: 1, latest_message_id: "m1" });
+    await vi.waitFor(() => expect(mocks.navigateToLabel).toHaveBeenCalledWith("inbox", { threadId: "t1" }));
+    expect(useAccountStore.getState().activeAccountId).toBe(ACCOUNT.id);
+    expect(useUIStore.getState().readFilter).toBe("all");
+  });
+
   it("gives up waiting for startup after the timeout so a failed startup can't swallow the tap", async () => {
     vi.useFakeTimers();
     try {

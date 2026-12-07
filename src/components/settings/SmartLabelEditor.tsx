@@ -132,7 +132,7 @@ export function SmartLabelEditor() {
       const count = await backfillSmartLabels(activeAccountId);
       setBackfillResult(`Applied ${count} label${count !== 1 ? "s" : ""} to existing emails.`);
     } catch (err) {
-      setBackfillResult("Couldn’t apply smart labels to existing emails.");
+      setBackfillResult("Couldn’t apply deep email classification to existing emails.");
       console.error("Smart label backfill failed:", err);
     } finally {
       setBackfilling(false);
@@ -316,7 +316,7 @@ export function SmartLabelEditor() {
           onClick={() => setShowForm(true)}
           className="text-xs text-accent hover:text-accent-hover"
         >
-          + Add smart label
+          + Add classification rule
         </button>
       )}
     </div>

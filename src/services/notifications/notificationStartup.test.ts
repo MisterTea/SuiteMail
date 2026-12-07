@@ -146,7 +146,7 @@ describe("Android new mail notifications", () => {
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       body: "Enabled mailbox",
-      group: "mailbox:account-2",
+      group: undefined,
     }));
   });
 
@@ -188,7 +188,7 @@ describe("Android new mail notifications", () => {
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       title: "Christian",
-      group: "mailbox:account-1",
+      group: undefined,
       body: "Quick question — Christian asks to meet on Tuesday.",
       largeBody: "Quick question\nChristian asks to meet on Tuesday.",
       timestamp: emailTime,
@@ -213,7 +213,7 @@ describe("Android new mail notifications", () => {
     }));
   });
 
-  it("batches mail by account and keeps each account's newest timestamp", async () => {
+  it("delivers seven notifications individually and keeps mailbox batches separate", async () => {
     const { queueNewEmailNotification } = await import("./notificationManager");
     const { useAccountStore } = await import("../../stores/accountStore");
     useAccountStore.setState({
@@ -225,45 +225,45 @@ describe("Android new mail notifications", () => {
 
     queueNewEmailNotification("Carol", "Work mail", "thread-1", "account-2", "carol@example.com", "", 1704068400000);
     await vi.advanceTimersByTimeAsync(500);
-    queueNewEmailNotification("Bob", "Second", "thread-2", "account-1", "bob@example.com", "Two", 1704067800000);
-    queueNewEmailNotification("Alice", "First", "thread-1", "account-1", "alice@example.com", "One", 1704067200000);
+    for (let index = 0; index < 7; index++) {
+      queueNewEmailNotification("Alice", `Mail ${index}`, `personal-${index}`, "account-1", "alice@example.com", "", 1704067200000 + index);
+    }
     await vi.advanceTimersByTimeAsync(1500);
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       title: "Carol",
       body: "Work mail",
       timestamp: 1704068400000,
-      group: "mailbox:account-2",
+      group: undefined,
       groupTitle: "work@example.com",
       extra: expect.objectContaining({ accountId: "account-2", threadId: "thread-1" }),
     }));
 
     await vi.advanceTimersByTimeAsync(500);
 
-    expect(mocks.showNotification).toHaveBeenCalledTimes(2);
-    expect(mocks.showNotification).toHaveBeenLastCalledWith(expect.objectContaining({
-      title: "personal@example.com",
-      body: "You have 2 new emails in account personal@example.com",
-      timestamp: 1704067800000,
-      group: "mailbox:account-1",
-      groupTitle: "personal@example.com",
-      extra: { accountId: "account-1" },
-    }));
+    expect(mocks.showNotification).toHaveBeenCalledTimes(8);
+    for (let index = 0; index < 7; index++) {
+      expect(mocks.showNotification).toHaveBeenCalledWith(expect.objectContaining({
+        title: "Alice",
+        body: `Mail ${index}`,
+        timestamp: 1704067200000 + index,
+        group: undefined,
+        extra: expect.objectContaining({ accountId: "account-1", threadId: `personal-${index}` }),
+      }));
+    }
   });
 
-  it("keeps batching while emails keep arriving during a long sync", async () => {
+  it("summarizes eight arrivals in a long sync using the newest email timestamp", async () => {
     const { queueNewEmailNotification } = await import("./notificationManager");
     const { useAccountStore } = await import("../../stores/accountStore");
     useAccountStore.setState({
       accounts: [{ id: "account-1", email: "personal@example.com", displayName: null, avatarUrl: null, isActive: true }],
     });
 
-    queueNewEmailNotification("Alice", "One", "thread-1", "account-1", "alice@example.com", "", 1704067200000);
-    await vi.advanceTimersByTimeAsync(1500);
-    queueNewEmailNotification("Bob", "Two", "thread-2", "account-1", "bob@example.com", "", 1704067800000);
-    await vi.advanceTimersByTimeAsync(1500);
-    queueNewEmailNotification("Carol", "Three", "thread-3", "account-1", "carol@example.com", "", 1704068400000);
-    await vi.advanceTimersByTimeAsync(1500);
+    for (let index = 0; index < 8; index++) {
+      queueNewEmailNotification("Alice", `Mail ${index}`, `thread-${index}`, "account-1", "alice@example.com", "", 1704068400000 - index);
+      await vi.advanceTimersByTimeAsync(1500);
+    }
 
     expect(mocks.showNotification).not.toHaveBeenCalled();
 
@@ -271,14 +271,33 @@ describe("Android new mail notifications", () => {
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       title: "personal@example.com",
-      body: "You have 3 new emails in account personal@example.com",
+      body: "You have 8 new emails in account personal@example.com",
       timestamp: 1704068400000,
       group: "mailbox:account-1",
       extra: { accountId: "account-1" },
     }));
   });
 
-  it("keeps the email timestamp when desktop native grouping is unavailable", async () => {
+  it("schedules two iOS emails with separate grouping keys and thread actions", async () => {
+    mocks.getPlatform.mockReturnValue("ios");
+    const { queueNewEmailNotification } = await import("./notificationManager");
+
+    queueNewEmailNotification("Alice", "First", "thread-1", "account-1");
+    queueNewEmailNotification("Bob", "Second", "thread-2", "account-1");
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const notifications = mocks.schedule.mock.calls.map(([request]) => request.notifications[0]);
+    expect(notifications).toEqual([
+      expect.objectContaining({ title: "Alice", body: "First", group: undefined, actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-1" }) }),
+      expect.objectContaining({ title: "Bob", body: "Second", group: undefined, actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-2" }) }),
+    ]);
+    expect(notifications.map(({ threadIdentifier }) => threadIdentifier)).toEqual(
+      notifications.map(({ id }) => `mail:${id}`),
+    );
+    expect(new Set(notifications.map(({ threadIdentifier }) => threadIdentifier)).size).toBe(2);
+  });
+
+  it("keeps the email timestamp when desktop native delivery is unavailable", async () => {
     mocks.getPlatform.mockReturnValue("web");
     const invoke = vi.fn().mockResolvedValue(false);
     vi.stubGlobal("supermail", { isElectron: true, invoke, on: vi.fn() });
@@ -293,6 +312,11 @@ describe("Android new mail notifications", () => {
     queueNewEmailNotification("Christian", "Quick question", "thread-1", "account-1", "sender@example.com", "Hi", 1704067200000);
     await vi.advanceTimersByTimeAsync(2000);
 
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("show_grouped_mail_notification", expect.objectContaining({
+      group: undefined,
+      accountId: "account-1",
+      threadId: "thread-1",
+    }));
     expect(notificationCtor).toHaveBeenCalledExactlyOnceWith("Christian", {
       body: "Quick question",
       timestamp: 1704067200000,

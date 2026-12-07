@@ -373,6 +373,7 @@ async function openMobileActions(d: IOSDriver) {
 }
 
 const DIALOG_ROOT = '[role="dialog"]';
+const READER_TOP_BAR = '[data-testid="android-message-actions"]';
 
 async function waitPoll(fn: () => boolean, desc: string, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
@@ -398,7 +399,7 @@ const STORYBOARDS: StoryboardDef[] = [
     async run(d) {
       await d.tap({ css: 'button[aria-label*="Team Welcome & Onboarding Guide"]', desc: "welcome thread" });
       await d.waitVisible({ css: "h1", hasText: "Team Welcome & Onboarding Guide", desc: "subject heading" });
-      // Verify 5 touch-sized message action buttons (>= 48x48)
+      // Verify seven touch-sized message action buttons (>= 48x48).
       const actionMetrics = await d.eval<Array<{ w: number; h: number; label: string }>>(`
         const bar = document.querySelector('[data-testid="android-message-actions"]');
         if (!bar) throw new Error('Missing android-message-actions bar');
@@ -407,7 +408,7 @@ const STORYBOARDS: StoryboardDef[] = [
           return { w: r.width, h: r.height, label: b.getAttribute('title') || b.getAttribute('aria-label') || b.textContent || '' };
         });
       `);
-      if (actionMetrics.length !== 5) throw new Error(`Expected 5 action buttons, got ${actionMetrics.length}`);
+      if (actionMetrics.length !== 7) throw new Error(`Expected 7 action buttons, got ${actionMetrics.length}`);
       for (const m of actionMetrics) {
         if (m.w < 48 || m.h < 48) {
           throw new Error(`Touch target too small (${m.w.toFixed(1)}x${m.h.toFixed(1)}) for "${m.label}"`);
@@ -446,8 +447,7 @@ const STORYBOARDS: StoryboardDef[] = [
     slug: "3-reply-to-sender",
     async run(d, fakeServer) {
       await d.tap({ css: 'button[aria-label*="Sprint Retrospective Notes"]', desc: "Sprint Retrospective thread" });
-      await openMobileActions(d);
-      await d.tap({ rootSelector: DIALOG_ROOT, css: 'button[title*="Reply (r)"]', desc: "Reply button" });
+      await d.tap({ rootSelector: READER_TOP_BAR, css: 'button[title*="Reply (r)"]', desc: "Reply button" });
       await d.waitVisible({ css: ".slide-up-panel", desc: "composer panel" });
       await d.waitVisible({ css: 'input[value*="Re: Sprint Retrospective Notes"]', desc: "Re: subject" });
       await d.tap({ css: ".tiptap.ProseMirror", desc: "editor" });
@@ -463,8 +463,7 @@ const STORYBOARDS: StoryboardDef[] = [
     slug: "4-reply-all",
     async run(d, fakeServer) {
       await d.tap({ css: 'button[aria-label*="Quarterly Planning Sync"]', desc: "Quarterly Planning thread" });
-      await openMobileActions(d);
-      await d.tap({ rootSelector: DIALOG_ROOT, css: 'button[title*="Reply All (a)"]', desc: "Reply All button" });
+      await d.tap({ rootSelector: READER_TOP_BAR, css: 'button[title*="Reply All (a)"]', desc: "Reply All button" });
       await d.waitVisible({ css: ".slide-up-panel", desc: "composer panel" });
       await d.waitVisible({ rootSelector: ".slide-up-panel", css: "span", hasText: "sarah@workplace.org", desc: "sarah chip" });
       await d.tap({ css: ".tiptap.ProseMirror", desc: "editor" });
@@ -480,8 +479,7 @@ const STORYBOARDS: StoryboardDef[] = [
     slug: "5-forward-email",
     async run(d, fakeServer) {
       await d.tap({ css: 'button[aria-label*="Quarterly Client Growth Report"]', desc: "Client Growth thread" });
-      await openMobileActions(d);
-      await d.tap({ rootSelector: DIALOG_ROOT, css: 'button[title*="Forward (f)"]', desc: "Forward button" });
+      await d.tap({ rootSelector: READER_TOP_BAR, css: 'button[title*="Forward (f)"]', desc: "Forward button" });
       await d.waitVisible({ css: ".slide-up-panel", desc: "composer panel" });
       await d.waitVisible({ css: 'input[value*="Fwd: Quarterly Client Growth Report"]', desc: "Fwd: subject" });
       await d.fill({ css: 'input[aria-label="To"]', desc: "To input" }, "manager@workplace.org");
@@ -511,7 +509,8 @@ const STORYBOARDS: StoryboardDef[] = [
       const threadTitle = "Special Limited 50% Off Discount";
       await d.waitVisible({ text: threadTitle });
       await d.tap({ css: `button[aria-label*="${threadTitle}"]`, desc: threadTitle });
-      await d.tap({ css: 'button[title*="Delete (#)"]', desc: "Delete button" });
+      await openMobileActions(d);
+      await d.tap({ rootSelector: DIALOG_ROOT, css: 'button[title*="Delete (#)"]', desc: "Delete button" });
       await d.waitCount({ text: threadTitle }, 0);
       await tapSidebarFolder(d, "Trash");
       await d.waitVisible({ text: threadTitle, desc: "visible in Trash" });

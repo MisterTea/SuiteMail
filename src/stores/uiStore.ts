@@ -3,6 +3,7 @@ import { setSetting } from "@/services/db/settings";
 import type { ColorThemeId } from "@/constants/themes";
 import type { CalendarView } from "@/components/calendar/CalendarToolbar";
 import type { SyncProgress } from "@/services/gmail/sync";
+import { DEFAULT_MESSAGE_ACTION_LAYOUT, MESSAGE_ACTION_LAYOUT_KEY, type MessageActionLayout } from "@/constants/messageActions";
 
 type AccountSyncProgress = SyncProgress & { paused?: true };
 
@@ -36,6 +37,7 @@ interface UIState {
   calendarView: CalendarView;
   taskSidebarVisible: boolean;
   sidebarNavConfig: SidebarNavItem[] | null;
+  messageActionLayout: MessageActionLayout;
   reduceMotion: boolean;
   isOnline: boolean;
   pendingOpsCount: number;
@@ -63,6 +65,8 @@ interface UIState {
   setTaskSidebarVisible: (visible: boolean) => void;
   setSidebarNavConfig: (config: SidebarNavItem[]) => void;
   restoreSidebarNavConfig: (config: SidebarNavItem[]) => void;
+  setMessageActionLayout: (layout: MessageActionLayout) => void;
+  restoreMessageActionLayout: (layout: MessageActionLayout) => void;
   setReduceMotion: (reduce: boolean) => void;
   setOnline: (online: boolean) => void;
   setPendingOpsCount: (count: number) => void;
@@ -70,6 +74,8 @@ interface UIState {
   setAccountSyncError: (accountId: string, message: string | null) => void;
   setSyncingFolder: (folder: string | null) => void;
 }
+
+let messageActionLayoutWrite = Promise.resolve();
 
 export const useUIStore = create<UIState>((set) => ({
   theme: "system",
@@ -85,6 +91,7 @@ export const useUIStore = create<UIState>((set) => ({
   calendarView: "month",
   taskSidebarVisible: false,
   sidebarNavConfig: null,
+  messageActionLayout: DEFAULT_MESSAGE_ACTION_LAYOUT,
   reduceMotion: false,
   isOnline: true,
   pendingOpsCount: 0,
@@ -154,6 +161,13 @@ export const useUIStore = create<UIState>((set) => ({
     set({ sidebarNavConfig });
   },
   restoreSidebarNavConfig: (sidebarNavConfig) => set({ sidebarNavConfig }),
+  setMessageActionLayout: (messageActionLayout) => {
+    messageActionLayoutWrite = messageActionLayoutWrite
+      .then(() => setSetting(MESSAGE_ACTION_LAYOUT_KEY, JSON.stringify(messageActionLayout)))
+      .catch(() => {});
+    set({ messageActionLayout });
+  },
+  restoreMessageActionLayout: (messageActionLayout) => set({ messageActionLayout }),
   setReduceMotion: (reduceMotion) => {
     setSetting("reduce_motion", String(reduceMotion)).catch(() => {});
     set({ reduceMotion });

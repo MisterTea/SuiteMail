@@ -85,6 +85,14 @@ export function msgraphUpdateFlags(
   return call("msgraph_update_flags", { token, messageId, isRead, flagged });
 }
 
+export function msgraphSetCategories(
+  token: string,
+  messageId: string,
+  categories: string[],
+): Promise<void> {
+  return call("msgraph_set_categories", { token, messageId, categories });
+}
+
 export function msgraphDeleteMessage(token: string, messageId: string): Promise<void> {
   return call("msgraph_delete_message", { token, messageId });
 }

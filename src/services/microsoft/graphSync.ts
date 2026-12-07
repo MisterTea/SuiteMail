@@ -16,6 +16,8 @@ import {
   type GraphSyncPage,
 } from "./graphCommands";
 import {
+  categoryLabelId,
+  categoryNameFromLabelId,
   graphMessageToStored,
   labelIdForFolder,
   mapGraphFolder,
@@ -76,6 +78,7 @@ async function recomputeThread(
   incomingImportant: boolean,
   incomingAttachments: boolean,
   incomingFocused?: boolean,
+  incomingCategories?: string[],
 ): Promise<void> {
   const messages = await getMessagesForThread(accountId, threadId);
   if (messages.length === 0) {
@@ -92,8 +95,16 @@ async function recomputeThread(
   const existingLabels = await getThreadLabelIds(accountId, threadId);
   const allFolderLabels = new Set(folderLabelByGraphId.values());
   for (const el of existingLabels) {
+    if (incomingCategories !== undefined && categoryNameFromLabelId(el) !== null) {
+      continue;
+    }
     if (!allFolderLabels.has(el) && el !== "FOCUSED") {
       labels.add(el);
+    }
+  }
+  if (incomingCategories !== undefined) {
+    for (const category of incomingCategories) {
+      labels.add(categoryLabelId(category));
     }
   }
 
@@ -229,6 +240,17 @@ export async function storeGraphPage(
       storedCount += 1;
     }
 
+    const threadCategories = [...new Set(storedMessages.flatMap((message) => message.categories))];
+    for (const category of threadCategories) {
+      await upsertLabel({
+        id: categoryLabelId(category),
+        accountId,
+        name: category,
+        type: "user",
+        imapFolderPath: null,
+      });
+    }
+
     await recomputeThread(
       accountId,
       threadId,
@@ -236,6 +258,7 @@ export async function storeGraphPage(
       storedMessages.some((message) => message.isImportant),
       storedMessages.some((message) => message.parsed.hasAttachments),
       storedMessages.some((message) => message.isFocused),
+      threadCategories,
     );
     await addEmail(
       accountId,

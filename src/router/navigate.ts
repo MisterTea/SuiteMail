@@ -241,3 +241,10 @@ export function getSelectedThreadId(): string | null {
   }
   return null;
 }
+
+/**
+ * Whether a router transition is currently in flight.
+ */
+export function isNavigationPending(): boolean {
+  return router.state.status === "pending";
+}

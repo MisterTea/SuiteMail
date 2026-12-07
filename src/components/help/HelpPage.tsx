@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useParams } from "@tanstack/react-router";
 import { ArrowLeft, Search } from "lucide-react";
 import { navigateToLabel } from "@/router/navigate";
+import { useScrollReset } from "@/hooks/useScrollReset";
 import { HELP_CATEGORIES, getAllCards, getCategoryById } from "@/constants/helpContent";
 import { HelpSidebar } from "./HelpSidebar";
 import { HelpSearchBar } from "./HelpSearchBar";
@@ -11,6 +12,7 @@ export function HelpPage() {
   const { topic } = useParams({ strict: false }) as { topic?: string };
   const activeTopic =
     topic && HELP_CATEGORIES.some((c) => c.id === topic) ? topic : "getting-started";
+  const scrollRef = useScrollReset(activeTopic);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function HelpPage() {
         <HelpSidebar activeTopic={activeTopic} />
 
         {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-3xl px-8 py-6">
             <HelpSearchBar query={searchQuery} onChange={setSearchQuery} />
 

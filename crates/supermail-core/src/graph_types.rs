@@ -69,6 +69,7 @@ pub struct GraphMessageDto {
     pub conversation_id: Option<String>,
     pub attachments: Vec<GraphAttachmentDto>,
     pub inference_classification: Option<String>,
+    pub categories: Vec<String>,
 }
 
 #[derive(Serialize)]

@@ -92,6 +92,8 @@ test.describe("Top 20 Email Workflows", () => {
 
   const messageActionsRoot = (page: any) => process.env.SUITEMAIL_ANDROID === "1"
     ? page.getByRole("dialog",{name:"Message actions",exact:true}) : page;
+  const readerTopBar = (page: any) => process.env.SUITEMAIL_ANDROID === "1"
+    ? page.getByTestId("android-message-actions") : page;
 
   async function openMobileActions(page: any) {
     const more = page.getByRole("button", {name:"More message actions",exact:true});
@@ -118,8 +120,8 @@ test.describe("Top 20 Email Workflows", () => {
     await expect(page.locator('h1:has-text("Team Welcome & Onboarding Guide")').first()).toBeVisible({ timeout: 10_000 });
 
     if (process.env.SUITEMAIL_ANDROID === "1") {
-      const controls = page.getByTestId("android-message-actions").getByRole("button");
-      expect(await controls.count()).toBe(5);
+      const controls = readerTopBar(page).getByRole("button");
+      await expect(controls).toHaveCount(7);
       for (const control of await controls.all()) {
         const bounds = await control.boundingBox();
         expect(bounds!.width).toBeGreaterThanOrEqual(48);
@@ -187,9 +189,8 @@ test.describe("Top 20 Email Workflows", () => {
     const threadCard = page.locator('button[aria-label*="Sprint Retrospective Notes"]').first();
     await threadCard.tap();
 
-    await openMobileActions(page);
     // Tap Reply button in ActionBar
-    const replyBtn = messageActionsRoot(page).locator('button[title*="Reply (r)"]').first();
+    const replyBtn = readerTopBar(page).locator('button[title*="Reply (r)"]').first();
     await expect(replyBtn).toBeVisible();
     await replyBtn.tap();
 
@@ -221,9 +222,8 @@ test.describe("Top 20 Email Workflows", () => {
     const threadCard = page.locator('button[aria-label*="Quarterly Planning Sync"]').first();
     await threadCard.tap();
 
-    await openMobileActions(page);
     // Tap Reply All button in ActionBar
-    const replyAllBtn = messageActionsRoot(page).locator('button[title*="Reply All (a)"]').first();
+    const replyAllBtn = readerTopBar(page).locator('button[title*="Reply All (a)"]').first();
     await expect(replyAllBtn).toBeVisible();
     await replyAllBtn.tap();
 
@@ -253,9 +253,8 @@ test.describe("Top 20 Email Workflows", () => {
     const threadCard = page.locator('button[aria-label*="Quarterly Client Growth Report"]').first();
     await threadCard.tap();
 
-    await openMobileActions(page);
     // Tap Forward button
-    const forwardBtn = messageActionsRoot(page).locator('button[title*="Forward (f)"]').first();
+    const forwardBtn = readerTopBar(page).locator('button[title*="Forward (f)"]').first();
     await expect(forwardBtn).toBeVisible();
     await forwardBtn.tap();
 
@@ -310,7 +309,8 @@ test.describe("Top 20 Email Workflows", () => {
     const threadCard = page.locator(`button[aria-label*="${threadTitle}"]`).first();
     await threadCard.tap();
 
-    const deleteBtn = page.locator('button[title*="Delete (#)"]').first();
+    await openMobileActions(page);
+    const deleteBtn = messageActionsRoot(page).locator('button[title*="Delete (#)"]').first();
     await expect(deleteBtn).toBeVisible();
     await deleteBtn.tap();
 

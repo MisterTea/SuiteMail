@@ -20,10 +20,35 @@ export interface DiagnosticLogEntry {
 
 const MAX_LOG_ENTRIES = 500;
 const MAX_ENTRY_LENGTH = 2000;
+const VERBOSE_LOGCAT_STORAGE_KEY = "suitemail_verbose_logcat";
 
 const logBuffer: DiagnosticLogEntry[] = [];
 const logListeners = new Set<() => void>();
 let installed = false;
+let verboseLogcatCache: boolean | null = null;
+
+export function isVerboseLogcatEnabled(): boolean {
+  if (verboseLogcatCache !== null) return verboseLogcatCache;
+  try {
+    verboseLogcatCache = typeof localStorage !== "undefined"
+      && localStorage.getItem(VERBOSE_LOGCAT_STORAGE_KEY) === "true";
+  } catch {
+    verboseLogcatCache = false;
+  }
+  return verboseLogcatCache;
+}
+
+export function setVerboseLogcatEnabled(enabled: boolean): void {
+  verboseLogcatCache = enabled;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (enabled) localStorage.setItem(VERBOSE_LOGCAT_STORAGE_KEY, "true");
+      else localStorage.removeItem(VERBOSE_LOGCAT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (e.g. restricted environments).
+  }
+}
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]"],
@@ -73,8 +98,8 @@ export function recordDiagnosticLog(level: LogLevel, args: unknown[]): void {
       // ignore listener errors
     }
   }
-  if ((level === "warn" || level === "error") && isAndroid()) {
-    // Forward redacted warnings/errors to Android logcat (tag: SuiteMailJs) for USB debugging.
+  if (isAndroid() && (level === "warn" || level === "error" || isVerboseLogcatEnabled())) {
+    // Forward redacted warnings/errors (and info/log when verbose logcat is enabled) to Android logcat (tag: SuiteMailJs).
     void platformInvoke("log_diagnostic", { level, message }).catch(() => {});
   }
 }

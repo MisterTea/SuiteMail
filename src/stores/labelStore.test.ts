@@ -6,6 +6,7 @@ vi.mock("@/services/db/labels", () => ({
   deleteLabel: vi.fn(),
   updateLabelSortOrder: vi.fn(),
   upsertLabel: vi.fn(),
+  imapMetadataLabelId: (name: string) => `label:${name.trim()}`,
 }));
 
 vi.mock("@/services/gmail/tokenManager", () => ({
@@ -197,6 +198,72 @@ describe("labelStore", () => {
       { id: "Label_3", sortOrder: 2 },
     ]);
     expect(mockGetLabels).toHaveBeenCalledWith("acc1");
+  });
+
+  it("splits server folders (imap_folder_path != null) from user labels (imap_folder_path == null)", async () => {
+    mockGetLabels.mockResolvedValue([
+      {
+        id: "label:Receipts",
+        account_id: "imap1",
+        name: "Receipts",
+        type: "user",
+        color_bg: null,
+        color_fg: null,
+        visible: 1,
+        sort_order: 0,
+        imap_folder_path: null,
+        imap_special_use: null,
+      },
+      {
+        id: "IMAP:Projects",
+        account_id: "imap1",
+        name: "Projects",
+        type: "user",
+        color_bg: null,
+        color_fg: null,
+        visible: 1,
+        sort_order: 1,
+        imap_folder_path: "Projects",
+        imap_special_use: null,
+      },
+    ]);
+
+    await useLabelStore.getState().loadLabels("imap1");
+    const state = useLabelStore.getState();
+    expect(state.labels.map((l) => l.id)).toEqual(["label:Receipts"]);
+    expect(state.folders.map((f) => f.id)).toEqual(["IMAP:Projects"]);
+  });
+
+  it("creates .metadata labels on IMAP and native categories on Exchange without calling Gmail", async () => {
+    const { useAccountStore } = await import("@/stores/accountStore");
+    useAccountStore.setState({
+      accounts: [
+        { id: "imap1", email: "a@example.com", displayName: null, avatarUrl: null, isActive: true, provider: "imap" },
+        { id: "ews1", email: "b@example.com", displayName: null, avatarUrl: null, isActive: true, provider: "ews" },
+      ],
+      activeAccountId: "imap1",
+    });
+    mockUpsertLabel.mockResolvedValue(undefined);
+    mockGetLabels.mockResolvedValue([]);
+
+    await useLabelStore.getState().createLabel("imap1", "Receipts");
+    expect(mockUpsertLabel).toHaveBeenCalledWith(expect.objectContaining({
+      id: "label:Receipts",
+      accountId: "imap1",
+      name: "Receipts",
+      imapFolderPath: null,
+    }));
+
+    await useLabelStore.getState().createLabel("ews1", "Finance");
+    expect(mockUpsertLabel).toHaveBeenCalledWith(expect.objectContaining({
+      id: "category:Finance",
+      accountId: "ews1",
+      name: "Finance",
+      imapFolderPath: null,
+    }));
+    expect(mockGetGmailClient).not.toHaveBeenCalled();
+
+    useAccountStore.setState({ accounts: [], activeAccountId: null });
   });
 });
 

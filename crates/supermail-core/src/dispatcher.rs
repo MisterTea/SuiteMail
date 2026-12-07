@@ -414,6 +414,18 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             ews::ews_set_focused(token, anchor, message_id, focused).await?;
             Ok(Value::Null)
         }
+        "ews_set_categories" => {
+            let token = args["token"].as_str().unwrap_or("").to_string();
+            let anchor = args["anchor"].as_str().unwrap_or("").to_string();
+            let message_id = args.get("messageId").or_else(|| args.get("message_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let categories: Vec<String> = args
+                .get("categories")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|item| item.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            ews::ews_set_categories(token, anchor, message_id, categories).await?;
+            Ok(Value::Null)
+        }
         "ews_delete_message" => {
             let token = args["token"].as_str().unwrap_or("").to_string();
             let anchor = args["anchor"].as_str().unwrap_or("").to_string();
@@ -528,6 +540,18 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let is_read = args.get("isRead").or_else(|| args.get("is_read")).and_then(|v| v.as_bool());
             let flagged = args.get("flagged").and_then(|v| v.as_bool());
             msgraph::msgraph_update_flags(token, message_id, is_read, flagged).await?;
+            Ok(Value::Null)
+        }
+        #[cfg(feature = "graph")]
+        "msgraph_set_categories" => {
+            let token = args["token"].as_str().unwrap_or("").to_string();
+            let message_id = args.get("messageId").or_else(|| args.get("message_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let categories: Vec<String> = args
+                .get("categories")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|item| item.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            msgraph::msgraph_set_categories(token, message_id, categories).await?;
             Ok(Value::Null)
         }
         #[cfg(feature = "graph")]

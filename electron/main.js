@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage, globalShortcut, Notification, powerMonitor } from 'electron';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -493,7 +494,7 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
       const notification = new Notification({
         title,
         body,
-        groupId: group,
+        groupId: group ?? `mail:${randomUUID()}`,
         groupTitle,
         subtitle: groupTitle !== title ? groupTitle : undefined,
       });

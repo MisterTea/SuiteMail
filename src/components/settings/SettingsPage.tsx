@@ -22,14 +22,16 @@ import { MediaPipeSettings } from "./MediaPipeSettings";
 import { AppleIntelligenceSettings } from "./AppleIntelligenceSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
 import { MobileGmailPushSettings } from "./MobileGmailPushSettings";
-import { exportDiagnosticLogs } from "@/services/diagnostics/diagnosticLogs";
+import { exportDiagnosticLogs, isVerboseLogcatEnabled, setVerboseLogcatEnabled } from "@/services/diagnostics/diagnosticLogs";
 import { useNativePhone } from "@/hooks/useNativePhone";
+import { useScrollReset } from "@/hooks/useScrollReset";
 import { Capacitor } from "@capacitor/core";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "@tanstack/react-router";
 import { useUIStore } from "@/stores/uiStore";
 import { navigateToLabel, navigateToSettings } from "@/router/navigate";
-import { useAccountStore, type Account } from "@/stores/accountStore";
+import { hasMailAccount, useAccountStore, type Account } from "@/stores/accountStore";
+import { useThreadStore } from "@/stores/threadStore";
 import { getSetting, setSetting, getSecureSetting, setSecureSetting } from "@/services/db/settings";
 import {
   loadMailboxAiSettings,
@@ -45,6 +47,11 @@ import { clearFailedOperations, getFailedOpsCount, getPendingOpsCount, retryFail
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
 import { triggerSync, forceFullSync } from "@/services/gmail/syncManager";
 import { getMailboxSyncPeriod, setMailboxSyncPeriod } from "@/services/sync/mailboxSyncPeriod";
+import {
+  defaultShowFoldersForProvider,
+  getMailboxShowFolders,
+  setMailboxShowFolders,
+} from "@/services/sync/mailboxFolderVisibility";
 import { AddMicrosoftAccount, type MicrosoftReconnect } from "@/components/accounts/AddMicrosoftAccount";
 import {
   registerComposeShortcut,
@@ -87,6 +94,8 @@ import { SmartFolderEditor } from "./SmartFolderEditor";
 import { QuickStepEditor } from "./QuickStepEditor";
 import { SmartLabelEditor } from "./SmartLabelEditor";
 import { MetadataHistorySettings } from "./MetadataHistorySettings";
+import { MessageTopBarSettings } from "./MessageTopBarSettings";
+import { SettingsTray } from "./SettingsTray";
 import { SHORTCUTS, getDefaultKeyMap } from "@/constants/shortcuts";
 import { useShortcutStore } from "@/stores/shortcutStore";
 import { COLOR_THEMES } from "@/constants/themes";
@@ -107,10 +116,11 @@ import { testConnection } from "@/services/ai/aiService";
 import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
 import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
 
-type SettingsTab = "general" | "mailbox-general" | "notifications" | "composing" | "labels" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about" | "developer";
+type SettingsTab = "general" | "compose" | "mailbox-general" | "notifications" | "composing" | "labels" | "mail-rules" | "people" | "accounts" | "shortcuts" | "ai" | "mailbox-ai" | "about" | "developer";
 
 const tabs: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings },
+  { id: "compose", label: "Compose", icon: PenLine },
   { id: "mailbox-general", label: "General", icon: Settings },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "composing", label: "Composing", icon: PenLine },
@@ -150,15 +160,15 @@ export function SettingsPage() {
   const { tab } = useParams({ strict: false }) as { tab?: string };
   const mobileNative = android || ios;
   const activeTab = (
-    tab && tabs.some((t) => t.id === tab) && (tab !== "developer" || isDebugBuild) && (tab !== "shortcuts" || !mobileNative)
+    tab && tabs.some((t) => t.id === tab) && (tab !== "shortcuts" || !mobileNative)
       ? tab
       : "general"
   ) as SettingsTab;
+  const scrollRef = useScrollReset(activeTab);
   const settingsGroup = getSettingsGroup(activeTab);
   const visibleTabs = tabs.filter(
     (item) =>
       getSettingsGroup(item.id) === settingsGroup &&
-      (item.id !== "developer" || isDebugBuild) &&
       (item.id !== "shortcuts" || !mobileNative),
   );
   const setActiveTab = (t: SettingsTab) => navigateToSettings(t);
@@ -187,6 +197,7 @@ export function SettingsPage() {
   const [startupTelemetryError, setStartupTelemetryError] = useState(false);
   const [exportingLogs, setExportingLogs] = useState(false);
   const [logExportMessage, setLogExportMessage] = useState<string | null>(null);
+  const [verboseLogcat, setVerboseLogcat] = useState(() => isVerboseLogcatEnabled());
   const [phishingDetectionEnabled, setPhishingDetectionEnabled] = useState(true);
   const [phishingSensitivity, setPhishingSensitivity] = useState<"low" | "default" | "high">("default");
   const [autostartEnabled, setAutostartEnabled] = useState(false);
@@ -353,11 +364,20 @@ export function SettingsPage() {
 
   const handleRemoveAccount = useCallback(
     async (accountId: string) => {
+      const removedAccount = useAccountStore.getState().accounts.find((a) => a.id === accountId);
+      const isMailbox = removedAccount?.provider !== "caldav";
       removeClient(accountId);
       await deleteAccount(accountId);
       removeAccountFromStore(accountId);
       if (Capacitor.getPlatform() === "android" || Capacitor.getPlatform() === "ios") {
         void import("@/services/gmail/mobileGmailPush").then(push => push.setGmailPushEnabled(accountId, false)).catch(() => {});
+      }
+      if (isMailbox) {
+        useThreadStore.getState().selectThread(null);
+        navigateToLabel("inbox");
+        if (!hasMailAccount(useAccountStore.getState().accounts)) {
+          window.dispatchEvent(new CustomEvent("suitemail-open-add-account"));
+        }
       }
     },
     [removeAccountFromStore],
@@ -461,7 +481,7 @@ export function SettingsPage() {
         </nav>
 
         {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className={androidMobile ? "min-w-0 px-4 py-5" : "max-w-2xl px-8 py-6"}>
             {/* Tab title */}
             {activeTabDef && (
@@ -473,6 +493,7 @@ export function SettingsPage() {
             )}
 
             <div className="space-y-8">
+              {activeTab === "compose" && <MessageTopBarSettings />}
               {activeTab === "general" && (
                 <>
                   <Section title="Appearance">
@@ -617,40 +638,6 @@ export function SettingsPage() {
                       />
                     )}
                     {startupTelemetryError && <p role="alert" className="text-xs text-danger">Could not access the startup diagnostics setting.</p>}
-                    <div className="flex items-center justify-between gap-4 py-1.5">
-                      <div>
-                        <p className="text-sm text-text-primary">Diagnostic logs</p>
-                        <p className="text-xs text-text-tertiary">
-                          Package recent sync and app logs (with passwords and tokens redacted) to share for troubleshooting.
-                        </p>
-                        {logExportMessage && (
-                          <p className="text-xs text-text-secondary mt-1">{logExportMessage}</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={exportingLogs}
-                        onClick={async () => {
-                          setExportingLogs(true);
-                          setLogExportMessage(null);
-                          try {
-                            const { filename, method } = await exportDiagnosticLogs();
-                            setLogExportMessage(
-                              method === "share" ? `Ready to share ${filename}` : `Saved ${filename}`,
-                            );
-                          } catch (err) {
-                            setLogExportMessage(
-                              err instanceof Error ? err.message : "Could not package diagnostic logs.",
-                            );
-                          } finally {
-                            setExportingLogs(false);
-                          }
-                        }}
-                        className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-border-primary bg-bg-tertiary text-text-primary hover:bg-bg-hover disabled:opacity-50"
-                      >
-                        {exportingLogs ? "Packaging..." : "Package logs"}
-                      </button>
-                    </div>
                     <ToggleRow
                       label="Block remote images"
                       description="Hides tracking pixels and remote images until you choose to load them"
@@ -765,35 +752,122 @@ export function SettingsPage() {
                 </>
               )}
 
-              {activeTab === "developer" && isDebugBuild && (
+              {activeTab === "developer" && (
                 <>
-                  <Section title="Crash Reporting">
+                  <Section title="Diagnostics">
+                    {android && (
+                      <ToggleRow
+                        label="Verbose logcat"
+                        description="Forward JS console.log and console.info output (with tokens and passwords redacted) to Android logcat under tag SuiteMailJs."
+                        checked={verboseLogcat}
+                        onToggle={() => {
+                          const next = !verboseLogcat;
+                          setVerboseLogcat(next);
+                          setVerboseLogcatEnabled(next);
+                        }}
+                      />
+                    )}
                     <div className="flex items-center justify-between gap-4 py-1.5">
                       <div>
-                        <p className="text-sm text-text-primary">Crash app</p>
+                        <p className="text-sm text-text-primary">Diagnostic logs</p>
                         <p className="text-xs text-text-tertiary">
-                          Trigger a test crash to verify crash capture and telemetry dashboard reporting. Hidden in release builds.
+                          Package recent sync and app logs (with passwords and tokens redacted) to share for troubleshooting.
                         </p>
-                        {testCrashError && (
-                          <p role="alert" className="text-xs text-danger mt-1">{testCrashError}</p>
+                        {logExportMessage && (
+                          <p className="text-xs text-text-secondary mt-1">{logExportMessage}</p>
                         )}
                       </div>
                       <button
                         type="button"
+                        disabled={exportingLogs}
                         onClick={async () => {
-                          setTestCrashError(null);
+                          setExportingLogs(true);
+                          setLogExportMessage(null);
                           try {
-                            await platformInvoke("trigger_test_crash");
+                            const { filename, method } = await exportDiagnosticLogs();
+                            setLogExportMessage(
+                              method === "share" ? `Ready to share ${filename}` : `Saved ${filename}`,
+                            );
                           } catch (err) {
-                            setTestCrashError(err instanceof Error ? err.message : "Could not trigger test crash.");
+                            setLogExportMessage(
+                              err instanceof Error ? err.message : "Could not package diagnostic logs.",
+                            );
+                          } finally {
+                            setExportingLogs(false);
                           }
                         }}
-                        className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20"
+                        className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-border-primary bg-bg-tertiary text-text-primary hover:bg-bg-hover disabled:opacity-50"
                       >
-                        Crash app
+                        {exportingLogs ? "Packaging..." : "Package logs"}
                       </button>
                     </div>
                   </Section>
+
+                  <SandboxAccountSettings />
+
+                  {!ios && (
+                    <Section title="Google API">
+                      <div className="space-y-3">
+                        <TextField
+                          label="Client ID"
+                          size="md"
+                          type="text"
+                          value={clientId}
+                          onChange={(e) => setClientId(e.target.value)}
+                          placeholder="Google OAuth Client ID"
+                        />
+                        <TextField
+                          label="Client Secret (optional)"
+                          size="md"
+                          type="password"
+                          value={clientSecret}
+                          onChange={(e) => setClientSecret(e.target.value)}
+                          placeholder="Google OAuth client secret"
+                        />
+                        <p className="text-text-tertiary text-xs">
+                          GMAIL_OAUTH_CLIENT_ID and GMAIL_OAUTH_CLIENT_SECRET in .env are used together when both are set. Otherwise the Client ID and Client Secret saved here are used.
+                        </p>
+                        <Button
+                          variant="primary"
+                          size="md"
+                          onClick={handleSaveApiSettings}
+                          disabled={!clientId.trim()}
+                        >
+                          {apiSettingsSaved ? "Saved!" : "Save"}
+                        </Button>
+                      </div>
+                    </Section>
+                  )}
+
+                  {isDebugBuild && (
+                    <Section title="Crash Reporting">
+                      <div className="flex items-center justify-between gap-4 py-1.5">
+                        <div>
+                          <p className="text-sm text-text-primary">Crash app</p>
+                          <p className="text-xs text-text-tertiary">
+                            Trigger a test crash to verify crash capture and telemetry dashboard reporting. Hidden in release builds.
+                          </p>
+                          {testCrashError && (
+                            <p role="alert" className="text-xs text-danger mt-1">{testCrashError}</p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setTestCrashError(null);
+                            try {
+                              await platformInvoke("trigger_test_crash");
+                            } catch (err) {
+                              setTestCrashError(err instanceof Error ? err.message : "Could not trigger test crash.");
+                            }
+                          }}
+                          className="shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20"
+                        >
+                          Crash app
+                        </button>
+                      </div>
+                    </Section>
+                  )}
                 </>
               )}
 
@@ -862,7 +936,7 @@ export function SettingsPage() {
                     <FilterEditor />
                   </Section>
 
-                  <Section title="Smart Labels">
+                  <Section title="Deep Email Classification">
                     <p className="text-xs text-text-tertiary mb-3">
                       Describe what emails should get a label using plain English. AI automatically labels matching emails during sync.
                     </p>
@@ -907,7 +981,6 @@ export function SettingsPage() {
 
               {activeTab === "accounts" && (
                 <>
-                  <SandboxAccountSettings />
                   <AndroidBackgroundSyncSettings />
                   {!ios && <Section title="Address Book Sync (Google & CardDAV)">
                     <ContactsSyncSection />
@@ -942,40 +1015,6 @@ export function SettingsPage() {
                         ))}
                       </div>
                     </Section>
-                  )}
-
-                  {!ios && (
-                  <Section title="Google API">
-                    <div className="space-y-3">
-                      <TextField
-                        label="Client ID"
-                        size="md"
-                        type="text"
-                        value={clientId}
-                        onChange={(e) => setClientId(e.target.value)}
-                        placeholder="Google OAuth Client ID"
-                      />
-                      <TextField
-                        label="Client Secret (optional)"
-                        size="md"
-                        type="password"
-                        value={clientSecret}
-                        onChange={(e) => setClientSecret(e.target.value)}
-                        placeholder="Google OAuth client secret"
-                      />
-                      <p className="text-text-tertiary text-xs">
-                        GMAIL_OAUTH_CLIENT_ID and GMAIL_OAUTH_CLIENT_SECRET in .env are used together when both are set. Otherwise the Client ID and Client Secret saved here are used.
-                      </p>
-                      <Button
-                        variant="primary"
-                        size="md"
-                        onClick={handleSaveApiSettings}
-                        disabled={!clientId.trim()}
-                      >
-                        {apiSettingsSaved ? "Saved!" : "Save"}
-                      </Button>
-                    </div>
-                  </Section>
                   )}
                 </>
               )}
@@ -1569,6 +1608,10 @@ function MailboxSyncSettings({ account, ios }: { account: Account; ios: boolean 
   const [syncPeriodDays, setSyncPeriodDays] = useState<number | null>(null);
   const [savingPeriod, setSavingPeriod] = useState(false);
   const [periodError, setPeriodError] = useState("");
+  const [showFolders, setShowFolders] = useState<boolean>(() =>
+    defaultShowFoldersForProvider(account.provider),
+  );
+  const [foldersError, setFoldersError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -1577,8 +1620,25 @@ function MailboxSyncSettings({ account, ios }: { account: Account; ios: boolean 
     }).catch(() => {
       if (!cancelled) setPeriodError("Could not load the sync period.");
     });
+    getMailboxShowFolders(account.id, account.provider).then((visible) => {
+      if (!cancelled) setShowFolders(visible);
+    }).catch(() => {
+      if (!cancelled) setFoldersError("Could not load folder visibility.");
+    });
     return () => { cancelled = true; };
-  }, [account.id]);
+  }, [account.id, account.provider]);
+
+  const handleToggleFolders = async () => {
+    const next = !showFolders;
+    setShowFolders(next);
+    setFoldersError("");
+    try {
+      await setMailboxShowFolders(account.id, next);
+    } catch {
+      setShowFolders(!next);
+      setFoldersError("Could not save folder visibility.");
+    }
+  };
 
   const handleSync = async (full: boolean) => {
     setIsSyncing(true);
@@ -1668,6 +1728,16 @@ function MailboxSyncSettings({ account, ios }: { account: Account; ios: boolean 
         <p className="text-xs text-text-tertiary">
           Changes apply on the next full resync.
         </p>
+      </Section>
+
+      <Section title="Folders">
+        <ToggleRow
+          label="Show folders"
+          description="Show server folders in the sidebar and move menu on this device (not synced)"
+          checked={showFolders}
+          onToggle={() => void handleToggleFolders()}
+        />
+        {foldersError && <p role="alert" className="text-sm text-danger">{foldersError}</p>}
       </Section>
 
       <SyncOfflineSection accountId={account.id} />
@@ -2219,7 +2289,7 @@ function SidebarNavEditor() {
       items.every((item, i) => item.id === ALL_NAV_ITEMS[i]?.id && item.visible));
 
   return (
-    <Section title="Sidebar">
+    <SettingsTray title="Sidebar">
       <div className="space-y-1">
         {items.map((item, index) => {
           const nav = navLookup.get(item.id);
@@ -2238,6 +2308,7 @@ function SidebarNavEditor() {
                 disabled={index === 0}
                 className="p-0.5 rounded text-text-tertiary hover:text-text-primary disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                 title="Move up"
+                aria-label={`Move ${nav.label} up`}
               >
                 <ChevronUp size={14} />
               </button>
@@ -2246,6 +2317,7 @@ function SidebarNavEditor() {
                 disabled={index === items.length - 1}
                 className="p-0.5 rounded text-text-tertiary hover:text-text-primary disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                 title="Move down"
+                aria-label={`Move ${nav.label} down`}
               >
                 <ChevronDown size={14} />
               </button>
@@ -2288,7 +2360,7 @@ function SidebarNavEditor() {
           Reset to defaults
         </button>
       )}
-    </Section>
+    </SettingsTray>
   );
 }
 

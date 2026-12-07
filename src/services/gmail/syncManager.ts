@@ -88,6 +88,7 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
   const syncDays = await getMailboxSyncPeriod(accountId);
   let messagesSynced = 0;
   let storedAny = false;
+  let reportedDeltaTotal = false;
   const noteStored = (count: number) => {
     if (count > 0) storedAny = true;
   };
@@ -95,7 +96,7 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
     noteStored(count);
     messagesSynced += count;
     if (account.history_id) {
-      reportSyncedMessages(accountId, messagesSynced);
+      if (!reportedDeltaTotal) reportSyncedMessages(accountId, messagesSynced);
     } else {
       statusCallback?.(accountId, "syncing", { phase: "recent", current: messagesSynced, total: 0 });
     }
@@ -128,7 +129,10 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
     // Delta sync
     try {
       if (!hasRecentDelta(accountId) && canCheckMail(accountId)) {
-        await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored);
+        await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored, (progress) => {
+          if (progress.total > 0) reportedDeltaTotal = true;
+          statusCallback?.(accountId, "syncing", progress);
+        });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err ?? "");

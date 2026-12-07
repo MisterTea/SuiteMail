@@ -6,6 +6,7 @@ import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { navigateToLabel } from "@/router/navigate";
 import { useUIStore } from "@/stores/uiStore";
+import { MESSAGE_ACTIONS, type MessageActionId } from "@/constants/messageActions";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, removeThreadAndAdvance } from "@/services/emailActions";
 import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
 import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
@@ -14,7 +15,7 @@ import { getGmailClient } from "@/services/gmail/tokenManager";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { MessageMetadataPopover } from "./MessageMetadataPopover";
-import { Archive, Trash2, MailOpen, Mail, Star, Clock, Ban, Pin, MailMinus, BellRing, VolumeX, Reply, ReplyAll, Forward, FolderInput, Printer, Download, ExternalLink, PanelRightClose, PanelRightOpen, ListTodo, ArrowLeft, Menu, MoreHorizontal, Languages, Info } from "lucide-react";
+import { Archive, Trash2, MailOpen, Mail, Star, Clock, Ban, Pin, MailMinus, BellRing, VolumeX, Reply, ReplyAll, Forward, FolderInput, Printer, Download, ExternalLink, PanelRightClose, PanelRightOpen, ListTodo, ArrowLeft, Menu, MoreHorizontal } from "lucide-react";
 import type { DbMessage } from "@/services/db/messages";
 import { insertFollowUpReminder, getFollowUpForThread, cancelFollowUpForThread } from "@/services/db/followUpReminders";
 import { Button } from "@/components/ui/Button";
@@ -44,12 +45,22 @@ interface ActionBarProps {
   onToggleTaskSidebar?: () => void;
 }
 
+interface MessageAction {
+  title: string;
+  label?: string;
+  run?: () => void | Promise<void>;
+  available?: boolean;
+  disabled?: boolean;
+  pressed?: boolean;
+}
+
 function Separator() {
   return <div className="w-px h-4 bg-border-primary/50 mx-1.5 shrink-0" />;
 }
 
 export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply", contactSidebarVisible, taskSidebarVisible, onReply, onReplyAll, onForward, onTranslate, translationLabel = "Translate", translating, onPrint, onExport, onPopOut, onToggleContactSidebar, onToggleTaskSidebar }: ActionBarProps) {
   const androidMobile = useNativePhone();
+  const messageActionLayout = useUIStore((s) => s.messageActionLayout);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [metadataThreadId, setMetadataThreadId] = useState<string | null>(null);
@@ -252,12 +263,12 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
         await archiveThread(activeAccountId, thread.id, []);
         if (androidMobile) useToastStore.getState().showToast({message:"Unsubscribe request accepted. Conversation archived.",duration:8000});
       } else {
-        if (androidMobile) useToastStore.getState().showToast({message:"Couldn’t unsubscribe. Open More to try again.",duration:8000});
+        if (androidMobile) useToastStore.getState().showToast({message:"Couldn’t unsubscribe. Try again from the message actions.",duration:8000});
         setUnsubscribeStatus("idle");
       }
     } catch (err) {
       console.error("Failed to unsubscribe:", err);
-      if (androidMobile) useToastStore.getState().showToast({message:"Couldn’t unsubscribe. Open More to try again.",duration:8000});
+      if (androidMobile) useToastStore.getState().showToast({message:"Couldn’t unsubscribe. Try again from the message actions.",duration:8000});
       setUnsubscribeStatus("idle");
     }
   };
@@ -334,24 +345,98 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     }
   };
 
+  const actions: Record<MessageActionId, MessageAction> = {
+    archive: { title: "Archive (e)", run: handleArchive },
+    replyAll: { title: "Reply All (a)", run: onReplyAll, available: hasLastMessage, disabled: noReply },
+    forward: { title: "Forward (f)", run: onForward, available: hasLastMessage },
+    star: {
+      title: thread.isStarred ? "Unstar (s)" : "Star (s)",
+      label: thread.isStarred ? "Starred" : "Star",
+      run: handleToggleStar,
+      pressed: thread.isStarred,
+    },
+    reply: { title: "Reply (r)", run: onReply, available: hasLastMessage, disabled: noReply },
+    translate: { title: translationLabel, label: translationLabel, run: onTranslate, disabled: translating },
+    metadata: {
+      title: "View metadata",
+      run: () => setMetadataThreadId(thread.id),
+      available: !!activeAccountId && hasLastMessage,
+    },
+    markRead: {
+      title: thread.isRead ? "Mark unread" : "Mark read",
+      label: thread.isRead ? "Mark unread" : "Mark read",
+      run: handleToggleRead,
+    },
+    pin: {
+      title: thread.isPinned ? "Unpin (p)" : "Pin (p)",
+      label: thread.isPinned ? "Unpin from top" : "Pin to top",
+      run: handleTogglePin,
+    },
+    snooze: { title: "Snooze (h)", run: () => setShowSnooze(true) },
+    move: {
+      title: "Move to folder (v)",
+      run: () => { window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [thread.id] } })); },
+    },
+    spam: {
+      title: isSpamView ? "Not Spam (!)" : "Report Spam (!)",
+      label: isSpamView ? "Not spam" : "Report spam",
+      run: handleSpam,
+    },
+    unsubscribe: {
+      title: "Unsubscribe (u)",
+      label: unsubscribeStatus === "loading" ? "Unsubscribing…" : unsubscribeStatus === "done" ? "Unsubscribe requested" : undefined,
+      run: handleUnsubscribe,
+      available: hasUnsubscribe,
+      disabled: unsubscribeStatus !== "idle",
+    },
+    mute: { title: "Mute conversation", label: thread.isMuted ? "Unmute" : undefined, run: handleToggleMute },
+    followUp: {
+      title: "Follow-up reminder",
+      label: hasFollowUp ? "Cancel reminder" : "Remind me if no reply",
+      run: hasFollowUp ? handleCancelFollowUp : () => setShowFollowUp(true),
+    },
+    trash: {
+      title: activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)",
+      label: activeLabel === "trash" ? "Delete forever" : undefined,
+      run: () => activeLabel === "trash" ? setConfirmDelete(true) : handleDelete(),
+      available: canDelete,
+    },
+  };
+
+  const isAvailable = (id: MessageActionId) => actions[id].available !== false && !!actions[id].run;
+  const topActions = androidMobile ? messageActionLayout.topBar.filter(isAvailable) : [];
+  const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "metadata"] as const).filter(isAvailable);
+  const phoneActionClass = "flex min-h-16 min-w-0! flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10 disabled:opacity-50";
+
   return (
     <>
       {androidMobile && (
-        <div data-testid="android-message-actions" className={`grid ${canDelete ? "grid-cols-5" : "grid-cols-4"} shrink-0 border-b border-border-primary bg-bg-primary px-1 py-1`}>
-          {[
-            {label:"Back", title:"Back to list", icon:ArrowLeft, action:()=>navigateToLabel(activeLabel)},
-            {label:"Archive", title:"Archive (e)", icon:Archive, action:handleArchive},
-            ...(canDelete ? [{label:activeLabel === "trash" ? "Delete forever" : "Trash", title:activeLabel === "trash" ? "Delete permanently (#)" : "Delete (#)", icon:Trash2, action:()=>activeLabel === "trash" ? setConfirmDelete(true) : handleDelete()}] : []),
-            {label:thread.isStarred ? "Starred" : "Star", title:thread.isStarred ? "Unstar (s)" : "Star (s)", icon:Star, action:handleToggleStar},
-            {label:"More", title:"More message actions", icon:MoreHorizontal, action:()=>setShowMore(true)},
-          ].map(({label,title,icon:Icon,action}) => (
-            <button key={label} title={title} aria-label={title === "More message actions" ? title : label === "Back" ? "Back to list" : label}
-              aria-pressed={Icon === Star ? thread.isStarred : undefined}
-              onClick={action} className="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10">
-              <Icon size={22} className={Icon === Star && thread.isStarred ? "fill-amber-400 text-amber-500" : ""} />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div
+          data-testid="android-message-actions"
+          className="grid shrink-0 border-b border-border-primary bg-bg-primary px-1 py-1"
+          style={{ gridTemplateColumns: `repeat(${topActions.length + 2}, minmax(0, 1fr))` }}
+        >
+          <button type="button" title="Back to list" aria-label="Back to list"
+            onClick={() => navigateToLabel(activeLabel)} className={phoneActionClass}>
+            <ArrowLeft size={22} aria-hidden="true" />
+            <span>Back</span>
+          </button>
+          {topActions.map((id) => {
+            const { icon: Icon, label: defaultLabel } = MESSAGE_ACTIONS[id];
+            const { label = defaultLabel, title, run, disabled, pressed } = actions[id];
+            return (
+              <button key={id} type="button" title={title} aria-label={label} aria-pressed={pressed}
+                disabled={disabled} onClick={run} className={phoneActionClass}>
+                <Icon size={22} className={pressed ? "fill-amber-400 text-amber-500" : ""} aria-hidden="true" />
+                <span className="max-w-full truncate px-0.5">{label}</span>
+              </button>
+            );
+          })}
+          <button type="button" title="More message actions" aria-label="More message actions"
+            aria-expanded={showMore} aria-haspopup="dialog" onClick={() => setShowMore(true)} className={phoneActionClass}>
+              <MoreHorizontal size={22} aria-hidden="true" />
+              <span>More</span>
+          </button>
         </div>
       )}
       {showMore && <Modal isOpen onClose={() => setShowMore(false)} title="Message actions" width="w-full max-w-md">
@@ -359,32 +444,18 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           ? "max-h-[calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-6rem)] overflow-y-auto overscroll-contain px-2 py-1"
           : "space-y-1 px-3 pb-4"}>
           {!androidMobile && <p className="truncate px-3 py-2 text-sm text-text-tertiary">{thread.subject}</p>}
-          {[
-            ...(androidMobile && hasLastMessage ? [
-              {label:"Reply", title:"Reply (r)", icon:Reply, action:onReply, disabled:noReply},
-              {label:"Reply all", title:"Reply All (a)", icon:ReplyAll, action:onReplyAll, disabled:noReply},
-              {label:"Forward", title:"Forward (f)", icon:Forward, action:onForward},
-            ] : []),
-            ...(onTranslate ? [{label:translationLabel, title:translationLabel, icon:Languages, action:onTranslate, disabled:translating}] : []),
-            ...(activeAccountId && hasLastMessage ? [
-              { label: "View metadata", title: "View metadata", icon: Info, action: () => setMetadataThreadId(thread.id) },
-            ] : []),
-            ...(androidMobile ? [
-              {label:thread.isRead ? "Mark unread" : "Mark read", title:thread.isRead ? "Mark unread" : "Mark read", icon:Mail, action:handleToggleRead},
-              {label:thread.isPinned ? "Unpin from top" : "Pin to top", title:thread.isPinned ? "Unpin (p)" : "Pin (p)", icon:Pin, action:handleTogglePin},
-              {label:"Snooze", title:"Snooze (h)", icon:Clock, action:()=>setShowSnooze(true)},
-              {label:"Move to folder", title:"Move to folder (v)", icon:FolderInput, action:()=>window.dispatchEvent(new CustomEvent("suitemail-move-to-folder",{detail:{threadIds:[thread.id]}}))},
-              {label:isSpamView ? "Not spam" : "Report spam", title:isSpamView ? "Not Spam (!)" : "Report Spam (!)", icon:Ban, action:handleSpam},
-              ...(hasUnsubscribe ? [{label:unsubscribeStatus === "loading" ? "Unsubscribing…" : unsubscribeStatus === "done" ? "Unsubscribe requested" : "Unsubscribe & archive", title:"Unsubscribe (u)", icon:MailMinus, action:handleUnsubscribe, disabled:unsubscribeStatus !== "idle"}] : []),
-              {label:thread.isMuted ? "Unmute" : "Mute conversation", title:"Mute conversation", icon:VolumeX, action:handleToggleMute},
-              {label:hasFollowUp ? "Cancel reminder" : "Remind me if no reply", title:"Follow-up reminder", icon:BellRing, action:hasFollowUp ? handleCancelFollowUp : ()=>setShowFollowUp(true)},
-            ] : []),
-          ].map(({label,title,icon:Icon,action,disabled}) => (
-            <button key={title} title={title} disabled={disabled} onClick={()=>{setShowMore(false);action?.();}}
-              className={`flex w-full items-center rounded-xl text-left text-text-primary active:bg-accent/10 disabled:opacity-50 ${androidMobile ? "min-h-11 gap-3 px-3 py-1.5 text-sm" : "gap-4 px-4 py-3 text-base"}`}>
-              <Icon size={androidMobile ? 18 : 22} className="shrink-0 text-text-secondary" /><span>{label}</span>
-            </button>
-          ))}
+          {moreActions.map((id) => {
+            const { icon: Icon, label: defaultLabel } = MESSAGE_ACTIONS[id];
+            const { label = defaultLabel, title, run, disabled, pressed } = actions[id];
+            return (
+              <button key={id} type="button" title={title} disabled={disabled} aria-pressed={pressed}
+                onClick={() => { setShowMore(false); void run?.(); }}
+                className={`flex w-full items-center rounded-xl text-left text-text-primary active:bg-accent/10 disabled:opacity-50 ${androidMobile ? "min-h-11 gap-3 px-3 py-1.5 text-sm" : "gap-4 px-4 py-3 text-base"}`}>
+                <Icon size={androidMobile ? 18 : 22} className={pressed ? "shrink-0 fill-amber-400 text-amber-500" : "shrink-0 text-text-secondary"} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
       </Modal>}
       {metadataThreadId === thread.id && activeAccountId && messages && (

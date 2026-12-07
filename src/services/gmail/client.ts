@@ -312,7 +312,10 @@ export class GmailClient {
    * Results come back in call order. Calls rejected for quota (429, or 403 rateLimitExceeded) are retried
    * on their own with backoff; other per-call failures are returned as `error` without failing the rest.
    */
-  async batch<T = unknown>(calls: GmailBatchCall[]): Promise<GmailBatchResult<T>[]> {
+  async batch<T = unknown>(
+    calls: GmailBatchCall[],
+    onProgress?: (completed: number, total: number) => void,
+  ): Promise<GmailBatchResult<T>[]> {
     const results: GmailBatchResult<T>[] = new Array(calls.length);
     if (calls.length === 1) {
       const call = calls[0]!;
@@ -323,6 +326,7 @@ export class GmailClient {
         if (!(error instanceof GmailApiError)) throw error;
         results[0] = { status: error.status, error };
       }
+      onProgress?.(1, 1);
       return results;
     }
     // Each HTTP request carries at most 50 calls and at most one quota burst of units, so a batch never
@@ -337,6 +341,7 @@ export class GmailClient {
         cost += callCost;
       }
       await this.runBatch(calls, indices, results);
+      onProgress?.(next, calls.length);
     }
     return results;
   }
@@ -428,18 +433,30 @@ export class GmailClient {
   }
 
   /** Fetch many threads in batches. 404 (deleted) threads map to null; any other failure throws. */
-  async getThreads(threadIds: string[], format: "full" | "metadata" | "minimal" = "full"): Promise<Map<string, GmailThread | null>> {
-    return this.getMany<GmailThread>(threadIds, (id) => `/threads/${encodeURIComponent(id)}?format=${format}`);
+  async getThreads(
+    threadIds: string[],
+    format: "full" | "metadata" | "minimal" = "full",
+    onProgress?: (completed: number, total: number) => void,
+  ): Promise<Map<string, GmailThread | null>> {
+    return this.getMany<GmailThread>(threadIds, (id) => `/threads/${encodeURIComponent(id)}?format=${format}`, onProgress);
   }
 
   /** Fetch many messages in batches. 404 (deleted) messages map to null; any other failure throws. */
-  async getMessages(messageIds: string[], format: "full" | "metadata" | "minimal" | "raw" = "full"): Promise<Map<string, GmailMessage | null>> {
-    return this.getMany<GmailMessage>(messageIds, (id) => `/messages/${encodeURIComponent(id)}?format=${format}`);
+  async getMessages(
+    messageIds: string[],
+    format: "full" | "metadata" | "minimal" | "raw" = "full",
+    onProgress?: (completed: number, total: number) => void,
+  ): Promise<Map<string, GmailMessage | null>> {
+    return this.getMany<GmailMessage>(messageIds, (id) => `/messages/${encodeURIComponent(id)}?format=${format}`, onProgress);
   }
 
-  private async getMany<T>(ids: string[], path: (id: string) => string): Promise<Map<string, T | null>> {
+  private async getMany<T>(
+    ids: string[],
+    path: (id: string) => string,
+    onProgress?: (completed: number, total: number) => void,
+  ): Promise<Map<string, T | null>> {
     const unique = [...new Set(ids)];
-    const results = await this.batch<T>(unique.map((id) => ({ path: path(id) })));
+    const results = await this.batch<T>(unique.map((id) => ({ path: path(id) })), onProgress);
     const found = new Map<string, T | null>();
     unique.forEach((id, i) => {
       const result = results[i]!;

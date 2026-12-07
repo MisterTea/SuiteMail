@@ -315,7 +315,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         content.title = NotificationActionRules.feedbackTitle(item.action, outcome)
         content.body = [item.title, item.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")
         content.interruptionLevel = .passive
-        content.threadIdentifier = "mailbox:\(item.accountId)"
+        content.threadIdentifier = item.notificationId
         var extra: [String: String] = ["accountId": item.accountId, "threadId": item.threadId]
         if let from = item.fromAddress { extra["fromAddress"] = from }
         if let subject = item.subject { extra["subject"] = subject }

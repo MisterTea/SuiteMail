@@ -306,6 +306,46 @@ describe("emailActions", () => {
         expect(navigateToThread).not.toHaveBeenCalled();
         expect(navigateBack).not.toHaveBeenCalled();
       });
+
+      it("leaves the viewed thread open on mobile when a different thread is removed", () => {
+        const originalWidth = window.innerWidth;
+        Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+        try {
+          vi.mocked(getSelectedThreadId).mockReturnValue("t1");
+          vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+            threads,
+            updateThread: mockUpdateThread,
+            removeThread: mockRemoveThread,
+          }) as never);
+
+          removeThreadAndAdvance("t3");
+          expect(mockRemoveThread).toHaveBeenCalledWith("t3");
+          expect(navigateToThread).not.toHaveBeenCalled();
+          expect(navigateBack).not.toHaveBeenCalled();
+        } finally {
+          Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+        }
+      });
+
+      it("navigates back on mobile when the viewed thread itself is removed", () => {
+        const originalWidth = window.innerWidth;
+        Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+        try {
+          vi.mocked(getSelectedThreadId).mockReturnValue("t2");
+          vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+            threads,
+            updateThread: mockUpdateThread,
+            removeThread: mockRemoveThread,
+          }) as never);
+
+          removeThreadAndAdvance("t2");
+          expect(mockRemoveThread).toHaveBeenCalledWith("t2");
+          expect(navigateToThread).not.toHaveBeenCalled();
+          expect(navigateBack).toHaveBeenCalledTimes(1);
+        } finally {
+          Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+        }
+      });
     });
 
     it("navigates on trash action", async () => {

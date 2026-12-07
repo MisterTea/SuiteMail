@@ -3,6 +3,7 @@ import { getAccount } from "../db/accounts";
 import { getDb } from "../db/connection";
 import { deleteLabel, upsertLabel } from "../db/labels";
 import { getMessagesForThread, relinkMessageId } from "../db/messages";
+import { getThreadLabelIds } from "../db/threads";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import {
   msgraphCreateDraftMime,
@@ -17,9 +18,11 @@ import {
   msgraphMoveMessage,
   msgraphRenameFolder,
   msgraphSendMime,
+  msgraphSetCategories,
   msgraphUpdateFlags,
 } from "../microsoft/graphCommands";
 import {
+  categoryNameFromLabelId,
   graphMessageToStored,
   graphMoveDestination,
   mapGraphFolder,
@@ -223,7 +226,26 @@ export class MsGraphProvider implements EmailProvider {
     await this.moveAll(ids, graphMoveDestination(folderPath));
   }
 
+  private async setCategories(threadId: string, categories: string[]): Promise<void> {
+    const ids = await this.messageIds(threadId, []);
+    if (ids.length === 0) return;
+    const token = await this.token();
+    for (const id of ids) {
+      await msgraphSetCategories(token, id, categories);
+    }
+  }
+
   async addLabel(threadId: string, labelId: string): Promise<void> {
+    const categoryName = categoryNameFromLabelId(labelId);
+    if (categoryName) {
+      const existing = await getThreadLabelIds(this.accountId, threadId);
+      const categories = [...new Set([
+        ...existing.map(categoryNameFromLabelId).filter((c): c is string => c !== null),
+        categoryName,
+      ])];
+      await this.setCategories(threadId, categories);
+      return;
+    }
     if (labelId === "INBOX") {
       await this.moveToFolder(threadId, [], "INBOX");
       return;
@@ -237,6 +259,15 @@ export class MsGraphProvider implements EmailProvider {
   }
 
   async removeLabel(threadId: string, labelId: string): Promise<void> {
+    const categoryName = categoryNameFromLabelId(labelId);
+    if (categoryName) {
+      const existing = await getThreadLabelIds(this.accountId, threadId);
+      const categories = existing
+        .map(categoryNameFromLabelId)
+        .filter((c): c is string => c !== null && c !== categoryName);
+      await this.setCategories(threadId, categories);
+      return;
+    }
     if (labelId === "INBOX") {
       await this.archive(threadId, []);
     }

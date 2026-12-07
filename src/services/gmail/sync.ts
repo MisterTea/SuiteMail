@@ -21,6 +21,8 @@ import { getBundleRule, holdThread, getNextDeliveryTime } from "../db/bundleRule
 const LIST_PAGE_SIZE = 500;
 /** Download bodies for mail newer than this first; older bodies follow at low priority or when opened. */
 export const BODY_PREFETCH_DAYS = 30;
+/** Show a determinate progress bar during delta syncs once at least this many items need fetching. */
+export const LARGE_SYNC_PROGRESS_THRESHOLD = 20;
 
 async function loadAutoArchiveCategories(accountId: string): Promise<Set<string>> {
   return getMailboxAutoArchiveCategories(accountId);
@@ -489,6 +491,7 @@ export async function deltaSync(
   lastHistoryId: string,
   persistHistory: typeof updateAccountSyncState = updateAccountSyncState,
   onMessagesStored?: (count: number) => void,
+  onProgress?: SyncProgressCallback,
 ): Promise<boolean> {
   try {
     // Paginate through all history pages
@@ -579,12 +582,39 @@ export async function deltaSync(
     }
 
     // 2. Fetch everything the plans need with as few batch requests as possible.
-    const fullIds = plans.filter((p) => p.mode === "full").map((p) => p.threadId);
-    const messageIds = plans.filter((p) => p.mode === "incremental").flatMap((p) => p.addedIds);
-    const labelIds = plans.filter((p) => p.needLabels).map((p) => p.threadId);
-    const fetchedThreads = fullIds.length ? await client.getThreads(fullIds, "full") : new Map<string, GmailThread | null>();
-    const fetchedMessages = messageIds.length ? await client.getMessages(messageIds, "full") : new Map<string, GmailMessage | null>();
-    const labelThreads = labelIds.length ? await client.getThreads(labelIds, "minimal") : new Map<string, GmailThread | null>();
+    const fullIds = [...new Set(plans.filter((p) => p.mode === "full").map((p) => p.threadId))];
+    const messageIds = [...new Set(plans.filter((p) => p.mode === "incremental").flatMap((p) => p.addedIds))];
+    const labelIds = [...new Set(plans.filter((p) => p.needLabels).map((p) => p.threadId))];
+    const totalFetches = fullIds.length + messageIds.length + labelIds.length;
+    const reportFetchProgress = totalFetches >= LARGE_SYNC_PROGRESS_THRESHOLD && Boolean(onProgress);
+    let fetchBase = 0;
+    let totalWork = totalFetches;
+    if (reportFetchProgress) {
+      onProgress?.({ phase: "messages", current: 0, total: totalWork });
+    }
+    const fetchProgress = (offset: number) => (completed: number) => onProgress?.({
+      phase: "messages",
+      current: Math.min(offset + completed, totalWork),
+      total: totalWork,
+    });
+    const fetchedThreads = fullIds.length
+      ? (reportFetchProgress
+        ? await client.getThreads(fullIds, "full", fetchProgress(fetchBase))
+        : await client.getThreads(fullIds, "full"))
+      : new Map<string, GmailThread | null>();
+    fetchBase += fullIds.length;
+    const fetchedMessages = messageIds.length
+      ? (reportFetchProgress
+        ? await client.getMessages(messageIds, "full", fetchProgress(fetchBase))
+        : await client.getMessages(messageIds, "full"))
+      : new Map<string, GmailMessage | null>();
+    fetchBase += messageIds.length;
+    const labelThreads = labelIds.length
+      ? (reportFetchProgress
+        ? await client.getThreads(labelIds, "minimal", fetchProgress(fetchBase))
+        : await client.getThreads(labelIds, "minimal"))
+      : new Map<string, GmailThread | null>();
+    fetchBase += labelIds.length;
 
     // Threads whose minimal listing revealed messages we don't have: download them whole.
     const anomalies: string[] = [];
@@ -595,7 +625,18 @@ export async function deltaSync(
       if (minimal.messages.some((m) => !known.has(m.id))) anomalies.push(plan.threadId);
     }
     if (anomalies.length) {
-      for (const [id, thread] of await client.getThreads(anomalies, "full")) fetchedThreads.set(id, thread);
+      const uniqueAnomalies = [...new Set(anomalies)];
+      if (reportFetchProgress) {
+        totalWork += uniqueAnomalies.length;
+        onProgress?.({ phase: "messages", current: fetchBase, total: totalWork });
+      }
+      const anomalyThreads = reportFetchProgress
+        ? await client.getThreads(uniqueAnomalies, "full", fetchProgress(fetchBase))
+        : await client.getThreads(uniqueAnomalies, "full");
+      for (const [id, thread] of anomalyThreads) {
+        fetchedThreads.set(id, thread);
+      }
+      fetchBase += uniqueAnomalies.length;
       for (const plan of plans) if (anomalies.includes(plan.threadId)) { plan.mode = "full"; plan.needLabels = false; }
     }
 

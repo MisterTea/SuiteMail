@@ -57,12 +57,16 @@ export const useAccountStore = create<AccountState>((set) => ({
   removeAccount: (id) =>
     set((state) => {
       const accounts = state.accounts.filter((a) => a.id !== id);
+      const nextActiveAccountId =
+        state.activeAccountId === id
+          ? (accounts.find((a) => a.provider !== "caldav")?.id ?? accounts[0]?.id ?? null)
+          : state.activeAccountId;
+      if (nextActiveAccountId !== state.activeAccountId) {
+        setSetting("active_account_id", nextActiveAccountId ?? "").catch(() => {});
+      }
       return {
         accounts,
-        activeAccountId:
-          state.activeAccountId === id
-            ? (accounts[0]?.id ?? null)
-            : state.activeAccountId,
+        activeAccountId: nextActiveAccountId,
       };
     }),
 }));

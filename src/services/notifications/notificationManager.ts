@@ -217,10 +217,11 @@ async function notifyPlatform(
   context?: NotificationContext,
   snippet?: string,
   timestamp?: number | string | Date,
+  individual = false,
 ): Promise<void> {
   const when = normalizeNotificationTimestamp(timestamp);
   const accountId = context?.accountId;
-  const group = accountId ? `mailbox:${accountId}` : undefined;
+  const group = accountId && !individual ? `mailbox:${accountId}` : undefined;
   const groupTitle = accountId
     ? useAccountStore.getState().accounts.find((account) => account.id === accountId)?.email
     : undefined;
@@ -251,21 +252,23 @@ async function notifyPlatform(
           return;
         }
       }
+      const id = ++nextNotificationId;
       await LocalNotifications.schedule({ notifications: [
         {
-          id: ++nextNotificationId,
+          id,
           title,
           body: formattedBody,
           ...(largeBody ? { largeBody } : {}),
           ...(platform === "android" ? { smallIcon: "ic_launcher_foreground", isExactNotification: false } : {}),
           ...(platform === "ios" && context?.threadId && context.accountId ? { actionTypeId: IOS_MAIL_NOTIFICATION_CATEGORY } : {}),
+          ...(platform === "ios" && individual ? { threadIdentifier: `mail:${id}` } : {}),
           group,
           extra: context ?? {},
         },
       ] });
     } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       const desktop = typeof window !== "undefined" ? window.supermail : undefined;
-      if (group && desktop?.isElectron && desktop.invoke && desktop.on
+      if (accountId && desktop?.isElectron && desktop.invoke && desktop.on
         && await desktop.invoke<boolean>("show_grouped_mail_notification", {
           title, body, group, groupTitle, accountId, threadId: context?.threadId,
         })) return;
@@ -393,19 +396,25 @@ export async function sendEmailNotification(
  * Batches per account with a trailing idle window so a large sync
  * consolidates into one notification instead of flushing mid-sync.
  */
-interface PendingMailBatch {
-  count: number;
+interface PendingMailNotification {
   timestamp?: number;
   from: string;
   subject: string;
   snippet: string;
   ctx: NotificationContext;
+}
+
+interface PendingMailBatch {
+  count: number;
+  timestamp?: number;
+  notifications: PendingMailNotification[];
   timer?: ReturnType<typeof setTimeout>;
   startedAt: number;
 }
 
 const MAIL_BATCH_IDLE_MS = 2_000;
 const MAIL_BATCH_MAX_MS = 30_000;
+const MAIL_BATCH_GROUP_THRESHOLD = 8;
 
 const pendingMailBatches = new Map<string | undefined, PendingMailBatch>();
 const notifyChains = new Map<string | undefined, Promise<void>>();
@@ -421,9 +430,11 @@ function flushMailBatch(accountId: string | undefined): void {
   pendingMailBatches.delete(accountId);
   if (batch.timer) clearTimeout(batch.timer);
 
-  const { count, timestamp: when, from, subject, snippet, ctx } = batch;
-  if (count === 1) {
-    void notifyPlatform(from, subject || "(No subject)", ctx, snippet, when);
+  const { count, timestamp: when, notifications } = batch;
+  if (count < MAIL_BATCH_GROUP_THRESHOLD) {
+    for (const { from, subject, snippet, ctx, timestamp } of notifications) {
+      void notifyPlatform(from, subject || "(No subject)", ctx, snippet, timestamp, true);
+    }
     return;
   }
 
@@ -485,9 +496,12 @@ export function queueNewEmailNotification(
       const ctx = { threadId, accountId, fromAddress, subject };
       lastNotificationContext = ctx;
       const emailTimestamp = normalizeNotificationTimestamp(timestamp);
+      const notification = { from, subject, snippet, ctx, timestamp: emailTimestamp };
       const existing = pendingMailBatches.get(accountId);
       if (existing) {
         existing.count++;
+        if (existing.count < MAIL_BATCH_GROUP_THRESHOLD) existing.notifications.push(notification);
+        if (existing.count === MAIL_BATCH_GROUP_THRESHOLD) existing.notifications = [];
         if (emailTimestamp !== undefined && (existing.timestamp === undefined || emailTimestamp > existing.timestamp)) {
           existing.timestamp = emailTimestamp;
         }
@@ -498,10 +512,7 @@ export function queueNewEmailNotification(
       const batch: PendingMailBatch = {
         count: 1,
         timestamp: emailTimestamp,
-        from,
-        subject,
-        snippet,
-        ctx,
+        notifications: [notification],
         startedAt: Date.now(),
       };
       pendingMailBatches.set(accountId, batch);
@@ -567,13 +578,10 @@ export async function openNotification(context?: NotificationContext): Promise<v
   const { accounts, activeAccountId, setActiveAccount } = useAccountStore.getState();
   const targetAccountId = context.accountId ?? activeAccountId;
   const account = accounts.find((item) => item.id === targetAccountId);
-  if (context.accountId) {
-    if (!account) {
-      // The account was removed since the notification was posted.
-      navigateToLabel("inbox");
-      return;
-    }
-    setActiveAccount(context.accountId);
+  if (context.accountId && !account) {
+    // The account was removed since the notification was posted.
+    navigateToLabel("inbox");
+    return;
   }
   const inboxLabel = account?.provider === "ews" ? "focused" : "inbox";
   if (context.threadId) {
@@ -593,9 +601,13 @@ export async function openNotification(context?: NotificationContext): Promise<v
         }
       }
     }
-    if (context.accountId) rememberThreadHint(context.accountId, context.threadId, context);
+    if (context.accountId) {
+      setActiveAccount(context.accountId);
+      rememberThreadHint(context.accountId, context.threadId, context);
+    }
     navigateToLabel(inboxLabel, { threadId: context.threadId });
   } else {
+    if (context.accountId) setActiveAccount(context.accountId);
     navigateToLabel(inboxLabel);
   }
 }

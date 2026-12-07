@@ -1,5 +1,9 @@
 import { useNativePhone } from "@/hooks/useNativePhone";
-import { useState, useRef, useCallback, useMemo, Fragment } from "react";
+import { useState, useRef, useCallback, useMemo, useEffect, Fragment } from "react";
+import {
+  defaultShowFoldersForProvider,
+  getMailboxShowFolders,
+} from "@/services/sync/mailboxFolderVisibility";
 import { CSSTransition } from "react-transition-group";
 import { useLabelStore } from "@/stores/labelStore";
 import { useAccountStore } from "@/stores/accountStore";
@@ -68,6 +72,7 @@ export function MoveToFolderDialog({
   const listRef = useRef<HTMLDivElement>(null);
 
   const labels = useLabelStore((s) => s.labels);
+  const folders = useLabelStore((s) => s.folders ?? []);
   const createLabel = useLabelStore(
     (s) =>
       (s as unknown as { createLabel?: (accountId: string, name: string) => Promise<unknown> })
@@ -82,9 +87,37 @@ export function MoveToFolderDialog({
     [accounts, activeAccountId],
   );
   const isImap = account?.provider === "imap";
+  const [showFolders, setShowFolders] = useState(() =>
+    defaultShowFoldersForProvider(account?.provider),
+  );
 
-  // Build the full destination list: system destinations + user labels
+  useEffect(() => {
+    if (!activeAccountId) {
+      setShowFolders(false);
+      return;
+    }
+    let cancelled = false;
+    getMailboxShowFolders(activeAccountId, account?.provider)
+      .then((visible) => { if (!cancelled) setShowFolders(visible); })
+      .catch(() => {
+        if (!cancelled) setShowFolders(defaultShowFoldersForProvider(account?.provider));
+      });
+    return () => { cancelled = true; };
+  }, [activeAccountId, account?.provider, isOpen]);
+
+  // Build the full destination list: system destinations + optional server folders + user labels
   const destinations = useMemo(() => {
+    const folderDests: Destination[] = showFolders
+      ? folders.map((f) => ({
+          id: f.id,
+          label: f.name,
+          icon: Folder,
+          type: "label" as const,
+          folderPath: f.imapFolderPath ?? f.id,
+          colorBg: f.colorBg,
+          colorFg: f.colorFg,
+        }))
+      : [];
     const userLabels: Destination[] = labels.map((l) => ({
       id: l.id,
       label: l.name,
@@ -93,8 +126,8 @@ export function MoveToFolderDialog({
       colorBg: l.colorBg,
       colorFg: l.colorFg,
     }));
-    return [...SYSTEM_DESTINATIONS, ...userLabels];
-  }, [labels]);
+    return [...SYSTEM_DESTINATIONS, ...folderDests, ...userLabels];
+  }, [labels, folders, showFolders]);
 
   // Filter destinations by search query
   const filtered = useMemo(() => {

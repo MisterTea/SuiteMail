@@ -172,7 +172,7 @@ public class BackgroundMailWorker extends Worker {
             return snippet;
         }
     }
-    private static final int MAX_INDIVIDUAL_NOTIFICATIONS=3;
+    private static final int MAX_INDIVIDUAL_NOTIFICATIONS=7;
 
     static String[] parseSender(String fromHeader){
         if(fromHeader==null)return new String[]{"New mail",""};
@@ -303,7 +303,6 @@ public class BackgroundMailWorker extends Worker {
             fresh.add(item);
         }
         if(fresh.isEmpty())return;
-        String group="mailbox:"+accountId;
         if(fresh.size()<=MAX_INDIVIDUAL_NOTIFICATIONS){
             SummaryMode mode = summaryMode(accountId);
             for(NotifiableMessage item:fresh){
@@ -316,7 +315,7 @@ public class BackgroundMailWorker extends Worker {
                 if(!item.fromAddress.isEmpty())extra.put("fromAddress",item.fromAddress);
                 extra.put("subject",item.subject);
                 int notifId=Math.abs((accountId+":"+item.messageId).hashCode()&0x1fffffff);
-                MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,group,accountEmail,extra,null);
+                MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,null,null,extra,null);
             }
         }else{
             long newest=-1L;
@@ -326,7 +325,7 @@ public class BackgroundMailWorker extends Worker {
             JSObject extra=new JSObject();
             extra.put("accountId",accountId);
             int notifId=Math.abs((accountId+":batch").hashCode()&0x1fffffff);
-            MailNotifications.show(context,notifId,accountEmail,fresh.size()+" new emails",null,newest,group,accountEmail,extra,null);
+            MailNotifications.show(context,notifId,accountEmail,fresh.size()+" new emails",null,newest,"mailbox:"+accountId,accountEmail,extra,null);
         }
     }
 
