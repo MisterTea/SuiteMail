@@ -1,4 +1,4 @@
-export type AiProvider = "claude" | "openai" | "gemini" | "ollama" | "copilot" | "pi" | "aicore" | "apple";
+export type AiProvider = "claude" | "openai" | "gemini" | "ollama" | "copilot" | "aicore" | "apple";
 
 export interface AiCompletionRequest {
   systemPrompt: string;
@@ -18,7 +18,6 @@ export const DEFAULT_MODELS: Record<Exclude<AiProvider, "apple">, string> = {
   gemini: "gemini-2.5-flash-preview-05-20",
   ollama: "llama3.2",
   copilot: "openai/gpt-4o-mini",
-  pi: "gemma-4-e4b",
   aicore: "full",
 };
 
@@ -51,11 +50,6 @@ export const PROVIDER_MODELS: Record<Exclude<AiProvider, "ollama" | "apple">, Mo
     { id: "openai/gpt-4o", label: "GPT-4o (High)" },
     { id: "openai/gpt-4.1", label: "GPT-4.1" },
   ],
-  pi: [
-    { id: "gemma-4-e4b", label: "Gemma 4 E4B (Desktop Llama)" },
-    { id: "gemma-4-e4b-it", label: "Gemma 4 E4B Instruct (Desktop Llama)" },
-    { id: "gemma-4-26b", label: "Gemma 4 26B (Desktop Llama)" },
-  ],
   aicore: [{ id: "full", label: "AiCore FULL (on-device)" }],
 };
 
@@ -64,6 +58,5 @@ export const MODEL_SETTINGS: Record<Exclude<AiProvider, "ollama" | "apple">, str
   openai: "openai_model",
   gemini: "gemini_model",
   copilot: "copilot_model",
-  pi: "pi_model",
   aicore: "aicore_model",
 };

@@ -15,6 +15,15 @@ import {
   type FilterCriteria,
   type FilterActions,
 } from "@/services/db/filters";
+import {
+  FILTER_RULE_TYPES,
+  filterCriteriaToQuery,
+  queryToFilterCriteria,
+} from "@/services/search/queryRules";
+import {
+  SmartFolderQueryBuilder,
+  SmartFolderQueryChips,
+} from "./SmartFolderQueryBuilder";
 
 export function FilterEditor() {
   const androidMobile = useNativePhone();
@@ -28,11 +37,7 @@ export function FilterEditor() {
 
   // Form state
   const [name, setName] = useState("");
-  const [criteriaFrom, setCriteriaFrom] = useState("");
-  const [criteriaTo, setCriteriaTo] = useState("");
-  const [criteriaSubject, setCriteriaSubject] = useState("");
-  const [criteriaBody, setCriteriaBody] = useState("");
-  const [criteriaHasAttachment, setCriteriaHasAttachment] = useState(false);
+  const [criteriaQuery, setCriteriaQuery] = useState("");
   const [actionLabel, setActionLabel] = useState("");
   const [actionArchive, setActionArchive] = useState(false);
   const [actionStar, setActionStar] = useState(false);
@@ -66,11 +71,7 @@ export function FilterEditor() {
 
   const resetForm = useCallback(() => {
     setName("");
-    setCriteriaFrom("");
-    setCriteriaTo("");
-    setCriteriaSubject("");
-    setCriteriaBody("");
-    setCriteriaHasAttachment(false);
+    setCriteriaQuery("");
     setActionLabel("");
     setActionArchive(false);
     setActionStar(false);
@@ -80,15 +81,7 @@ export function FilterEditor() {
     setShowForm(false);
   }, []);
 
-  const buildCriteria = (): FilterCriteria => {
-    const c: FilterCriteria = {};
-    if (criteriaFrom.trim()) c.from = criteriaFrom.trim();
-    if (criteriaTo.trim()) c.to = criteriaTo.trim();
-    if (criteriaSubject.trim()) c.subject = criteriaSubject.trim();
-    if (criteriaBody.trim()) c.body = criteriaBody.trim();
-    if (criteriaHasAttachment) c.hasAttachment = true;
-    return c;
-  };
+  const buildCriteria = (): FilterCriteria => queryToFilterCriteria(criteriaQuery);
 
   const buildActions = (): FilterActions => {
     const a: FilterActions = {};
@@ -118,7 +111,7 @@ export function FilterEditor() {
 
     resetForm();
     await loadFilters();
-  }, [activeAccountId, name, editingId, resetForm, loadFilters, criteriaFrom, criteriaTo, criteriaSubject, criteriaBody, criteriaHasAttachment, actionLabel, actionArchive, actionStar, actionMarkRead, actionTrash]);
+  }, [activeAccountId, name, editingId, resetForm, loadFilters, criteriaQuery, actionLabel, actionArchive, actionStar, actionMarkRead, actionTrash]);
 
   const handleEdit = useCallback((filter: DbFilterRule) => {
     setEditingId(filter.id);
@@ -129,11 +122,7 @@ export function FilterEditor() {
     try { criteria = JSON.parse(filter.criteria_json); } catch { /* empty */ }
     try { actions = JSON.parse(filter.actions_json); } catch { /* empty */ }
 
-    setCriteriaFrom(criteria.from ?? "");
-    setCriteriaTo(criteria.to ?? "");
-    setCriteriaSubject(criteria.subject ?? "");
-    setCriteriaBody(criteria.body ?? "");
-    setCriteriaHasAttachment(criteria.hasAttachment ?? false);
+    setCriteriaQuery(filterCriteriaToQuery(criteria));
     setActionLabel(actions.applyLabel ?? "");
     setActionArchive(actions.archive ?? false);
     setActionStar(actions.star ?? false);
@@ -153,20 +142,14 @@ export function FilterEditor() {
     await loadFilters();
   }, [loadFilters]);
 
-  const filterDescriptions = useMemo(() => {
-    const map = new Map<string, string>();
+  const filterQueries = useMemo(() => {
+    const map = new Map<string, { query: string; invalid?: boolean }>();
     for (const filter of filters) {
       try {
         const c = JSON.parse(filter.criteria_json) as FilterCriteria;
-        const parts: string[] = [];
-        if (c.from) parts.push(`from: ${c.from}`);
-        if (c.to) parts.push(`to: ${c.to}`);
-        if (c.subject) parts.push(`subject: ${c.subject}`);
-        if (c.body) parts.push(`body: ${c.body}`);
-        if (c.hasAttachment) parts.push("has attachment");
-        map.set(filter.id, parts.join(", ") || "No criteria");
+        map.set(filter.id, { query: filterCriteriaToQuery(c) });
       } catch {
-        map.set(filter.id, "Invalid criteria");
+        map.set(filter.id, { query: "", invalid: true });
       }
     }
     return map;
@@ -188,9 +171,13 @@ export function FilterEditor() {
                 </span>
               )}
             </div>
-            <div className="text-xs text-text-tertiary truncate">
-              {filterDescriptions.get(filter.id) ?? "No criteria"}
-            </div>
+            <SmartFolderQueryChips
+              query={filterQueries.get(filter.id)?.query ?? ""}
+              fieldLabelOverrides={{ text: "Body" }}
+              emptyText={
+                filterQueries.get(filter.id)?.invalid ? "Invalid criteria" : "No criteria"
+              }
+            />
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -236,44 +223,15 @@ export function FilterEditor() {
             placeholder="Filter name"
           />
 
-          <div>
-            <div className="text-xs font-medium text-text-secondary mb-1.5">Match criteria</div>
-            <div className="space-y-1.5">
-              <TextField
-                type="text"
-                value={criteriaFrom}
-                onChange={(e) => setCriteriaFrom(e.target.value)}
-                placeholder="From contains..."
-              />
-              <TextField
-                type="text"
-                value={criteriaTo}
-                onChange={(e) => setCriteriaTo(e.target.value)}
-                placeholder="To contains..."
-              />
-              <TextField
-                type="text"
-                value={criteriaSubject}
-                onChange={(e) => setCriteriaSubject(e.target.value)}
-                placeholder="Subject contains..."
-              />
-              <TextField
-                type="text"
-                value={criteriaBody}
-                onChange={(e) => setCriteriaBody(e.target.value)}
-                placeholder="Body contains..."
-              />
-              <label className="flex items-center gap-1.5 text-xs text-text-secondary">
-                <input
-                  type="checkbox"
-                  checked={criteriaHasAttachment}
-                  onChange={(e) => setCriteriaHasAttachment(e.target.checked)}
-                  className="rounded"
-                />
-                Has attachment
-              </label>
-            </div>
-          </div>
+          <SmartFolderQueryBuilder
+            value={criteriaQuery}
+            onChange={setCriteriaQuery}
+            allowedTypes={FILTER_RULE_TYPES}
+            fieldLabelOverrides={{ text: "Body contains" }}
+            emptyHint="Add conditions to define which emails this filter matches."
+            rawPlaceholder="e.g. from:boss@corp.com subject:invoice has:attachment"
+            rawHelpText="Operators: from:, to:, subject:, has:attachment, plus body keywords"
+          />
 
           <div>
             <div className="text-xs font-medium text-text-secondary mb-1.5">Actions</div>

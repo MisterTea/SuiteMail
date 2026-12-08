@@ -185,7 +185,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         key === `ai_auto_summarize:${activeAccountId}` ||
         key === "ai_mediapipe_summaries" ||
         key === `ai_mediapipe_summaries:${activeAccountId}` ||
-        ["ai_provider", "pi_server_url", "ollama_server_url"].includes(key) ||
+        ["ai_provider", "ollama_server_url"].includes(key) ||
         key.endsWith("_api_key")
       ) {
         void update();

@@ -1,8 +1,5 @@
 import { getDb } from "@/services/db/connection";
 import { getEmbeddingsForAccount, upsertEmbedding } from "@/services/db/embeddings";
-import { getSetting } from "@/services/db/settings";
-import { loadPiServerUrl } from "./llamaServer";
-import { platformFetch as safeFetch } from "@/platform";
 
 export interface SemanticSearchResult {
   messageId: string;
@@ -91,40 +88,12 @@ export function generateLocalDenseVector(text: string, dimensions = 384): number
 }
 
 /**
- * Generate embedding vector for a piece of text:
- * 1. Attempts remote embedding endpoint (/v1/embeddings) if Pi/Ollama/OpenAI configured.
- * 2. Falls back seamlessly to the deterministic local dense vectorizer.
+ * Generate embedding vector for a piece of text using the deterministic local dense vectorizer.
  */
 export async function generateEmbedding(text: string): Promise<number[]> {
   const trimmed = text.trim();
   if (!trimmed) {
     return new Array<number>(384).fill(0);
-  }
-
-  const storedPiServerUrl = await getSetting("pi_server_url");
-  if (storedPiServerUrl) {
-    const piServerUrl = await loadPiServerUrl();
-    try {
-      const endpoint = `${piServerUrl.replace(/\/+$/, "")}/v1/embeddings`;
-      const res = await safeFetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          input: trimmed.slice(0, 2000),
-          model: "gemma-4-e4b",
-        }),
-      });
-
-      if (res.ok) {
-        const json = await res.json() as { data?: Array<{ embedding?: number[] }> };
-        const vec = json.data?.[0]?.embedding;
-        if (Array.isArray(vec) && vec.length > 0) {
-          return normalizeVector(vec);
-        }
-      }
-    } catch {
-      // Fall through to local vectorizer
-    }
   }
 
   return generateLocalDenseVector(trimmed);

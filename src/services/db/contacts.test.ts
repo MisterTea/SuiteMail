@@ -37,6 +37,9 @@ describe("contacts service", () => {
       expect(mockDb.execute).toHaveBeenCalledWith(
         expect.stringContaining("hidden_recipient_suggestions"),
       );
+      expect(mockDb.execute).toHaveBeenCalledWith(
+        expect.stringContaining("label_id = 'SPAM'"),
+      );
     });
   });
 

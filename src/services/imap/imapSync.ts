@@ -344,6 +344,7 @@ async function storeThreadsAndMessages(
             inReplyToHeader: imapMsg?.in_reply_to ?? null,
             imapUid: imapMsg?.uid ?? null,
             imapFolder: imapMsg?.folder ?? null,
+            isSpam: labelArray.includes("SPAM"),
           });
 
           for (const att of parsed.attachments) {
@@ -650,6 +651,7 @@ export async function imapInitialSync(
                 inReplyToHeader: msg.in_reply_to ?? null,
                 imapUid: msg.uid ?? null,
                 imapFolder: msg.folder ?? null,
+                isSpam: folderMapping.labelId === "SPAM",
               });
 
               // Store attachments

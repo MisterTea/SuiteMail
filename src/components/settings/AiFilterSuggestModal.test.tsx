@@ -385,14 +385,16 @@ describe("AiFilterSuggestModal", () => {
     expect(screen.getByText("Create Filter Manually")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Important Client Updates/i)).toBeInTheDocument();
 
-    // Fill in manual fields
+    // Fill in manual fields using visual query builder
     fireEvent.change(screen.getByPlaceholderText(/Important Client Updates/i), {
       target: { value: "Client Contracts" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/boss@corp.com/i), {
+    fireEvent.click(screen.getByRole("button", { name: "From…" }));
+    fireEvent.change(screen.getByLabelText("Sender"), {
       target: { value: "client@example.com" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/Invoice, Receipt/i), {
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    fireEvent.change(screen.getByLabelText("Subject contains"), {
       target: { value: "Contract" },
     });
     fireEvent.change(screen.getByPlaceholderText(/Invoices, Taxes/i), {
@@ -446,7 +448,7 @@ describe("AiFilterSuggestModal", () => {
     render(<AiFilterSuggestModal isOpen onClose={onClose} initialMode="manual" />);
     expect(screen.getByRole("dialog")).toHaveStyle({ height: "var(--mobile-viewport-height, 100dvh)" });
     await screen.findByRole("option", { name: "Work" });
-    expect(screen.getByLabelText("From contains")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Query editor mode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Manual" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();

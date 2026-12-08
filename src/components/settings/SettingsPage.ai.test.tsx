@@ -61,12 +61,6 @@ vi.mock("@/services/ai/androidHostAi", () => ({
   resolveOllamaServerUrl: vi.fn(async (url: string | null) => url ?? "http://localhost:11434"),
 }));
 
-vi.mock("@/services/ai/llamaServer", () => ({
-  DEFAULT_PI_SERVER_URL: "http://127.0.0.1:8080",
-  loadPiServerUrl: vi.fn(async () => "http://127.0.0.1:8080"),
-  piServerPort: () => 8080,
-}));
-
 vi.mock("@/services/db/bundleRules", () => ({
   getBundleRules: mocks.getBundleRules,
   setBundleRule: mocks.setBundleRule,

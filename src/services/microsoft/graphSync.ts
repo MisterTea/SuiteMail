@@ -223,6 +223,7 @@ export async function storeGraphPage(
         referencesHeader: stored.referencesHeader,
         inReplyToHeader: stored.inReplyTo,
         imapFolder: stored.parentFolderId,
+        isSpam: stored.parsed.labelIds.includes("SPAM"),
       });
       for (const attachment of stored.parsed.attachments) {
         await upsertAttachment({

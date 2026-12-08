@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { Trash2, Pencil } from "lucide-react";
 import { subscribeToSyncedMailRules } from "@/services/db/mailRuleChanges";
+import { getLabelsForAccount, type DbLabel } from "@/services/db/labels";
 import { useAccountStore } from "@/stores/accountStore";
 import {
   getSmartFolders,
@@ -10,13 +11,17 @@ import {
   type DbSmartFolder,
 } from "@/services/db/smartFolders";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
+import { SmartFolderQueryBuilder, SmartFolderQueryChips } from "./SmartFolderQueryBuilder";
 
 export function SmartFolderEditor() {
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
   const reloadStore = useSmartFolderStore((s) => s.loadFolders);
   const [folders, setFolders] = useState<DbSmartFolder[]>([]);
+  const [labels, setLabels] = useState<DbLabel[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+
+  const labelNames = useMemo(() => labels.map((l) => l.name), [labels]);
 
   // Form state
   const [name, setName] = useState("");
@@ -32,6 +37,13 @@ export function SmartFolderEditor() {
 
   useEffect(() => {
     loadFolders();
+    if (activeAccountId) {
+      getLabelsForAccount(activeAccountId)
+        .then((l) => setLabels(l))
+        .catch(() => setLabels([]));
+    } else {
+      setLabels([]);
+    }
     return subscribeToSyncedMailRules("smartFolder", activeAccountId, loadFolders);
   }, [activeAccountId, loadFolders]);
 
@@ -101,9 +113,7 @@ export function SmartFolderEditor() {
                 </span>
               )}
             </div>
-            <div className="text-xs text-text-tertiary truncate">
-              {folder.query}
-            </div>
+            <SmartFolderQueryChips query={folder.query} />
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -135,12 +145,10 @@ export function SmartFolderEditor() {
             placeholder="Folder name"
             className="w-full px-3 py-1.5 bg-bg-tertiary border border-border-primary rounded text-sm text-text-primary outline-none focus:border-accent"
           />
-          <input
-            type="text"
+          <SmartFolderQueryBuilder
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search query (e.g. is:unread from:boss)"
-            className="w-full px-3 py-1.5 bg-bg-tertiary border border-border-primary rounded text-sm text-text-primary outline-none focus:border-accent"
+            onChange={setQuery}
+            availableLabels={labelNames}
           />
           <div className="flex gap-3">
             <div className="flex-1">

@@ -1,123 +1,87 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { suggestFilterWithPiAgent } from "@/services/ai/piEmailAgent";
+import { clearProviderClients } from "@/services/ai/providerManager";
 import { getAffectedEmailsForFilter } from "@/services/filters/filterEngine";
 import { insertFilter, getFiltersForAccount } from "@/services/db/filters";
 import { ensureLabelOrFolder } from "@/services/db/labels";
 import { setSetting } from "@/services/db/settings";
 
-// Track API calls to Pi harness endpoint
-const piHarnessCalls: { url: string; body: unknown }[] = [];
+// Track API calls to configured AI provider endpoint
+const providerCalls: { url: string; body: unknown }[] = [];
 
-// The agent reaches the model through platformFetch, not the HTTP plugin directly.
 vi.mock("@/platform", async () => {
   const actual = await vi.importActual<typeof import("@/platform")>("@/platform");
   return {
     ...actual,
     platformFetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.includes("/v1/models")) {
-      return new Response(JSON.stringify({ data: [{ id: "gemma-4-e4b" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    const body = init?.body ? JSON.parse(init.body as string) : null;
-    piHarnessCalls.push({ url, body });
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const body = init?.body ? JSON.parse(init.body as string) : null;
+      providerCalls.push({ url, body });
 
-    const messages = body?.messages || [];
-    const lastMessage = messages[messages.length - 1];
+      const turn = providerCalls.length;
 
-    // Turn 1: User asks to create a filter -> Gemma 4 E4B on Pi harness first searches for the sender
-    if (lastMessage?.role === "user" && !lastMessage?.content?.includes("Tool '")) {
+      // Turn 1: Search inbox for newsletter examples
+      if (turn === 1) {
+        return new Response(
+          JSON.stringify({
+            id: "chatcmpl-pi-filter-1",
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model: body?.model || "llama3.2",
+            choices: [
+              {
+                index: 0,
+                finish_reason: "stop",
+                message: {
+                  role: "assistant",
+                  content: JSON.stringify({
+                    tool: "search_emails",
+                    parameters: { query: "Tech Weekly newsletter" },
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      // Turn 2 & Turn 3: Propose and confirm suggest_filter
       return new Response(
         JSON.stringify({
-          id: "chatcmpl-pi-filter-1",
+          id: `chatcmpl-pi-filter-${turn}`,
           object: "chat.completion",
           created: Math.floor(Date.now() / 1000),
-          model: body?.model || "gemma-4-e4b",
+          model: body?.model || "llama3.2",
           choices: [
             {
               index: 0,
-              finish_reason: "tool_calls",
+              finish_reason: "stop",
               message: {
                 role: "assistant",
-                content: null,
-                tool_calls: [
-                  {
-                    id: "call_search_newsletters",
-                    type: "function",
-                    function: {
-                      name: "search_emails",
-                      arguments: JSON.stringify({
-                        query: "Tech Weekly newsletter",
-                      }),
+                content: JSON.stringify({
+                  tool: "suggest_filter",
+                  parameters: {
+                    name: "Tech Weekly Newsletters",
+                    newFolder: "Newsletters",
+                    criteria: {
+                      from: "newsletter@techweekly.com",
                     },
+                    actions: {
+                      applyLabel: "Newsletters",
+                      archive: true,
+                      markRead: true,
+                    },
+                    explanation:
+                      "Creates Newsletters folder, automatically archives and marks all incoming Tech Weekly newsletters as read.",
                   },
-                ],
+                }),
               },
             },
           ],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
-    }
-
-    // Turn 2: Tool result returned -> Gemma 4 E4B on Pi harness invokes suggest_filter
-    if (
-      lastMessage?.role === "tool" &&
-      ["call_search_newsletters", "call_suggest_filter_1"].includes(lastMessage?.tool_call_id)
-    ) {
-      return new Response(
-        JSON.stringify({
-          id: "chatcmpl-pi-filter-2",
-          object: "chat.completion",
-          created: Math.floor(Date.now() / 1000),
-          model: body?.model || "gemma-4-e4b",
-          choices: [
-            {
-              index: 0,
-              finish_reason: "tool_calls",
-              message: {
-                role: "assistant",
-                content: null,
-                tool_calls: [
-                  {
-                    id: "call_suggest_filter_1",
-                    type: "function",
-                    function: {
-                      name: "suggest_filter",
-                      arguments: JSON.stringify({
-                        name: "Tech Weekly Newsletters",
-                        newFolder: "Newsletters",
-                        criteria: {
-                          from: "newsletter@techweekly.com",
-                        },
-                        actions: {
-                          applyLabel: "Newsletters",
-                          archive: true,
-                          markRead: true,
-                        },
-                        explanation:
-                          "Creates Newsletters folder, automatically archives and marks all incoming Tech Weekly newsletters as read.",
-                      }),
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }
-
-    return new Response(
-      JSON.stringify({
-        id: "chatcmpl-fallback",
-        choices: [{ message: { role: "assistant", content: "{}" } }],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
     }),
   };
 });
@@ -161,20 +125,17 @@ vi.mock("@/services/db/connection", () => ({
         return { rowsAffected: 1 };
       }),
       select: vi.fn(async (sql: string, params: unknown[]) => {
-        // Query settings
         if (sql.includes("SELECT value FROM settings WHERE key")) {
           const val = dbMemory.settings.get(params[0] as string);
           return val !== undefined ? [{ value: val }] : [];
         }
 
-        // Query labels
         if (sql.includes("FROM labels")) {
           return Array.from(dbMemory.labels.values()).filter(
             (l) => l.account_id === params[0],
           );
         }
 
-        // Query min sort_order
         if (sql.includes("SELECT MIN(sort_order)")) {
           const rules = Array.from(dbMemory.filterRules.values()).filter(
             (r) => r.account_id === params[0],
@@ -184,7 +145,6 @@ vi.mock("@/services/db/connection", () => ({
           return [{ min_order: min }];
         }
 
-        // Query filter_rules
         if (sql.includes("FROM filter_rules WHERE account_id = $1")) {
           const rules = Array.from(dbMemory.filterRules.values()).filter(
             (r) => r.account_id === params[0],
@@ -192,7 +152,6 @@ vi.mock("@/services/db/connection", () => ({
           return rules.sort((a, b) => (a.sort_order as number) - (b.sort_order as number));
         }
 
-        // Query messages
         if (sql.includes("FROM messages m")) {
           const msgs = Array.from(dbMemory.messages.values()).filter(
             (m) => m.account_id === params[0],
@@ -215,7 +174,6 @@ vi.mock("@/services/db/connection", () => ({
           }));
         }
 
-        // FTS / Search
         if (sql.includes("FROM messages") || sql.includes("FROM messages_fts")) {
           const msgs = Array.from(dbMemory.messages.values());
           return msgs.map((m) => ({
@@ -237,19 +195,20 @@ vi.mock("@/services/db/connection", () => ({
   ),
 }));
 
-describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview", () => {
+describe("System Test: Pi Agent Suggesting Filters with Active AI Provider", () => {
   const accountId = "user-pi-filter-account";
 
   beforeEach(async () => {
-    piHarnessCalls.length = 0;
+    clearProviderClients();
+    providerCalls.length = 0;
     dbMemory.settings.clear();
     dbMemory.messages.clear();
     dbMemory.filterRules.clear();
 
-    // 1. Configure SuperMail to use Pi harness with local Gemma 4 E4B
-    await setSetting("ai_provider", "pi");
-    await setSetting("pi_server_url", "http://localhost:18420");
-    await setSetting("pi_model", "gemma-4-e4b");
+    // 1. Configure SuperMail to use Ollama provider
+    await setSetting("ai_provider", "ollama");
+    await setSetting("ollama_server_url", "http://localhost:11434");
+    await setSetting("ollama_model", "llama3.2");
 
     // Existing filter in the account (priority 0)
     dbMemory.filterRules.set("existing-filter-0", {
@@ -272,11 +231,11 @@ describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview",
       from_address: "newsletter@techweekly.com",
       to_addresses: "user@example.com",
       subject: "Tech Weekly Issue #88: Local AI on Pi Harness",
-      snippet: "In this issue, we explore edge intelligence with Gemma 4...",
+      snippet: "In this issue, we explore edge intelligence...",
       date: 1774000000000,
       is_read: 0,
       is_starred: 0,
-      body_text: "In this issue, we explore edge intelligence with Gemma 4...",
+      body_text: "In this issue, we explore edge intelligence...",
       body_html: "<p>In this issue...</p>",
     });
 
@@ -317,7 +276,6 @@ describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview",
     const userPrompt =
       "I want to automatically archive all newsletters from Tech Weekly and mark them as read";
 
-    // 1. Pi Agent figures out the right filter
     const suggestionResult = await suggestFilterWithPiAgent({
       prompt: userPrompt,
       accountId,
@@ -330,15 +288,13 @@ describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview",
     expect(suggestionResult.filter.actions.archive).toBe(true);
     expect(suggestionResult.filter.actions.markRead).toBe(true);
 
-    // Verify multi-turn interaction with Pi harness (turn 1 search, turn 2 suggest)
-    expect(piHarnessCalls).toHaveLength(3);
+    expect(providerCalls).toHaveLength(3);
     expect(suggestionResult.toolCallsExecuted.map((t) => t.tool)).toEqual([
       "search_emails",
       "suggest_filter",
       "suggest_filter",
     ]);
 
-    // 2. Client queries emails that would be affected by this new filter (assuming highest priority)
     const affectedEmails = await getAffectedEmailsForFilter(
       accountId,
       suggestionResult.filter.criteria,
@@ -353,11 +309,8 @@ describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview",
     expect(affectedEmails[0]?.fromAddress).toBe("newsletter@techweekly.com");
     expect(affectedEmails[0]?.actionChanges).toContain("Archive from Inbox");
     expect(affectedEmails[0]?.actionChanges).toContain("Mark as read");
-
-    // Verify unrelated personal email was NOT affected
     expect(affectedEmails.find((e) => e.id === "msg-personal-1")).toBeUndefined();
 
-    // 3. User chooses to add the filter: new folder is created upon user agreement
     let finalLabelId = suggestionResult.filter.actions.applyLabel;
     if (suggestionResult.filter.newFolder) {
       finalLabelId = await ensureLabelOrFolder(accountId, suggestionResult.filter.newFolder);
@@ -378,11 +331,8 @@ describe("System Test: Pi Agent Suggesting Filters with Affected Email Preview",
 
     expect(filterId).toBeDefined();
 
-    // 4. Verify the new filter is stored with highest priority (evaluated first)
     const filters = await getFiltersForAccount(accountId);
     expect(filters).toHaveLength(2);
-
-    // New filter should be at index 0 (highest priority, sort_order -1 vs existing 0)
     expect(filters[0]?.id).toBe(filterId);
     expect(filters[0]?.name).toBe("Tech Weekly Newsletters");
     expect(filters[0]?.sort_order).toBeLessThan(filters[1]?.sort_order as number);

@@ -133,6 +133,7 @@ async function storeMessages(accountId: string, parsedMessages: ParsedMessage[],
       listUnsubscribePost: parsed.listUnsubscribePost,
       authResults: parsed.authResults,
       bodyCached: mode === "full",
+      isSpam: parsed.labelIds.includes("SPAM"),
     });
 
     await Promise.all(parsed.attachments.map((att) =>

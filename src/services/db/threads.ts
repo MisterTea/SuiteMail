@@ -1,5 +1,6 @@
 import { getDb } from "./connection";
 import { isPendingInboxRemoval } from "../sync/pendingInboxRemovals";
+import { removeThreadFromRecipientIndex } from "./recipientIndex";
 
 export interface DbThread {
   id: string;
@@ -172,6 +173,9 @@ export async function setThreadLabels(
       "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, $3)",
       [accountId, threadId, labelId],
     );
+  }
+  if (effectiveLabelIds.includes("SPAM")) {
+    await removeThreadFromRecipientIndex(accountId, threadId);
   }
 }
 

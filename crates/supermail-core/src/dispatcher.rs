@@ -289,21 +289,6 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             ).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
-        "start_llama_server" => {
-            let model_id = args.get("model_id").and_then(|v| v.as_str()).map(String::from);
-            let port = args.get("port").and_then(|v| v.as_u64()).map(|p| p as u16);
-            let res = ai_backend::start_llama_server(model_id, port).await?;
-            serde_json::to_value(res).map_err(|e| e.to_string())
-        }
-        "stop_llama_server" => {
-            ai_backend::stop_llama_server().await?;
-            Ok(Value::Null)
-        }
-        "get_llama_server_status" => {
-            let port = args.get("port").and_then(|v| v.as_u64()).map(|p| p as u16);
-            let res = ai_backend::get_llama_server_status(port).await?;
-            serde_json::to_value(res).map_err(|e| e.to_string())
-        }
         "aicore_is_available" => {
             let res = ai_backend::aicore_is_available().await?;
             serde_json::to_value(res).map_err(|e| e.to_string())

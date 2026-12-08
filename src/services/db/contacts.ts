@@ -75,6 +75,12 @@ export async function syncContactsFromMessages(): Promise<void> {
          SELECT 1 FROM hidden_recipient_suggestions h
          WHERE h.email = LOWER(TRIM(messages.from_address)) COLLATE NOCASE
        )
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels tl
+         WHERE tl.account_id = messages.account_id
+           AND tl.thread_id = messages.thread_id
+           AND tl.label_id = 'SPAM'
+       )
      GROUP BY LOWER(TRIM(from_address))`,
   );
 }

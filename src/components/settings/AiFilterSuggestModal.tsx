@@ -32,6 +32,11 @@ import {
 import { insertFilter, type FilterCriteria, type FilterActions } from "@/services/db/filters";
 import { getLabelsForAccount, ensureLabelOrFolder, type DbLabel } from "@/services/db/labels";
 import { recordCrashBreadcrumb } from "@/services/diagnostics/diagnosticLogs";
+import {
+  FILTER_RULE_TYPES,
+  queryToFilterCriteria,
+} from "@/services/search/queryRules";
+import { SmartFolderQueryBuilder } from "./SmartFolderQueryBuilder";
 
 export interface AiFilterSuggestModalProps {
   isOpen: boolean;
@@ -79,11 +84,7 @@ export function AiFilterSuggestModal({
   // Manual Form State
   const [availableLabels, setAvailableLabels] = useState<DbLabel[]>([]);
   const [manualName, setManualName] = useState("");
-  const [manualFrom, setManualFrom] = useState("");
-  const [manualTo, setManualTo] = useState("");
-  const [manualSubject, setManualSubject] = useState("");
-  const [manualBody, setManualBody] = useState("");
-  const [manualHasAttachment, setManualHasAttachment] = useState(false);
+  const [manualCriteriaQuery, setManualCriteriaQuery] = useState("");
   const [manualSelectedLabel, setManualSelectedLabel] = useState("");
   const [manualNewFolder, setManualNewFolder] = useState("");
   const [manualArchive, setManualArchive] = useState(false);
@@ -136,11 +137,7 @@ export function AiFilterSuggestModal({
 
     // Reset manual form
     setManualName("");
-    setManualFrom("");
-    setManualTo("");
-    setManualSubject("");
-    setManualBody("");
-    setManualHasAttachment(false);
+    setManualCriteriaQuery("");
     setManualSelectedLabel("");
     setManualNewFolder("");
     setManualArchive(false);
@@ -237,12 +234,7 @@ export function AiFilterSuggestModal({
     if (!accountId) return;
     const name = manualName.trim() || "Manual Filter";
 
-    const criteria: FilterCriteria = {};
-    if (manualFrom.trim()) criteria.from = manualFrom.trim();
-    if (manualTo.trim()) criteria.to = manualTo.trim();
-    if (manualSubject.trim()) criteria.subject = manualSubject.trim();
-    if (manualBody.trim()) criteria.body = manualBody.trim();
-    if (manualHasAttachment) criteria.hasAttachment = true;
+    const criteria: FilterCriteria = queryToFilterCriteria(manualCriteriaQuery);
 
     const actions: FilterActions = {};
     const newFolder = manualNewFolder.trim() || undefined;
@@ -299,11 +291,7 @@ export function AiFilterSuggestModal({
   }, [
     accountId,
     manualName,
-    manualFrom,
-    manualTo,
-    manualSubject,
-    manualBody,
-    manualHasAttachment,
+    manualCriteriaQuery,
     manualNewFolder,
     manualSelectedLabel,
     manualArchive,
@@ -540,69 +528,16 @@ export function AiFilterSuggestModal({
                 </div>
 
                 {/* Match criteria */}
-                <div className="bg-bg-secondary p-3.5 rounded-lg border border-border-primary space-y-2.5">
-                  <span className="text-xs font-semibold text-text-primary block">
-                    Match Criteria (AND logic)
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="filter-field-3" className="text-[0.6875rem] text-text-tertiary block mb-1">
-                        From contains
-                      </label>
-                      <input id="filter-field-3"
-                        type="text"
-                        value={manualFrom}
-                        onChange={(e) => setManualFrom(e.target.value)}
-                        placeholder="e.g. boss@corp.com or github.com"
-                        className="w-full bg-bg-primary text-xs text-text-primary px-2.5 py-1.5 rounded border border-border-primary focus:border-accent outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="filter-field-4" className="text-[0.6875rem] text-text-tertiary block mb-1">
-                        To contains
-                      </label>
-                      <input id="filter-field-4"
-                        type="text"
-                        value={manualTo}
-                        onChange={(e) => setManualTo(e.target.value)}
-                        placeholder="e.g. team-leads@corp.com"
-                        className="w-full bg-bg-primary text-xs text-text-primary px-2.5 py-1.5 rounded border border-border-primary focus:border-accent outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="filter-field-5" className="text-[0.6875rem] text-text-tertiary block mb-1">
-                        Subject contains
-                      </label>
-                      <input id="filter-field-5"
-                        type="text"
-                        value={manualSubject}
-                        onChange={(e) => setManualSubject(e.target.value)}
-                        placeholder="e.g. Invoice, Receipt, Urgent"
-                        className="w-full bg-bg-primary text-xs text-text-primary px-2.5 py-1.5 rounded border border-border-primary focus:border-accent outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="filter-field-6" className="text-[0.6875rem] text-text-tertiary block mb-1">
-                        Body contains
-                      </label>
-                      <input id="filter-field-6"
-                        type="text"
-                        value={manualBody}
-                        onChange={(e) => setManualBody(e.target.value)}
-                        placeholder="e.g. confirmation number, tracking"
-                        className="w-full bg-bg-primary text-xs text-text-primary px-2.5 py-1.5 rounded border border-border-primary focus:border-accent outline-none"
-                      />
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={manualHasAttachment}
-                      onChange={(e) => setManualHasAttachment(e.target.checked)}
-                      className="rounded border-border-primary accent-accent"
-                    />
-                    Message must have an attachment
-                  </label>
+                <div className="bg-bg-secondary p-3.5 rounded-lg border border-border-primary">
+                  <SmartFolderQueryBuilder
+                    value={manualCriteriaQuery}
+                    onChange={setManualCriteriaQuery}
+                    allowedTypes={FILTER_RULE_TYPES}
+                    fieldLabelOverrides={{ text: "Body contains" }}
+                    emptyHint="Add conditions to define which emails this filter matches."
+                    rawPlaceholder="e.g. from:boss@corp.com subject:invoice has:attachment"
+                    rawHelpText="Operators: from:, to:, subject:, has:attachment, plus body keywords"
+                  />
                 </div>
 
                 {/* Actions */}

@@ -40,7 +40,7 @@ import { summarizeThread } from "@/services/ai/aiService";
 import { clearProviderClients, getActiveProviderName } from "@/services/ai/providerManager";
 import type { DbMessage } from "@/services/db/messages";
 
-describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B", () => {
+describe("System Test: Email Summarization with Local Ollama Provider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearProviderClients();
@@ -120,15 +120,15 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     },
   ];
 
-  it("configures Pi harness with local Gemma 4 E4B model and summarizes an email thread", async () => {
-    // 1. Configure the app settings to use Pi Harness with local Gemma 4 e4b
+  it("configures local Ollama provider and summarizes an email thread", async () => {
+    // 1. Configure the app settings to use Ollama
     inMemorySettings["ai_enabled"] = "true";
-    inMemorySettings["ai_provider"] = "pi";
-    inMemorySettings["pi_server_url"] = "http://localhost:18420";
-    inMemorySettings["pi_model"] = "gemma-4-e4b";
+    inMemorySettings["ai_provider"] = "ollama";
+    inMemorySettings["ollama_server_url"] = "http://localhost:11434";
+    inMemorySettings["ollama_model"] = "llama3.2";
     inMemoryAiCache["acc-user-1:thread-release-42:summary"] = "Legacy summary with quoted history";
 
-    expect(await getActiveProviderName()).toBe("pi");
+    expect(await getActiveProviderName()).toBe("ollama");
 
     // 2. Mock the local Pi Harness server response from Gemma 4 e4b
     const gemmaSummaryText =
@@ -172,11 +172,11 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     // 5. Verify the HTTP payload sent to the local Pi Harness endpoint
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [calledUrl, calledOptions] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(calledUrl).toBe("http://127.0.0.1:18420/v1/chat/completions");
+    expect(calledUrl).toBe("http://localhost:11434/v1/chat/completions");
     expect(calledOptions.method).toBe("POST");
 
     const sentBody = JSON.parse(calledOptions.body as string);
-    expect(sentBody.model).toBe("gemma-4-e4b");
+    expect(sentBody.model).toBe("llama3.2");
     expect(sentBody.messages).toHaveLength(2);
     expect(sentBody.messages[0].role).toBe("system");
     expect(sentBody.messages[1].role).toBe("user");
@@ -200,11 +200,11 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     expect(mockFetch).toHaveBeenCalledTimes(1); // No new network call
   });
 
-  it("supports switching to Gemma 4 E4B Instruct model variant dynamically", async () => {
+  it("supports switching local model variant dynamically", async () => {
     inMemorySettings["ai_enabled"] = "true";
-    inMemorySettings["ai_provider"] = "pi";
-    inMemorySettings["pi_server_url"] = "http://localhost:18420";
-    inMemorySettings["pi_model"] = "gemma-4-e4b-it";
+    inMemorySettings["ai_provider"] = "ollama";
+    inMemorySettings["ollama_server_url"] = "http://localhost:11434";
+    inMemorySettings["ollama_model"] = "gemma-4-e4b-it";
 
     const instructSummary =
       "• Release v1.4.0 deployed at 22:00 UTC\n• DB migrations & backup verified beforehand\n• All smoke tests 100% pass";
@@ -246,11 +246,11 @@ describe("System Test: Email Summarization with Pi Harness and local Gemma 4 E4B
     expect(sentBody.model).toBe("gemma-4-e4b-it");
   });
 
-  it("handles offline or unreachable local Pi harness server gracefully", async () => {
+  it("handles offline or unreachable local server gracefully", async () => {
     inMemorySettings["ai_enabled"] = "true";
-    inMemorySettings["ai_provider"] = "pi";
-    inMemorySettings["pi_server_url"] = "http://localhost:18420";
-    inMemorySettings["pi_model"] = "gemma-4-e4b";
+    inMemorySettings["ai_provider"] = "ollama";
+    inMemorySettings["ollama_server_url"] = "http://localhost:11434";
+    inMemorySettings["ollama_model"] = "llama3.2";
 
     mockFetch.mockRejectedValueOnce(
       new TypeError("fetch failed: ECONNREFUSED http://localhost:18420"),

@@ -17,6 +17,7 @@ vi.mock("@/services/db/settings", () => ({
 import { getSetting, setSetting } from "@/services/db/settings";
 import {
   indexStoredMessage,
+  removeThreadFromRecipientIndex,
   resetRecipientIndexState,
   searchRecipientSuggestions,
 } from "./recipientIndex";
@@ -190,8 +191,11 @@ describe("recipient index", () => {
     });
 
     await searchRecipientSuggestions({ accountId: "acc-1", query: "pa" });
-    expect(setSetting).toHaveBeenCalledWith("recipient_mailbox_index_v1:acc-1", "1", { skipNotify: true });
+    expect(setSetting).toHaveBeenCalledWith("recipient_mailbox_index_v2:acc-1", "1", { skipNotify: true });
     expect(setSetting).toHaveBeenCalledWith("recipient_contact_tokens_v1", "1", { skipNotify: true });
+    expect(mockSelect.mock.calls.some((call) =>
+      sqlOf(call).includes("FROM messages") && sqlOf(call).includes("label_id = 'SPAM'"),
+    )).toBe(true);
     expect(mockExecute.mock.calls.some((call) =>
       sqlOf(call).includes("contact_name_tokens") && Array.isArray(call[1]) && call[1][0] === "pat",
     )).toBe(true);
@@ -199,5 +203,74 @@ describe("recipient index", () => {
     vi.mocked(setSetting).mockClear();
     await searchRecipientSuggestions({ accountId: "acc-1", query: "pa" });
     expect(setSetting).not.toHaveBeenCalled();
+  });
+
+  it("does not index a message marked as spam via flag or thread label", async () => {
+    await indexStoredMessage({
+      accountId: "acc-1",
+      threadId: "t-spam",
+      messageId: "m-spam-1",
+      fromAddress: "spammer@evil.example",
+      fromName: "Spammer",
+      toAddresses: "me@example.com",
+      ccAddresses: null,
+      bccAddresses: null,
+      replyTo: null,
+      date: 1_700_000_000_000,
+      isSpam: true,
+    });
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockExecute).not.toHaveBeenCalled();
+
+    mockSelect.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM thread_labels") && sql.includes("label_id = 'SPAM'")) {
+        return [{ ok: 1 }];
+      }
+      return [];
+    });
+
+    await indexStoredMessage({
+      accountId: "acc-1",
+      threadId: "t-spam",
+      messageId: "m-spam-2",
+      fromAddress: "spammer@evil.example",
+      fromName: "Spammer",
+      toAddresses: "me@example.com",
+      ccAddresses: null,
+      bccAddresses: null,
+      replyTo: null,
+      date: 1_700_000_000_000,
+    });
+    expect(mockExecute).not.toHaveBeenCalled();
+  });
+
+  it("removes indexed sightings and addresses when a thread is marked as spam", async () => {
+    mockSelect.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM mailbox_address_indexed_messages")) {
+        return [{ message_id: "m-10" }];
+      }
+      if (sql.includes("FROM mailbox_address_sightings")) {
+        return [{ email: "spammer@evil.example", seen_delta: 1, sent_delta: 0 }];
+      }
+      return [];
+    });
+
+    await removeThreadFromRecipientIndex("acc-1", "t-10");
+
+    expect(mockExecute.mock.calls.some((call) =>
+      sqlOf(call).includes("DELETE FROM mailbox_address_sightings") && Array.isArray(call[1]) && call[1].includes("m-10"),
+    )).toBe(true);
+    expect(mockExecute.mock.calls.some((call) =>
+      sqlOf(call).includes("DELETE FROM mailbox_address_indexed_messages") && Array.isArray(call[1]) && call[1].includes("m-10"),
+    )).toBe(true);
+    expect(mockExecute.mock.calls.some((call) =>
+      sqlOf(call).includes("UPDATE mailbox_addresses") && Array.isArray(call[1]) && call[1].includes("spammer@evil.example"),
+    )).toBe(true);
+    expect(mockExecute.mock.calls.some((call) =>
+      sqlOf(call).includes("DELETE FROM mailbox_addresses") && Array.isArray(call[1]) && call[1].includes("spammer@evil.example"),
+    )).toBe(true);
+    expect(mockExecute.mock.calls.some((call) =>
+      sqlOf(call).includes("DELETE FROM mailbox_address_tokens") && Array.isArray(call[1]) && call[1].includes("spammer@evil.example"),
+    )).toBe(true);
   });
 });

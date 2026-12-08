@@ -84,6 +84,8 @@ export async function upsertMessage(msg: {
   imapFolder?: string | null;
   /** True once the full body has been downloaded, even if it is empty. Defaults to "has HTML". */
   bodyCached?: boolean;
+  /** True when the message is known to be marked as spam (skips recipient autocomplete indexing). */
+  isSpam?: boolean;
 }): Promise<void> {
   const db = await getDb();
   await db.execute(
@@ -132,6 +134,7 @@ export async function upsertMessage(msg: {
   );
   await indexStoredMessage({
     accountId: msg.accountId,
+    threadId: msg.threadId,
     messageId: msg.id,
     fromAddress: msg.fromAddress,
     fromName: msg.fromName,
@@ -140,6 +143,7 @@ export async function upsertMessage(msg: {
     bccAddresses: msg.bccAddresses,
     replyTo: msg.replyTo,
     date: msg.date,
+    isSpam: msg.isSpam,
   });
 }
 

@@ -11,7 +11,6 @@ vi.mock("@/services/db/settings", () => {
 
 import * as hostAi from "./androidHostAi";
 import { createMockAiProvider } from "@/test/mocks";
-import { DEFAULT_PI_SERVER_URL } from "./llamaServer";
 
 vi.mock("./providers/claudeProvider", () => ({
   createClaudeProvider: vi.fn(() => createMockAiProvider("claude response")),
@@ -38,11 +37,6 @@ vi.mock("./providers/copilotProvider", () => ({
   clearCopilotProvider: vi.fn(),
 }));
 
-vi.mock("./providers/piProvider", () => ({
-  createPiProvider: vi.fn(() => createMockAiProvider("pi response")),
-  clearPiProvider: vi.fn(),
-}));
-
 vi.mock("./providers/aicoreProvider", () => ({
   createAiCoreProvider: vi.fn(() => createMockAiProvider("aicore response")),
   clearAiCoreProvider: vi.fn(),
@@ -54,7 +48,6 @@ import { createOpenAIProvider } from "./providers/openaiProvider";
 import { createGeminiProvider } from "./providers/geminiProvider";
 import { createOllamaProvider } from "./providers/ollamaProvider";
 import { createCopilotProvider } from "./providers/copilotProvider";
-import { createPiProvider, clearPiProvider } from "./providers/piProvider";
 import { createAiCoreProvider, clearAiCoreProvider } from "./providers/aicoreProvider";
 import {
   getActiveProvider,
@@ -142,9 +135,9 @@ describe("providerManager", () => {
       expect(await getActiveProviderName()).toBe("copilot");
     });
 
-    it("returns pi when ai_provider is pi", async () => {
+    it("falls back to default when legacy pi provider is saved on desktop", async () => {
       mockGetSetting.mockResolvedValue("pi");
-      expect(await getActiveProviderName()).toBe("pi");
+      expect(await getActiveProviderName()).toBe("claude");
     });
 
     it("defaults to local AI for an unknown provider value", async () => {
@@ -244,28 +237,6 @@ describe("providerManager", () => {
 
       await getActiveProvider();
       expect(createOllamaProvider).toHaveBeenCalledWith("http://localhost:11434", "llama3.2");
-    });
-
-    it("creates pi provider with default gemma-4-e4b model and url", async () => {
-      mockGetSetting.mockImplementation(async (key: string) => {
-        if (key === "ai_provider") return "pi";
-        return null;
-      });
-
-      await getActiveProvider();
-      expect(createPiProvider).toHaveBeenCalledWith(DEFAULT_PI_SERVER_URL, "gemma-4-e4b");
-    });
-
-    it("creates pi provider with custom model and url", async () => {
-      mockGetSetting.mockImplementation(async (key: string) => {
-        if (key === "ai_provider") return "pi";
-        if (key === "pi_server_url") return "http://127.0.0.1:8080";
-        if (key === "pi_model") return "gemma-4-e4b-it";
-        return null;
-      });
-
-      await getActiveProvider();
-      expect(createPiProvider).toHaveBeenCalledWith("http://127.0.0.1:8080", "gemma-4-e4b-it");
     });
 
     it("creates aicore provider with FULL preference", async () => {
@@ -411,27 +382,6 @@ describe("providerManager", () => {
       expect(await isAiAvailable()).toBe(false);
     });
 
-    it("returns true for pi when server url is configured", async () => {
-      mockGetSetting.mockImplementation(async (key: string) => {
-        if (key === "ai_enabled") return "true";
-        if (key === "ai_provider") return "pi";
-        if (key === "pi_server_url") return "http://localhost:3000";
-        return null;
-      });
-
-      expect(await isAiAvailable()).toBe(true);
-    });
-
-    it("returns false for pi when server url is not configured", async () => {
-      mockGetSetting.mockImplementation(async (key: string) => {
-        if (key === "ai_enabled") return "true";
-        if (key === "ai_provider") return "pi";
-        return null;
-      });
-
-      expect(await isAiAvailable()).toBe(false);
-    });
-
     it("returns true for aicore without needing external api key or server url", async () => {
       mockGetSetting.mockImplementation(async (key: string) => {
         if (key === "ai_enabled") return "true";
@@ -447,7 +397,6 @@ describe("providerManager", () => {
     it("clears all provider clients including aicore", () => {
       clearProviderClients();
       expect(clearAiCoreProvider).toHaveBeenCalled();
-      expect(clearPiProvider).toHaveBeenCalled();
     });
     it("forces re-creation on next getActiveProvider call", async () => {
       mockGetSetting.mockImplementation(async (key: string) => {

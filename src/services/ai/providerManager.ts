@@ -9,14 +9,12 @@ import { createOpenAIProvider, clearOpenAIProvider } from "./providers/openaiPro
 import { createGeminiProvider, clearGeminiProvider } from "./providers/geminiProvider";
 import { createOllamaProvider, clearOllamaProvider } from "./providers/ollamaProvider";
 import { createCopilotProvider, clearCopilotProvider } from "./providers/copilotProvider";
-import { createPiProvider, clearPiProvider } from "./providers/piProvider";
-import { loadPiServerUrl } from "./llamaServer";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "./androidHostAi";
 import { createAiCoreProvider, clearAiCoreProvider } from "./providers/aicoreProvider";
 import { appleFoundationModels, supportsDesktopAppleIntelligence } from "./providers/appleProvider";
 import { clearLocalAiDetection, detectLocalAiServer } from "./localAi";
 
-const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore" | "apple">, string> = {
+const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "aicore" | "apple">, string> = {
   claude: "claude_api_key",
   openai: "openai_api_key",
   gemini: "gemini_api_key",
@@ -31,14 +29,13 @@ export async function getActiveProviderName(): Promise<AiProvider> {
   const desktopApple = supportsDesktopAppleIntelligence();
   if (setting === "apple" && desktopApple) return "apple";
   const android = isAndroidAiRuntime();
-  if (android && (setting === "pi" || (setting === "ollama" && !(await isAndroidEmulator())))) return "aicore";
+  if (android && setting === "ollama" && !(await isAndroidEmulator())) return "aicore";
   if (
     setting === "claude" ||
     setting === "openai" ||
     setting === "gemini" ||
     setting === "ollama" ||
     setting === "copilot" ||
-    setting === "pi" ||
     setting === "aicore"
   ) {
     return setting;
@@ -77,20 +74,6 @@ export async function getProvider(providerName: AiProvider): Promise<AiProviderC
 
     const client = createOllamaProvider(serverUrl, model);
     cachedProvider = { name: "ollama", key: cacheKey, client };
-    return client;
-  }
-
-  if (providerName === "pi") {
-    const serverUrl = await loadPiServerUrl();
-    const model = (await getSetting("pi_model")) ?? DEFAULT_MODELS.pi;
-    const cacheKey = `${serverUrl}|${model}`;
-
-    if (cachedProvider && cachedProvider.name === "pi" && cachedProvider.key === cacheKey) {
-      return cachedProvider.client;
-    }
-
-    const client = createPiProvider(serverUrl, model);
-    cachedProvider = { name: "pi", key: cacheKey, client };
     return client;
   }
 
@@ -153,11 +136,6 @@ export async function isAiAvailable(accountId?: string | null): Promise<boolean>
       return (await detectLocalAiServer(serverUrl)) !== null;
     }
 
-    if (providerName === "pi") {
-      const serverUrl = await getSetting("pi_server_url");
-      return !!serverUrl;
-    }
-
     if (providerName === "aicore" || providerName === "apple") {
       return (await getActiveProvider()).testConnection();
     }
@@ -178,6 +156,5 @@ export function clearProviderClients(): void {
   clearGeminiProvider();
   clearOllamaProvider();
   clearCopilotProvider();
-  clearPiProvider();
   clearAiCoreProvider();
 }

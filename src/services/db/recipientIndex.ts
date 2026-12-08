@@ -18,7 +18,7 @@ import {
   type MessageParticipant,
 } from "../recipients/addressDirectory";
 
-const MAILBOX_INDEX_SETTING = "recipient_mailbox_index_v1";
+const MAILBOX_INDEX_SETTING = "recipient_mailbox_index_v2";
 const CONTACT_TOKEN_SETTING = "recipient_contact_tokens_v1";
 const OWN_EMAIL_CACHE_MS = 60_000;
 const INDEX_RETRY_MS = 30_000;
@@ -179,6 +179,83 @@ async function messageAlreadyIndexed(db: SqlDatabase, accountId: string, message
   return rows.length > 0;
 }
 
+async function threadIsSpam(db: SqlDatabase, accountId: string, threadId: string): Promise<boolean> {
+  const rows = await db.select<{ ok: number }[]>(
+    "SELECT 1 AS ok FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SPAM' LIMIT 1",
+    [accountId, threadId],
+  );
+  return rows.length > 0;
+}
+
+async function removeIndexedMessages(
+  db: SqlDatabase,
+  accountId: string,
+  messageIds: readonly string[],
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  for (let start = 0; start < messageIds.length; start += 400) {
+    const chunk = messageIds.slice(start, start + 400);
+    const placeholders = chunk.map((_, idx) => `$${idx + 2}`).join(", ");
+    const sightings = await db.select<{ email: string; seen_delta: number; sent_delta: number }[]>(
+      `SELECT email, COUNT(*) AS seen_delta, SUM(sent_to) AS sent_delta
+       FROM mailbox_address_sightings
+       WHERE account_id = $1 AND message_id IN (${placeholders})
+       GROUP BY email`,
+      [accountId, ...chunk],
+    );
+    await db.execute(
+      `DELETE FROM mailbox_address_sightings WHERE account_id = $1 AND message_id IN (${placeholders})`,
+      [accountId, ...chunk],
+    );
+    await db.execute(
+      `DELETE FROM mailbox_address_indexed_messages WHERE account_id = $1 AND message_id IN (${placeholders})`,
+      [accountId, ...chunk],
+    );
+    for (const row of sightings) {
+      await db.execute(
+        `UPDATE mailbox_addresses
+         SET seen_count = MAX(0, seen_count - $3),
+             sent_to_count = MAX(0, sent_to_count - $4)
+         WHERE account_id = $1 AND email = $2`,
+        [accountId, row.email, row.seen_delta, row.sent_delta],
+      );
+      const deleted = await db.execute(
+        `DELETE FROM mailbox_addresses
+         WHERE account_id = $1 AND email = $2 AND seen_count <= 0`,
+        [accountId, row.email],
+      );
+      if (changedRows(deleted) > 0) {
+        await db.execute(
+          "DELETE FROM mailbox_address_tokens WHERE account_id = $1 AND email = $2",
+          [accountId, row.email],
+        );
+      }
+    }
+  }
+}
+
+/** Remove a thread's messages from the recipient index (e.g. when marked as spam). */
+export async function removeThreadFromRecipientIndex(
+  accountId: string,
+  threadId: string,
+): Promise<void> {
+  try {
+    // Do not open a transaction here; callers may already hold one.
+    const db = await getDb();
+    const rows = await db.select<{ message_id: string }[]>(
+      `SELECT i.message_id
+       FROM mailbox_address_indexed_messages i
+       JOIN messages m ON m.account_id = i.account_id AND m.id = i.message_id
+       WHERE i.account_id = $1 AND m.thread_id = $2`,
+      [accountId, threadId],
+    );
+    if (rows.length === 0) return;
+    await removeIndexedMessages(db, accountId, rows.map((row) => row.message_id));
+  } catch (error) {
+    console.warn("Failed to remove spam thread addresses from recipient index", error);
+  }
+}
+
 /**
  * Rows changed by INSERT OR IGNORE. Rust reports rowsAffected. node:sqlite
  * reports changes. Missing either means the statement ran.
@@ -192,6 +269,7 @@ function changedRows(result: { rowsAffected?: number; changes?: number }): numbe
 /** Record addresses from a message that was just stored. Safe to call on every upsert. */
 export async function indexStoredMessage(message: {
   accountId: string;
+  threadId?: string;
   messageId: string;
   fromAddress: string | null;
   fromName: string | null;
@@ -200,11 +278,14 @@ export async function indexStoredMessage(message: {
   bccAddresses: string | null;
   replyTo: string | null;
   date: number;
+  isSpam?: boolean;
 }): Promise<void> {
+  if (message.isSpam) return;
   try {
     // Do not open a transaction here. Callers such as the sandbox seeder already
     // hold one, and a nested transaction waits on that caller forever.
     const db = await getDb();
+    if (message.threadId && await threadIsSpam(db, message.accountId, message.threadId)) return;
     if (await messageAlreadyIndexed(db, message.accountId, message.messageId)) return;
     const ownEmails = await loadOwnEmails(message.accountId, db);
     await writeMessageAddresses(db, message.accountId, {
@@ -222,6 +303,25 @@ export async function indexStoredMessage(message: {
   }
 }
 
+async function purgeSpamFromMailboxIndex(accountId: string): Promise<void> {
+  const db = await getDb();
+  const rows = await db.select<{ message_id: string }[]>(
+    `SELECT i.message_id
+     FROM mailbox_address_indexed_messages i
+     JOIN messages m ON m.account_id = i.account_id AND m.id = i.message_id
+     JOIN thread_labels tl
+       ON tl.account_id = m.account_id
+      AND tl.thread_id = m.thread_id
+      AND tl.label_id = 'SPAM'
+     WHERE i.account_id = $1`,
+    [accountId],
+  );
+  if (rows.length === 0) return;
+  await withTransaction(async (tx) => {
+    await removeIndexedMessages(tx, accountId, rows.map((row) => row.message_id));
+  });
+}
+
 async function backfillMailbox(accountId: string): Promise<void> {
   const db = await getDb();
   const ownEmails = await loadOwnEmails(accountId, db);
@@ -234,6 +334,12 @@ async function backfillMailbox(accountId: string): Promise<void> {
          AND NOT EXISTS (
            SELECT 1 FROM mailbox_address_indexed_messages i
            WHERE i.account_id = messages.account_id AND i.message_id = messages.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM thread_labels tl
+           WHERE tl.account_id = messages.account_id
+             AND tl.thread_id = messages.thread_id
+             AND tl.label_id = 'SPAM'
          )
        ORDER BY date ASC
        LIMIT $2`,
@@ -264,6 +370,7 @@ async function ensureMailboxIndex(accountId: string): Promise<void> {
       readyMailboxes.add(accountId);
       return;
     }
+    await purgeSpamFromMailboxIndex(accountId);
     await backfillMailbox(accountId);
     await setSetting(mailboxSettingKey(accountId), "1", { skipNotify: true });
     readyMailboxes.add(accountId);

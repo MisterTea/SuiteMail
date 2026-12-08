@@ -41,7 +41,6 @@ import {
 } from "@/services/ai/mailboxAiSettings";
 import { PROVIDER_MODELS, type AiProvider } from "@/services/ai/types";
 import { supportsDesktopAppleIntelligence } from "@/services/ai/providers/appleProvider";
-import { DEFAULT_PI_SERVER_URL, loadPiServerUrl, piServerPort } from "@/services/ai/llamaServer";
 import { deleteAccount, getAccount, getAllAccounts, type DbAccount } from "@/services/db/accounts";
 import { clearFailedOperations, getFailedOpsCount, getPendingOpsCount, retryFailedOperations } from "@/services/db/pendingOperations";
 import { removeClient, reauthorizeAccount, getEnvGmailCredentials } from "@/services/gmail/tokenManager";
@@ -214,8 +213,6 @@ export function SettingsPage() {
   const [androidEmulator, setAndroidEmulator] = useState(false);
   const [ollamaServerUrl, setOllamaServerUrl] = useState("http://localhost:11434");
   const [ollamaModel, setOllamaModel] = useState("llama3.2");
-  const [piServerUrl, setPiServerUrl] = useState(DEFAULT_PI_SERVER_URL);
-  const [piModel, setPiModel] = useState("gemma-4-e4b");
   const [isAndroidPlatform, setIsAndroidPlatform] = useState(false);
   const [claudeModel, setClaudeModel] = useState("claude-haiku-4-5-20251001");
   const [openaiModel, setOpenaiModel] = useState("gpt-4o-mini");
@@ -297,9 +294,6 @@ export function SettingsPage() {
       setOllamaServerUrl(await resolveOllamaServerUrl(ollamaUrl));
       const ollamaModelVal = await getSetting("ollama_model");
       if (ollamaModelVal) setOllamaModel(ollamaModelVal);
-      setPiServerUrl(await loadPiServerUrl());
-      const piModelVal = await getSetting("pi_model");
-      if (piModelVal) setPiModel(piModelVal);
       const claudeModelVal = await getSetting("claude_model");
       if (claudeModelVal) setClaudeModel(claudeModelVal);
       const openaiModelVal = await getSetting("openai_model");
@@ -1115,10 +1109,7 @@ export function SettingsPage() {
                             {androidEmulator && <option value="ollama">Host AI (Ollama / LMStudio)</option>}
                           </>
                         ) : (
-                          <>
-                            <option value="ollama">Local AI (Ollama / LMStudio)</option>
-                            <option value="pi">Desktop Llama / Pi Harness (Local)</option>
-                          </>
+                          <option value="ollama">Local AI (Ollama / LMStudio)</option>
                         )}
                       </select>
                     </SettingRow>
@@ -1128,7 +1119,6 @@ export function SettingsPage() {
                       {aiProvider === "gemini" && `Uses ${PROVIDER_MODELS.gemini.find((m) => m.id === geminiModel)?.label ?? geminiModel}.`}
                       {aiProvider === "ollama" && "Connect to a local Ollama or LMStudio server. No API key required."}
                       {aiProvider === "copilot" && `Uses ${PROVIDER_MODELS.copilot.find((m) => m.id === copilotModel)?.label ?? copilotModel}. Requires a GitHub PAT with models:read permission.`}
-                      {aiProvider === "pi" && `Uses ${PROVIDER_MODELS.pi.find((m) => m.id === piModel)?.label ?? piModel} loaded via local Llama server & Pi harness. No cloud API key required.`}
                       {aiProvider === "aicore" && `Uses Android’s on-device AI. Availability depends on your device.`}
                     </p>
                     {(["claude", "openai", "gemini", "copilot"] as const).includes(aiProvider as "claude") && !(
@@ -1151,88 +1141,6 @@ export function SettingsPage() {
                   {aiProvider === "apple" ? (
                     <Section title="Apple Intelligence">
                       <AppleIntelligenceSettings />
-                    </Section>
-                  ) : aiProvider === "pi" ? (
-                    <Section title="Desktop Llama Server & Pi Harness">
-                      <div className="space-y-3">
-                        <TextField
-                          label="Llama Server URL"
-                          size="md"
-                          value={piServerUrl}
-                          onChange={(e) => setPiServerUrl(e.target.value)}
-                          placeholder={DEFAULT_PI_SERVER_URL}
-                        />
-                        <SettingRow label="Model">
-                          <select
-                            value={piModel}
-                            onChange={(e) => setPiModel(e.target.value)}
-                            className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
-                          >
-                            {PROVIDER_MODELS.pi.map((m) => (
-                              <option key={m.id} value={m.id}>{m.label}</option>
-                            ))}
-                          </select>
-                        </SettingRow>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="primary"
-                            size="md"
-                            onClick={async () => {
-                              await setSetting("pi_server_url", piServerUrl.trim());
-                              await setSetting("pi_model", piModel.trim());
-                              clearProviderClients();
-                              setAiKeySaved(true);
-                              setTimeout(() => setAiKeySaved(false), 2000);
-                            }}
-                            disabled={!piServerUrl.trim() || !piModel.trim()}
-                          >
-                            {aiKeySaved ? "Saved!" : "Save"}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="md"
-                            onClick={async () => {
-                              try {
-                                await platformInvoke("start_llama_server", {
-                                  modelId: piModel,
-                                  port: piServerPort(piServerUrl),
-                                });
-                              } catch (e) {
-                                console.error("Start llama server error:", e);
-                              }
-                            }}
-                            className="bg-bg-tertiary text-text-primary border border-border-primary"
-                          >
-                            Start Llama Server
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="md"
-                            onClick={async () => {
-                              setAiTesting(true);
-                              setAiTestResult(null);
-                              try {
-                                const ok = await testConnection();
-                                setAiTestResult(ok ? "success" : "fail");
-                              } catch {
-                                setAiTestResult("fail");
-                              } finally {
-                                setAiTesting(false);
-                              }
-                            }}
-                            disabled={!piServerUrl.trim() || !piModel.trim() || aiTesting}
-                            className="bg-bg-tertiary text-text-primary border border-border-primary"
-                          >
-                            {aiTesting ? "Testing..." : "Test Connection"}
-                          </Button>
-                          {aiTestResult === "success" && (
-                            <span className="text-xs text-success">Connected!</span>
-                          )}
-                          {aiTestResult === "fail" && (
-                            <span className="text-xs text-danger">Connection failed</span>
-                          )}
-                        </div>
-                      </div>
                     </Section>
                   ) : aiProvider === "aicore" ? (
                     <Section title="Android AiCore">
