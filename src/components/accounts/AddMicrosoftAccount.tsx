@@ -2,12 +2,14 @@ import { useRef, useState } from "react";
 import { ArrowLeft, Building2, Loader2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { TextField } from "@/components/ui/TextField";
-import { saveMsGraphAccount } from "@/services/db/accounts";
+import { reconnectMailboxOAuth, saveMsGraphAccount } from "@/services/db/accounts";
 import { useAccountStore } from "@/stores/accountStore";
 import { startGraphDeviceCodeSignIn } from "@/services/oauth/oauthFlow";
 import { assertSafeTenant } from "@/services/microsoft/constants";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
 import { reconnectEwsToGraph } from "@/services/microsoft/ewsToGraph";
+import { msgraphListFolders } from "@/services/microsoft/graphCommands";
+import { withAccountSyncPaused } from "@/services/gmail/syncManager";
 
 export interface MicrosoftReconnect {
   id: string;
@@ -79,7 +81,6 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack, reconnectAccou
       }
 
       const credentials = {
-        id: crypto.randomUUID(),
         email: userInfo.email,
         displayName: userInfo.name || null,
         accessToken: tokens.access_token,
@@ -90,21 +91,33 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack, reconnectAccou
         oauthTenant: safeTenant,
         oauthRedirectUri: "",
       };
-      const savedId = reconnectAccount?.provider === "ews"
-        ? await reconnectEwsToGraph(reconnectAccount.id, credentials, () => cancelRef.current)
-        : await saveMsGraphAccount(credentials);
-      const previous = reconnectAccount
-        ? useAccountStore.getState().accounts.find((account) => account.id === savedId)
-        : undefined;
+      if (reconnectAccount?.provider === "ews") {
+        const savedId = await reconnectEwsToGraph(
+          reconnectAccount.id, { ...credentials, id: reconnectAccount.id }, () => cancelRef.current,
+        );
+        useAccountStore.setState((state) => ({
+          accounts: state.accounts.map((account) => account.id === savedId
+            ? { ...account, provider: "msgraph" }
+            : account),
+        }));
+      } else if (reconnectAccount) {
+        await msgraphListFolders(tokens.access_token);
+        await withAccountSyncPaused(reconnectAccount.id, async () => {
+          if (cancelRef.current) throw new Error("Reconnect was cancelled.");
+          await reconnectMailboxOAuth({ ...reconnectAccount, auth_method: "oauth2" }, credentials);
+        });
+      } else {
+        const savedId = await saveMsGraphAccount({ ...credentials, id: crypto.randomUUID() });
+        addAccount({
+          id: savedId,
+          email: userInfo.email,
+          displayName: userInfo.name || null,
+          avatarUrl: null,
+          isActive: true,
+          provider: "msgraph",
+        });
+      }
 
-      addAccount({
-        id: savedId,
-        email: userInfo.email,
-        displayName: userInfo.name || null,
-        avatarUrl: null,
-        isActive: previous?.isActive ?? true,
-        provider: "msgraph",
-      });
       onSuccess();
     } catch (err) {
       if (!cancelRef.current) {
@@ -168,7 +181,7 @@ export function AddMicrosoftAccount({ onClose, onSuccess, onBack, reconnectAccou
 
         <p className="text-xs text-text-tertiary">
           Use organizations for work and school accounts, or common for an application that also supports personal accounts.
-          Sign-in opens in your browser. Enter the code, then sign in with any Microsoft 365 address.
+          Sign-in opens in your browser. Enter the code, then sign in with your Microsoft 365 address.
           The application needs public client flows and delegated Mail.ReadWrite, Mail.Send, User.Read, and offline_access.
           If Microsoft says the app is not allowed to read mail, that application has not been granted the mail permissions.
         </p>

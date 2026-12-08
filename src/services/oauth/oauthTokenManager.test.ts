@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../db/accounts", () => ({
-  updateAccountTokens: vi.fn(),
+  saveMailboxTokenRefresh: vi.fn(),
 }));
 
 vi.mock("./providers", () => ({
@@ -13,7 +13,7 @@ vi.mock("./oauthFlow", () => ({
 }));
 
 import { ensureFreshToken } from "./oauthTokenManager";
-import { updateAccountTokens } from "../db/accounts";
+import { saveMailboxTokenRefresh } from "../db/accounts";
 import { getOAuthProvider } from "./providers";
 import { refreshProviderToken } from "./oauthFlow";
 import { createMockDbAccount } from "@/test/mocks";
@@ -79,9 +79,10 @@ describe("ensureFreshToken", () => {
       "client-id-123",
       undefined,
     );
-    expect(updateAccountTokens).toHaveBeenCalledWith(
-      "acc-1",
+    expect(saveMailboxTokenRefresh).toHaveBeenCalledWith(
+      account,
       "new-token",
+      undefined,
       expect.any(Number),
     );
   });

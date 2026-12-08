@@ -311,6 +311,78 @@ export async function insertImapAccount(account: {
   );
 }
 
+type ReconnectTarget = Pick<DbAccount, "id" | "email" | "provider" | "auth_method">;
+
+export async function reconnectMailboxPassword(account: ReconnectTarget, password: string): Promise<void> {
+  const db = await getDb();
+  const encrypted = await encryptValue(password);
+  const result = await db.execute(
+    `UPDATE accounts SET imap_password = $1, updated_at = unixepoch()
+     WHERE id = $2 AND lower(email) = lower($3) AND provider = 'imap' AND auth_method = $4`,
+    [encrypted, account.id, account.email, account.auth_method],
+  );
+  if (result.rowsAffected !== 1) throw new Error("The mailbox changed during reconnect.");
+}
+
+export async function reconnectMailboxOAuth(
+  account: ReconnectTarget,
+  credentials: {
+    accessToken: string;
+    refreshToken: string;
+    tokenExpiresAt: number;
+    oauthClientId: string | null;
+    oauthClientSecret: string | null;
+    oauthTenant: string | null;
+    oauthRedirectUri: string | null;
+  },
+): Promise<void> {
+  const db = await getDb();
+  const [access, refresh, secret] = await Promise.all([
+    encryptValue(credentials.accessToken),
+    encryptValue(credentials.refreshToken),
+    credentials.oauthClientSecret ? encryptValue(credentials.oauthClientSecret) : null,
+  ]);
+  const result = await db.execute(
+    `UPDATE accounts SET access_token = $1, refresh_token = $2, token_expires_at = $3,
+        oauth_client_id = $4, oauth_client_secret = $5, oauth_tenant = $6,
+        oauth_redirect_uri = $7, updated_at = unixepoch()
+     WHERE id = $8 AND lower(email) = lower($9) AND provider = $10 AND auth_method = $11`,
+    [access, refresh, credentials.tokenExpiresAt, credentials.oauthClientId, secret,
+      credentials.oauthTenant, credentials.oauthRedirectUri, account.id, account.email,
+      account.provider, account.auth_method],
+  );
+  if (result.rowsAffected !== 1) throw new Error("The mailbox changed during reconnect.");
+}
+
+export async function saveMailboxTokenRefresh(
+  account: DbAccount, accessToken: string, refreshToken: string | undefined, expiresAt: number,
+): Promise<void> {
+  const changed = "Mailbox credentials changed during token refresh. Try syncing again.";
+  const stored = await selectFirstBy<Pick<DbAccount, "access_token" | "refresh_token">>(
+    "SELECT access_token, refresh_token FROM accounts WHERE id = $1 AND provider = $2 AND oauth_provider = $3",
+    [account.id, account.provider, account.oauth_provider],
+  );
+  if (!stored) throw new Error(changed);
+  const decrypt = (token: string | null) => token && isEncrypted(token) ? decryptValue(token) : token;
+  const [previousAccess, previousRefresh] = await Promise.all([
+    decrypt(stored.access_token), decrypt(stored.refresh_token),
+  ]);
+  if (previousAccess !== account.access_token || previousRefresh !== account.refresh_token) throw new Error(changed);
+
+  const [access, refresh, db] = await Promise.all([
+    encryptValue(accessToken),
+    refreshToken ? encryptValue(refreshToken) : stored.refresh_token,
+    getDb(),
+  ]);
+  const result = await db.execute(
+    `UPDATE accounts SET access_token = $1, refresh_token = $2, token_expires_at = $3, updated_at = unixepoch()
+     WHERE id = $4 AND provider = $5 AND oauth_provider = $6 AND access_token IS $7 AND refresh_token IS $8`,
+    [access, refresh, expiresAt, account.id, account.provider, account.oauth_provider,
+      stored.access_token, stored.refresh_token],
+  );
+  if (result.rowsAffected !== 1) throw new Error(changed);
+}
+
 export async function insertCalDavAccount(account: {
   id: string;
   email: string;

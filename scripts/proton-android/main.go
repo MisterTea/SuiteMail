@@ -25,6 +25,7 @@ import (
 	"net/http/cookiejar"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,7 @@ type request struct {
 	Directory       string
 	Key             string
 	Email           string
+	ExpectedEmail   string
 	Password        string
 	TOTP            string
 	MailboxPassword string
@@ -201,6 +203,11 @@ func start(directory string, vaultKey []byte) (*engine, error) {
 
 func (e *engine) login(ctx context.Context, r request) (bridge.UserInfo, error) {
 	if info, err := e.QueryUserInfo(r.Email); err == nil && len(info.Addresses) != 0 {
+		if r.ExpectedEmail != "" && !slices.ContainsFunc(info.Addresses, func(email string) bool {
+			return strings.EqualFold(email, r.ExpectedEmail)
+		}) {
+			return bridge.UserInfo{}, fmt.Errorf("sign in to the Proton account for %s", r.ExpectedEmail)
+		}
 		return info, nil
 	}
 	if r.Email == "" || r.Password == "" || r.Email == "crash@bandicoot" {
@@ -230,6 +237,19 @@ func (e *engine) login(ctx context.Context, r request) (bridge.UserInfo, error) 
 		}
 	} else if auth.TwoFA.Enabled != 0 {
 		return bridge.UserInfo{}, errors.New("this build supports authenticator codes for Proton two-factor sign-in")
+	}
+	if r.ExpectedEmail != "" {
+		addresses, err := client.GetAddresses(ctx)
+		if err != nil {
+			return bridge.UserInfo{}, fmt.Errorf("could not verify the Proton mailbox address: %w", err)
+		}
+		if !slices.ContainsFunc(addresses, func(address proton.Address) bool {
+			return strings.EqualFold(address.Email, r.ExpectedEmail) &&
+				address.Status == proton.AddressStatusEnabled &&
+				(address.IsBYOEAddress() || address.Type != proton.AddressTypeExternal)
+		}) {
+			return bridge.UserInfo{}, fmt.Errorf("sign in to the Proton account for %s", r.ExpectedEmail)
+		}
 	}
 	if auth.PasswordMode == proton.TwoPasswordMode {
 		if r.MailboxPassword == "" {
@@ -282,6 +302,9 @@ func dispatch(r request) (any, error) {
 		if len(info.Addresses) == 0 {
 			return nil, errors.New("Proton returned no mail address")
 		}
+		if r.ExpectedEmail != "" {
+			return map[string]string{"email": r.ExpectedEmail}, nil
+		}
 		return map[string]string{"email": info.Addresses[0]}, nil
 	case "connection":
 		select {
@@ -291,11 +314,7 @@ func dispatch(r request) (any, error) {
 		}
 		info, err := e.QueryUserInfo(r.Email)
 		if err != nil || len(info.BridgePass) == 0 {
-			return nil, errors.New("sign in to your Proton account again from Add account")
-		}
-		if info.State == bridge.SignedOut {
-			logProtonInfo("user state=SignedOut, requires re-login")
-			return nil, errors.New("Proton session expired — sign in to your Proton account again from Add account")
+			return nil, errors.New("sign in to your Proton account again from Mailbox settings")
 		}
 		logProtonInfo("connection state=%d imapPort=%d smtpPort=%d", info.State, e.GetIMAPPort(), e.GetSMTPPort())
 		return map[string]any{"password": string(info.BridgePass), "imapPort": e.GetIMAPPort(),

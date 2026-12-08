@@ -8,6 +8,8 @@ import {
   deleteAccount,
   updateAccountTokens,
   updateAccountSyncState,
+  reconnectMailboxOAuth,
+  saveMailboxTokenRefresh,
 } from "./accounts";
 import { createMockGmailAccount, createMockImapAccount } from "@/test/mocks";
 
@@ -84,6 +86,33 @@ describe("accounts", () => {
 
       expect(result!.imap_password).toBeNull();
     });
+  });
+
+  it("rejects reconnect when the original mailbox no longer matches", async () => {
+    const account = createMockGmailAccount({ provider: "msgraph", auth_method: "oauth2" });
+    mockExecute.mockResolvedValueOnce({ rowsAffected: 0 });
+    await expect(reconnectMailboxOAuth(account, {
+      accessToken: "access", refreshToken: "refresh", tokenExpiresAt: 1234,
+      oauthClientId: "client", oauthClientSecret: null, oauthTenant: "organizations", oauthRedirectUri: "",
+    })).rejects.toThrow("The mailbox changed during reconnect.");
+    expect(mockExecute).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("WHERE id = $8 AND lower(email) = lower($9) AND provider = $10 AND auth_method = $11"),
+      ["enc:access", "enc:refresh", 1234, "client", null, "organizations", "", account.id, account.email, "msgraph", "oauth2"],
+    );
+  });
+
+  it("prevents a background refresh from overwriting newly reconnected credentials", async () => {
+    const account = createMockGmailAccount({
+      provider: "msgraph", oauth_provider: "microsoft_graph", access_token: "old-access", refresh_token: "old-refresh",
+    });
+    mockSelectFirstBy.mockResolvedValueOnce({ access_token: "enc:old-access", refresh_token: "enc:old-refresh" });
+    mockExecute.mockResolvedValueOnce({ rowsAffected: 0 });
+    await expect(saveMailboxTokenRefresh(account, "refresh-result", "rotated-refresh", 1234))
+      .rejects.toThrow("Mailbox credentials changed during token refresh.");
+    expect(mockExecute).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("access_token IS $7 AND refresh_token IS $8"),
+      ["enc:refresh-result", "enc:rotated-refresh", 1234, account.id, "msgraph", "microsoft_graph", "enc:old-access", "enc:old-refresh"],
+    );
   });
 
   describe("getAccountByEmail", () => {

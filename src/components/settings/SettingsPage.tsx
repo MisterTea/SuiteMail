@@ -52,6 +52,13 @@ import {
   setMailboxShowFolders,
 } from "@/services/sync/mailboxFolderVisibility";
 import { AddMicrosoftAccount, type MicrosoftReconnect } from "@/components/accounts/AddMicrosoftAccount";
+import { AddAndroidProtonAccount } from "@/components/accounts/AddAndroidProtonAccount";
+import { AddEwsAccount } from "@/components/accounts/AddEwsAccount";
+import { ReconnectImapAccount } from "@/components/accounts/ReconnectImapAccount";
+import { removeProvider } from "@/services/email/providerFactory";
+import { removeCalendarProvider } from "@/services/calendar/providerFactory";
+import { restartAccountIdle } from "@/services/imap/idleManager";
+import { ANDROID_PROTON_HOST } from "@/services/proton/androidProtonBridge";
 import {
   registerComposeShortcut,
   getCurrentShortcut,
@@ -192,6 +199,8 @@ export function SettingsPage() {
   const [clientSecret, setClientSecret] = useState("");
   const [apiSettingsSaved, setApiSettingsSaved] = useState(false);
   const [microsoftReconnect, setMicrosoftReconnect] = useState<MicrosoftReconnect | null>(null);
+  const [protonReconnect, setProtonReconnect] = useState<{ id: string; email: string } | null>(null);
+  const [serverReconnect, setServerReconnect] = useState<DbAccount | null>(null);
   const [blockRemoteImages, setBlockRemoteImages] = useState(true);
   const [startupTelemetry, setStartupTelemetry] = useState<boolean | null>(null);
   const [startupTelemetryError, setStartupTelemetryError] = useState(false);
@@ -393,12 +402,23 @@ export function SettingsPage() {
     async (accountId: string, email: string, provider?: string) => {
       setReauthStatus((prev) => ({ ...prev, [accountId]: "authorizing" }));
       try {
-        if (provider === "msgraph") {
+        if (provider === "imap" || provider === "ews" || provider === "msgraph") {
           const account = await getAccount(accountId);
-          if (!account || account.provider !== "msgraph") throw new Error("This Microsoft mailbox is unavailable.");
-          setMicrosoftReconnect({ id: accountId, email, provider, tenant: account.oauth_tenant, clientId: account.oauth_client_id });
+          if (!account || account.provider !== provider) throw new Error("This mailbox is unavailable.");
+          if (provider === "imap" && android && account.imap_host === ANDROID_PROTON_HOST) {
+            setProtonReconnect({ id: account.id, email: account.email });
+          } else if (provider === "msgraph") {
+            setMicrosoftReconnect({
+              id: account.id, email: account.email, provider, tenant: account.oauth_tenant, clientId: account.oauth_client_id,
+            });
+          } else {
+            setServerReconnect(account);
+          }
           setReauthStatus((prev) => ({ ...prev, [accountId]: "idle" }));
           return;
+        }
+        if (provider && provider !== "gmail_api" && provider !== "gmail") {
+          throw new Error("This mailbox does not support reauthorization.");
         }
         await reauthorizeAccount(accountId, email);
         if (ios) void triggerSync([accountId]);
@@ -414,7 +434,7 @@ export function SettingsPage() {
         }, 3000);
       }
     },
-    [ios],
+    [android, ios],
   );
 
   const handleExportMailbox = useCallback(
@@ -890,7 +910,7 @@ export function SettingsPage() {
                     onReauthorize={handleReauthorizeAccount}
                     onExport={handleExportMailbox}
                     onRemove={handleRemoveAccount}
-                    onReconnectEws={(id, email) => setMicrosoftReconnect({ id, email, provider: "ews" })}
+                    onMigrateEws={(id, email) => setMicrosoftReconnect({ id, email, provider: "ews" })}
                   />
                   {microsoftReconnect && (
                     <AddMicrosoftAccount
@@ -898,8 +918,47 @@ export function SettingsPage() {
                       onClose={() => setMicrosoftReconnect(null)}
                       onBack={() => setMicrosoftReconnect(null)}
                       onSuccess={() => {
+                        removeProvider(microsoftReconnect.id);
+                        if (microsoftReconnect.provider === "ews") removeCalendarProvider(microsoftReconnect.id);
                         void triggerSync([microsoftReconnect.id]);
                         setMicrosoftReconnect(null);
+                      }}
+                    />
+                  )}
+                  {protonReconnect && (
+                    <AddAndroidProtonAccount
+                      reconnectEmail={protonReconnect.email}
+                      onClose={() => setProtonReconnect(null)}
+                      onBack={() => setProtonReconnect(null)}
+                      onSuccess={() => {
+                        removeProvider(protonReconnect.id);
+                        restartAccountIdle(protonReconnect.id);
+                        void triggerSync([protonReconnect.id]);
+                        setProtonReconnect(null);
+                      }}
+                    />
+                  )}
+                  {serverReconnect?.provider === "ews" && (
+                    <AddEwsAccount
+                      reconnectAccount={serverReconnect}
+                      onClose={() => setServerReconnect(null)}
+                      onBack={() => setServerReconnect(null)}
+                      onSuccess={() => {
+                        removeProvider(serverReconnect.id);
+                        void triggerSync([serverReconnect.id]);
+                        setServerReconnect(null);
+                      }}
+                    />
+                  )}
+                  {serverReconnect?.provider === "imap" && (
+                    <ReconnectImapAccount
+                      account={serverReconnect}
+                      onClose={() => setServerReconnect(null)}
+                      onSuccess={() => {
+                        removeProvider(serverReconnect.id);
+                        restartAccountIdle(serverReconnect.id);
+                        void triggerSync([serverReconnect.id]);
+                        setServerReconnect(null);
                       }}
                     />
                   )}
@@ -1370,7 +1429,7 @@ function MailboxGeneralSettings({
   reauthStatus,
   exportStatus,
   onReauthorize,
-  onReconnectEws,
+  onMigrateEws,
   onExport,
   onRemove,
 }: {
@@ -1382,7 +1441,7 @@ function MailboxGeneralSettings({
   reauthStatus: Record<string, "idle" | "authorizing" | "done" | "error">;
   exportStatus: Record<string, "idle" | "exporting" | "done" | "error">;
   onReauthorize: (accountId: string, email: string, provider?: string) => void;
-  onReconnectEws: (accountId: string, email: string) => void;
+  onMigrateEws: (accountId: string, email: string) => void;
   onExport: (accountId: string, email: string) => void;
   onRemove: (accountId: string) => void;
 }) {
@@ -1418,14 +1477,14 @@ function MailboxGeneralSettings({
               variant="secondary"
               size="md"
               type="button"
-              onClick={() => onReconnectEws(account.id, account.email)}
+              onClick={() => onMigrateEws(account.id, account.email)}
               className="bg-bg-tertiary text-text-primary border border-border-primary"
             >
               Reconnect with Microsoft Graph
             </Button>
           )}
-          {(account.provider === "msgraph" || account.provider === "gmail_api" ||
-            (!ios && account.provider !== "ews")) && (
+          {(account.provider === "msgraph" || account.provider === "imap" || account.provider === "gmail_api" ||
+            account.provider === "gmail" || (!ios && account.provider === "ews") || !account.provider) && (
             <Button
               variant="secondary"
               size="md"
@@ -1437,7 +1496,8 @@ function MailboxGeneralSettings({
               {reauthStatus[account.id] === "authorizing" && "Waiting..."}
               {reauthStatus[account.id] === "done" && "Done!"}
               {reauthStatus[account.id] === "error" && "Failed"}
-              {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && (ios ? "Reconnect" : "Re-Authorize")}
+              {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") &&
+                (account.provider === "ews" ? "Reconnect with EWS" : ios ? "Reconnect" : "Re-Authorize")}
             </Button>
           )}
           {!android && !ios && (

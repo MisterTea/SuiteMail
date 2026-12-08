@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { ArrowLeft, Mail, Loader2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { TextField } from "@/components/ui/TextField";
-import { saveEwsAccount } from "@/services/db/accounts";
+import { reconnectMailboxOAuth, saveEwsAccount, type DbAccount } from "@/services/db/accounts";
+import { withAccountSyncPaused } from "@/services/gmail/syncManager";
 import { useAccountStore } from "@/stores/accountStore";
 import { startProviderOAuthFlow } from "@/services/oauth/oauthFlow";
 import { microsoftEwsProvider } from "@/services/oauth/providers";
@@ -14,12 +15,15 @@ interface AddEwsAccountProps {
   onClose: () => void;
   onSuccess: () => void;
   onBack: () => void;
+  reconnectAccount?: DbAccount;
 }
 
-export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps) {
+export function AddEwsAccount({ onClose, onSuccess, onBack, reconnectAccount }: AddEwsAccountProps) {
   const addAccount = useAccountStore((s) => s.addAccount);
-  const [tenant, setTenant] = useState("");
-  const [clientId, setClientId] = useState(() => import.meta.env.EWS_OAUTH_CLIENT_ID?.trim() || EWS_DEFAULT_CLIENT_ID);
+  const [tenant, setTenant] = useState(reconnectAccount?.oauth_tenant ?? "");
+  const [clientId, setClientId] = useState(() =>
+    reconnectAccount?.oauth_client_id || import.meta.env.EWS_OAUTH_CLIENT_ID?.trim() || EWS_DEFAULT_CLIENT_ID,
+  );
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef(false);
@@ -42,10 +46,13 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
     cancelRef.current = false;
     setSigningIn(true);
     try {
-      const { tokens, userInfo } = await startProviderOAuthFlow(
-        microsoftEwsProvider(safeTenant),
-        trimmedClientId,
-      );
+      const redirectUri = reconnectAccount?.oauth_redirect_uri || EWS_NATIVE_REDIRECT;
+      const provider = microsoftEwsProvider(safeTenant);
+      const { tokens, userInfo } = reconnectAccount
+        ? await startProviderOAuthFlow(provider, trimmedClientId, undefined, {
+          loginHint: reconnectAccount.email, redirectUri,
+        })
+        : await startProviderOAuthFlow(provider, trimmedClientId);
       if (cancelRef.current) throw new Error("Sign-in was cancelled.");
       if (!tokens.refresh_token) {
         throw new Error(
@@ -55,11 +62,13 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
       if (!userInfo.email) {
         throw new Error("Microsoft did not return a mailbox address.");
       }
-      await ewsPing(tokens.access_token, userInfo.email);
+      if (reconnectAccount && userInfo.email.trim().toLowerCase() !== reconnectAccount.email.trim().toLowerCase()) {
+        throw new Error("Sign in with the same Microsoft mailbox to reconnect it.");
+      }
+      await ewsPing(tokens.access_token, reconnectAccount?.email ?? userInfo.email);
       if (cancelRef.current) throw new Error("Sign-in was cancelled.");
 
-      const savedId = await saveEwsAccount({
-        id: crypto.randomUUID(),
+      const credentials = {
         email: userInfo.email,
         displayName: userInfo.name || null,
         accessToken: tokens.access_token,
@@ -68,17 +77,25 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
         oauthClientId: trimmedClientId,
         oauthClientSecret: null,
         oauthTenant: safeTenant,
-        oauthRedirectUri: EWS_NATIVE_REDIRECT,
-      });
+        oauthRedirectUri: redirectUri,
+      };
 
-      addAccount({
-        id: savedId,
-        email: userInfo.email,
-        displayName: userInfo.name || null,
-        avatarUrl: null,
-        isActive: true,
-        provider: "ews",
-      });
+      if (reconnectAccount) {
+        await withAccountSyncPaused(reconnectAccount.id, async () => {
+          if (cancelRef.current) throw new Error("Reconnect was cancelled.");
+          await reconnectMailboxOAuth(reconnectAccount, credentials);
+        });
+      } else {
+        const savedId = await saveEwsAccount({ ...credentials, id: crypto.randomUUID() });
+        addAccount({
+          id: savedId,
+          email: userInfo.email,
+          displayName: userInfo.name || null,
+          avatarUrl: null,
+          isActive: true,
+          provider: "ews",
+        });
+      }
       onSuccess();
     } catch (err) {
       if (!cancelRef.current) {
@@ -95,7 +112,7 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
         cancelRef.current = true;
         onClose();
       }}
-      title="Microsoft Office 365 Legacy (EWS)"
+      title={reconnectAccount ? "Reconnect Exchange Web Services" : "Microsoft Office 365 Legacy (EWS)"}
       width="w-full max-w-md"
     >
       <div className="p-4 space-y-4">
@@ -106,7 +123,9 @@ export function AddEwsAccount({ onClose, onSuccess, onBack }: AddEwsAccountProps
           <div>
             <h3 className="text-sm font-medium text-text-primary">Exchange Web Services</h3>
             <p className="text-xs text-text-tertiary">
-              Sign in with a work or school mailbox. Use the prefilled application ID or enter your organization's application ID.
+              {reconnectAccount
+                ? `Sign in as ${reconnectAccount.email} to reconnect this Exchange mailbox.`
+                : "Sign in with a work or school mailbox. Use the prefilled application ID or enter your organization's application ID."}
             </p>
           </div>
         </div>

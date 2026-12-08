@@ -603,7 +603,8 @@ public class BackgroundMailWorker extends Worker {
         if (accessToken != null && !accessToken.isEmpty() && expiresAt - nowSec > 300L) {
             return accessToken;
         }
-        String refreshToken = decryptWithKey(AppDatabase.string(account, "refresh_token"), deviceKey);
+        String rawRefresh = AppDatabase.string(account, "refresh_token");
+        String refreshToken = decryptWithKey(rawRefresh, deviceKey);
         String clientId = AppDatabase.string(account, "oauth_client_id");
         String clientSecret = decryptWithKey(AppDatabase.string(account, "oauth_client_secret"), deviceKey);
         String tenant = AppDatabase.string(account, "oauth_tenant");
@@ -655,18 +656,14 @@ public class BackgroundMailWorker extends Worker {
             return newAccess;
         }
         String storedAccess = deviceKey != null ? encryptWithKey(newAccess, deviceKey) : newAccess;
-        if (!newRefresh.isEmpty()) {
-            String storedRefresh = deviceKey != null ? encryptWithKey(newRefresh, deviceKey) : newRefresh;
-            AppDatabase.transaction(context, new Object[]{
-                "UPDATE accounts SET access_token=$1, refresh_token=$2, token_expires_at=$3, updated_at=$4 WHERE id=$5",
-                storedAccess, storedRefresh, newExpiresAt, nowSec, accountId
-            });
-        } else {
-            AppDatabase.transaction(context, new Object[]{
-                "UPDATE accounts SET access_token=$1, token_expires_at=$2, updated_at=$3 WHERE id=$4",
-                storedAccess, newExpiresAt, nowSec, accountId
-            });
-        }
+        String storedRefresh = newRefresh.isEmpty() ? rawRefresh
+            : deviceKey != null ? encryptWithKey(newRefresh, deviceKey) : newRefresh;
+        JSONArray affected = AppDatabase.transaction(context, new Object[]{
+            "UPDATE accounts SET access_token=$1, refresh_token=$2, token_expires_at=$3, updated_at=$4 "
+                + "WHERE id=$5 AND oauth_provider=$6 AND access_token IS $7 AND refresh_token IS $8",
+            storedAccess, storedRefresh, newExpiresAt, nowSec, accountId, oauthProvider, rawAccess, rawRefresh
+        });
+        if (affected.optInt(0) != 1) throw new IOException("Mailbox credentials changed during token refresh");
         return newAccess;
     }
 

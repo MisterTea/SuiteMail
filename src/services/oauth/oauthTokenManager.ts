@@ -1,5 +1,5 @@
 import type { DbAccount } from "../db/accounts";
-import { updateAccountAllTokens, updateAccountTokens } from "../db/accounts";
+import { saveMailboxTokenRefresh } from "../db/accounts";
 import { getOAuthProvider, microsoftEwsProvider, microsoftGraphProvider } from "./providers";
 import { refreshProviderToken } from "./oauthFlow";
 
@@ -11,7 +11,7 @@ const REFRESH_BUFFER_MS = 5 * 60 * 1000;
  * If the token is within 5 minutes of expiry, refresh it and update the DB.
  * Returns the current (or refreshed) access token.
  *
- * Only applies to IMAP accounts with auth_method "oauth2".
+ * Applies to OAuth IMAP, EWS and Graph mailboxes.
  * For Gmail API accounts, token refresh is handled by GmailClient.
  */
 export async function ensureFreshToken(account: DbAccount): Promise<string> {
@@ -59,17 +59,8 @@ export async function ensureFreshToken(account: DbAccount): Promise<string> {
 
   const newExpiresAt = Math.floor(Date.now() / 1000) + tokens.expires_in;
 
-  if (tokens.refresh_token) {
-    await updateAccountAllTokens(
-      account.id,
-      tokens.access_token,
-      tokens.refresh_token,
-      newExpiresAt,
-    );
-    account.refresh_token = tokens.refresh_token;
-  } else {
-    await updateAccountTokens(account.id, tokens.access_token, newExpiresAt);
-  }
+  await saveMailboxTokenRefresh(account, tokens.access_token, tokens.refresh_token, newExpiresAt);
+  if (tokens.refresh_token) account.refresh_token = tokens.refresh_token;
 
   // Update the in-memory account object so callers get the fresh token
   account.access_token = tokens.access_token;

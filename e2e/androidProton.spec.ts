@@ -54,6 +54,41 @@ test("Android Proton signs in and delivers mail locally", async ({ page }) => {
     await window.supermail!.invoke!("imap_list_folders", { config });
   })).rejects.toThrow("sign in to your Proton account again");
 
+  await expect(page.evaluate(() => window.supermail!.invoke!("proton_login", {
+    email: "recipient", expectedEmail: "sender@proton.local", password: "fixture-password",
+  }))).rejects.toThrow("sign in to the Proton account for sender@proton.local");
+  await expect(page.evaluate(async () => {
+    const config = { host: "supermail-proton-android", username: "recipient@proton.local" };
+    await window.supermail!.invoke!("imap_list_folders", { config });
+  })).rejects.toThrow("sign in to your Proton account again");
+  const senderId = await page.evaluate(async () => {
+    const native = window.supermail!;
+    const [sender] = await native.db!.select("SELECT id FROM accounts WHERE email = 'sender@proton.local'") as { id: string }[];
+    await native.invoke!("proton_remove", { email: "sender@proton.local" });
+    return sender.id;
+  });
+
+  await page.getByRole("button", { name: "Open folders menu" }).click();
+  await page.getByRole("button", { name: "Mailbox settings" }).click();
+  await page.getByRole("button", { name: "Re-Authorize" }).click();
+  const reconnect = page.getByRole("dialog", { name: "Reconnect Proton Mail" });
+  await expect(reconnect.getByLabel("Proton email or username")).toHaveValue("sender@proton.local");
+  await reconnect.getByLabel("Proton email or username").fill("sender");
+  await reconnect.getByLabel("Proton password").fill("fixture-password");
+  await reconnect.getByRole("button", { name: "Reconnect Proton Mail" }).click();
+  await expect(reconnect).toBeHidden({ timeout: 60_000 });
+  const reconnected = await page.evaluate(async () => {
+    const native = window.supermail!;
+    const rows = await native.db!.select("SELECT id FROM accounts");
+    const folders = await native.invoke!("imap_list_folders", {
+      config: { host: "supermail-proton-android", username: "sender@proton.local" },
+    });
+    return { rows, folders };
+  });
+  expect(reconnected.rows).toEqual([{ id: senderId }]);
+  expect(reconnected.folders).toEqual(expect.arrayContaining([expect.objectContaining({ path: "INBOX" })]));
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+
   // Bridge closes new connections at 400 opens per minute. Exercise a burst
   // larger than that limit through the same native IMAP client as mail sync.
   await page.evaluate(async () => {

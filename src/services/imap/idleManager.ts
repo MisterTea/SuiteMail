@@ -16,7 +16,7 @@ interface IdleStatus {
 
 const activeSessions = new Map<string, IdleSession>();
 
-export function startAccountIdle(account: DbAccount): IdleSession {
+export function startAccountIdle(account: Pick<DbAccount, "id">): IdleSession {
   stopAccountIdle(account.id);
   let id: string | undefined;
   let stopped = false;
@@ -75,6 +75,10 @@ export function startAccountIdle(account: DbAccount): IdleSession {
 
 export function stopAccountIdle(accountId: string): void {
   activeSessions.get(accountId)?.stop();
+}
+
+export function restartAccountIdle(accountId: string): void {
+  if (activeSessions.has(accountId)) startAccountIdle({ id: accountId });
 }
 
 export function startAllIdle(accounts: DbAccount[]): void {
