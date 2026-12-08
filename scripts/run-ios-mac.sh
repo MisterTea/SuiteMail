@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Build the iOS app and run it on an Apple Silicon Mac as "Designed for iPad".
+# Build the iOS app and run it on an Apple Silicon Mac as "Designed for iPad"
+# (default) or "Designed for iPhone".
 # For testing iOS code only; Mac users should use the Electron desktop app.
 #
-#   npm run run:ios-mac      (or: bash scripts/run-ios-mac.sh)
+#   npm run run:ios-mac      (or: bash scripts/run-ios-mac.sh [ipad])
+#   npm run run:iphone-mac   (or: bash scripts/run-ios-mac.sh iphone)
 #
 # From Xcode instead: open ios/App/App.xcodeproj, pick the App scheme and the
 # "My Mac (Designed for iPad)" destination, and press Run.
@@ -25,12 +27,33 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+MODE="${1:-ipad}"
+case "$MODE" in
+  ipad)
+    VARIANT="Designed for iPad"
+    WRAPPER_NAME="SuiteMail-iOS.app"
+    EXTRA_BUILD_ARGS=()
+    ;;
+  iphone)
+    VARIANT="Designed for iPhone"
+    WRAPPER_NAME="SuiteMail-iPhone.app"
+    # The App target defaults to TARGETED_DEVICE_FAMILY="1,2" (universal), which
+    # macOS runs in iPad mode. Override to iPhone-only (1) so macOS launches it
+    # as "Designed for iPhone".
+    EXTRA_BUILD_ARGS=(TARGETED_DEVICE_FAMILY=1)
+    ;;
+  *)
+    echo "Usage: $0 [ipad|iphone]" >&2
+    exit 2
+    ;;
+esac
+
 DERIVED="${DERIVED_DATA_PATH:-$PWD/ios/DerivedData}"
-DEST="${IOS_MAC_DESTINATION:-platform=macOS,arch=arm64,variant=Designed for iPad}"
+DEST="${IOS_MAC_DESTINATION:-platform=macOS,arch=arm64,variant=$VARIANT}"
 
 CORE="ios/App/Native/SuiteMailCore.xcframework/ios-arm64/libsupermail_ios.a"
 if [[ ! -f "$CORE" ]]; then
-  echo "Missing $CORE. Run 'npm run build:ios' first (Designed for iPad uses the device slice)." >&2
+  echo "Missing $CORE. Run 'npm run build:ios' first ($VARIANT uses the device slice)." >&2
   exit 1
 fi
 
@@ -41,6 +64,7 @@ xcodebuild \
   -configuration Debug \
   -derivedDataPath "$DERIVED" \
   -allowProvisioningUpdates \
+  ${EXTRA_BUILD_ARGS[@]+"${EXTRA_BUILD_ARGS[@]}"} \
   build || {
     echo "Build or signing failed. Check Xcode > Settings > Accounts is signed in and" >&2
     echo "DEVELOPMENT_TEAM is set in ios/Signing.local.xcconfig." >&2
@@ -59,7 +83,7 @@ pkill -f '/Wrapper/App.app/App' 2>/dev/null || true
 sleep 1
 WRAP_DIR="$DERIVED/Build/Products/MacWrapper"
 rm -rf "$WRAP_DIR" 2>/dev/null || WRAP_DIR="$WRAP_DIR-$(date +%s)"
-WRAPPER="$WRAP_DIR/SuiteMail-iOS.app"
+WRAPPER="$WRAP_DIR/$WRAPPER_NAME"
 mkdir -p "$WRAPPER/Wrapper"
 ditto "$APP" "$WRAPPER/Wrapper/App.app"   # must be a copy, not a symlink
 ln -s Wrapper/App.app "$WRAPPER/WrappedBundle"

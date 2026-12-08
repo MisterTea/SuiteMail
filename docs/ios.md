@@ -31,13 +31,14 @@ Build with Xcode 27 or later to use on-device AI on compatible devices running i
 
 ## Run on an Apple silicon Mac (testing only)
 
-Run the iOS app on your Mac as "Designed for iPad" to exercise iOS code without a phone. Mac users should use the Electron desktop app. Sign in under Xcode > Settings > Accounts, set `DEVELOPMENT_TEAM` in `ios/Signing.local.xcconfig`, run `npm run build:ios`, then:
+Run the iOS app on your Mac as "Designed for iPad" or "Designed for iPhone" to exercise iOS code without a phone. Mac users should use the Electron desktop app. Sign in under Xcode > Settings > Accounts, set `DEVELOPMENT_TEAM` in `ios/Signing.local.xcconfig`, run `npm run build:ios`, then:
 
 ```sh
-npm run run:ios-mac
+npm run run:ios-mac      # Designed for iPad
+npm run run:iphone-mac   # Designed for iPhone
 ```
 
-The script builds for `My Mac (Designed for iPad)`, wraps the signed app in the layout macOS needs, and opens it. Opening the raw `Debug-iphoneos/App.app` fails with "incorrect executable format". Quit the Electron desktop app before launching the wrapper because both use `com.suitemail.app`. To build in Xcode, choose the **App** scheme and the **My Mac (Designed for iPad)** destination.
+The script builds for `My Mac (Designed for iPad)` or `My Mac (Designed for iPhone)` (overriding `TARGETED_DEVICE_FAMILY=1` for iPhone), wraps the signed app in the layout macOS needs, and opens it. Opening the raw `Debug-iphoneos/App.app` fails with "incorrect executable format". Quit the Electron desktop app before launching the wrapper because both use `com.suitemail.app`. To build in Xcode, choose the **App** scheme and the **My Mac (Designed for iPad)** destination.
 
 ## Configure Google and signing
 
