@@ -167,7 +167,7 @@ act push -W .github/workflows/ci.yml \
 ```
 
 The Wayland containers bootstrap Node before JavaScript actions run; the
-`setup-node` action then selects Node 24 for the tests. On Windows, use a
+`setup-node` action then installs the Node version from `.nvmrc`. On Windows, use a
 standalone clone for `act`: a linked worktree's `.git` file references a host
 path that is unavailable inside the Linux container.
 

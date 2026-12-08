@@ -2,11 +2,11 @@
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) (v22.12+)
+- [Node.js](https://nodejs.org/) (v24+, pinned in `.nvmrc`)
 - [Rust](https://www.rust-lang.org/tools/install) (latest stable)
 
 For Linux dependencies, installation, desktop behavior and package/upgrade tests,
-see [Linux desktop support](linux.md). CI and release builds use Node.js 24.
+see [Linux desktop support](linux.md). CI and release builds install the version in `.nvmrc`.
 
 ## Commands
 
