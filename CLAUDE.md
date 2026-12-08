@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+Node.js 24 or newer is required (`.nvmrc`). Vitest imports `node:sqlite`, which Node 22 does not list as a builtin.
+
 ```bash
 # Desktop Development — starts Electron desktop app with Vite HMR (port 1420)
 npm run dev:desktop

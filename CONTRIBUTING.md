@@ -6,7 +6,7 @@ Thank you for your interest in contributing to SuiteMail! This guide will help y
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) v22.12+
+- [Node.js](https://nodejs.org/) v24+ (see `.nvmrc`)
 - [Rust](https://www.rust-lang.org/tools/install)
 
 ### Setup

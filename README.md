@@ -74,7 +74,7 @@ Grab the latest release for your platform from **[GitHub Releases](https://githu
 
 ## Building from Source
 
-**Prerequisites:** [Node.js](https://nodejs.org/) v22.12+ and [Rust](https://www.rust-lang.org/tools/install)
+**Prerequisites:** [Node.js](https://nodejs.org/) v24+ (see `.nvmrc`) and [Rust](https://www.rust-lang.org/tools/install)
 
 ```bash
 git clone https://github.com/MisterTea/SuiteMail.git
