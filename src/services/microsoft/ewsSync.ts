@@ -5,6 +5,9 @@ import { ewsListFolders, ewsSyncPage, isEwsSyncReset } from "./ewsCommands";
 import { storeGraphPage } from "./graphSync";
 import { mapGraphFolder, receivedAfterIso } from "./graphModel";
 import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
+import { isSettingsFolder, isSidecarFolder } from "../imap/folderMapper";
+import { syncSettingsForAccount } from "../imap/settingsSidecarSync";
+import { syncExchangeSidecarMetadata } from "../imap/metadataSidecarSync";
 
 async function freshAccount(accountId: string): Promise<{ token: string; email: string }> {
   const account = await getAccount(accountId);
@@ -15,8 +18,22 @@ async function freshAccount(accountId: string): Promise<{ token: string; email: 
 export async function syncEwsFolders(accountId: string): Promise<Map<string, string>> {
   const { token, email } = await freshAccount(accountId);
   const folders = await ewsListFolders(token, email);
+  const byId = new Map(folders.map((f) => [f.id, f]));
   const folderLabelById = new Map<string, string>();
   for (const folder of folders) {
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    let cur: typeof folder | undefined = folder;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      parts.unshift(cur.displayName);
+      cur = cur.parentFolderId ? byId.get(cur.parentFolderId) : undefined;
+    }
+    const fullPath = parts.join("/");
+    if (isSettingsFolder(folder.displayName) || isSettingsFolder(fullPath) ||
+        isSidecarFolder(folder.displayName) || isSidecarFolder(fullPath)) {
+      continue;
+    }
     const mapped = mapGraphFolder(folder);
     folderLabelById.set(folder.id, mapped.labelId);
     if (mapped.labelId === "UNREAD" || mapped.labelId === "STARRED") continue;
@@ -88,6 +105,15 @@ export async function syncEwsAccount(
   if (!account) throw new Error("Account not found");
   const syncPeriod = daysBack ?? await getMailboxSyncPeriod(accountId);
   onProgress?.("folders", 0, 0);
+
+  // Always sync .settings/* (all time) and .metadata (retention window) before other messages.
+  await syncSettingsForAccount(accountId).catch((err) => {
+    console.warn("[ewsSync] Could not refresh Exchange .settings sidecars:", err);
+  });
+  await syncExchangeSidecarMetadata(accountId, syncPeriod).catch((err) => {
+    console.warn("[ewsSync] Could not refresh Exchange .metadata sidecar:", err);
+  });
+
   const receivedAfter = receivedAfterIso(syncPeriod);
   const run = (checkpoint: string | null) => followPages(
     accountId,

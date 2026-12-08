@@ -516,6 +516,36 @@ export class GmailClient {
     return this.request("/labels");
   }
 
+  async listMessages(params: {
+    labelIds?: string[];
+    maxResults?: number;
+    pageToken?: string;
+    q?: string;
+  } = {}): Promise<{ messages?: { id: string; threadId: string }[]; nextPageToken?: string; resultSizeEstimate?: number }> {
+    const searchParams = new URLSearchParams();
+    if (params.labelIds) searchParams.set("labelIds", params.labelIds.join(","));
+    if (params.maxResults) searchParams.set("maxResults", String(params.maxResults));
+    if (params.pageToken) searchParams.set("pageToken", params.pageToken);
+    if (params.q) searchParams.set("q", params.q);
+    const qs = searchParams.toString();
+    return this.request(`/messages${qs ? `?${qs}` : ""}`);
+  }
+
+  async insertMessage(raw: string, labelIds: string[] = []): Promise<GmailMessage> {
+    const body: Record<string, unknown> = { raw };
+    if (labelIds.length > 0) body.labelIds = labelIds;
+    return this.request("/messages", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async trashMessage(messageId: string): Promise<GmailMessage> {
+    return this.request(`/messages/${messageId}/trash`, {
+      method: "POST",
+    });
+  }
+
   async listThreads(params: {
     labelIds?: string[];
     maxResults?: number;
@@ -572,11 +602,15 @@ export class GmailClient {
   /**
    * Create a new user label.
    */
-  async createLabel(name: string, color?: { textColor: string; backgroundColor: string }): Promise<GmailLabel> {
+  async createLabel(
+    name: string,
+    color?: { textColor: string; backgroundColor: string },
+    options?: { hidden?: boolean },
+  ): Promise<GmailLabel> {
     const body: Record<string, unknown> = {
       name,
-      labelListVisibility: "labelShow",
-      messageListVisibility: "show",
+      labelListVisibility: options?.hidden ? "labelHide" : "labelShow",
+      messageListVisibility: options?.hidden ? "hide" : "show",
     };
     if (color) body.color = color;
     return this.request("/labels", {
@@ -707,6 +741,7 @@ export interface GmailMessage {
   snippet: string;
   historyId: string;
   internalDate: string;
+  raw?: string;
   payload: GmailMessagePart;
   sizeEstimate: number;
 }

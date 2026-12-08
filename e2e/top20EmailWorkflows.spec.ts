@@ -541,8 +541,7 @@ test.describe("Top 20 Email Workflows", () => {
     await expect(page.locator("span:has-text('marketing@workplace.org')").first()).toBeVisible();
 
     // Discard draft cleanly
-    if (process.env.SUITEMAIL_ANDROID === "1") await page.locator(".slide-up-panel").getByRole("button",{name:"More",exact:true}).tap();
-    const discardBtn = page.locator('button:has-text("Discard")').first();
+    const discardBtn = page.locator(".slide-up-panel").getByRole("button", { name: "Discard draft", exact: true }).first();
     await discardBtn.tap();
     const confirmDiscard = page.getByRole("dialog",{name:"Discard this draft?",exact:true});
     if (await confirmDiscard.isVisible()) await confirmDiscard.getByRole("button",{name:"Discard draft",exact:true}).tap();

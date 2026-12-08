@@ -36,6 +36,28 @@ import {
 import { getAccount, getAllAccounts, type DbAccount } from "../db/accounts";
 import { buildImapConfig } from "./imapConfigBuilder";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
+import { getGmailClient } from "../gmail/tokenManager";
+import type { GmailClient, GmailLabel } from "../gmail/client";
+import { parseGmailMessage } from "../gmail/messageParser";
+import {
+  msgraphCreateDraftMime,
+  msgraphCreateFolder,
+  msgraphDeleteMessage,
+  msgraphGetRaw,
+  msgraphListFolderMessages,
+  msgraphListFolders,
+  msgraphMoveMessage,
+} from "../microsoft/graphCommands";
+import {
+  ewsCreateDraftMime,
+  ewsCreateFolder,
+  ewsDeleteMessage,
+  ewsGetRaw,
+  ewsListFolderMessages,
+  ewsListFolders,
+  ewsMoveMessage,
+} from "../microsoft/ewsCommands";
+import type { GraphFolderDto } from "../microsoft/graphModel";
 import { getDb, withTransaction } from "../db/connection";
 import { isDeviceSetting, syncableSettings } from "./deviceSettings";
 import { addMailRuleChangeListener, withMailRuleWriteLock } from "../db/mailRuleChanges";
@@ -102,6 +124,362 @@ interface ImageAllowlistPayload {
 }
 
 type SettingsType = "general" | "filters" | "rules" | "image-allowlist";
+
+interface SettingsMessage {
+  id: string;
+  subject: string | null;
+  bodyText: string | null;
+  bodyHtml: string | null;
+  readRaw?: () => Promise<string>;
+  readAttachment?: () => Promise<string | null>;
+}
+
+interface SettingsTransport {
+  findFolder(matches: (name: string) => boolean): Promise<string | null>;
+  ensureFolder(type: SettingsType): Promise<string>;
+  fetchAllMessages(folderId: string): Promise<SettingsMessage[]>;
+  fetchLatestMessage(folderId: string): Promise<{ latest: SettingsMessage; oldIds: string[] } | null>;
+  replaceMessages(folderId: string, base64Url: string, replacedIds?: string[]): Promise<void>;
+  deleteMessages(folderId: string, ids: string[]): Promise<void>;
+  recordGeneralSynced?(accountId: string, folderId: string, latestId: string): Promise<void>;
+}
+
+function decodeBase64Url(input: string): string {
+  const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function createImapSettingsTransport(config: ImapConfig): SettingsTransport {
+  const toSettingsMessage = (folder: string, msg: ImapMessage): SettingsMessage => ({
+    id: String(msg.uid),
+    subject: msg.subject ?? null,
+    bodyText: msg.body_text ?? null,
+    bodyHtml: msg.body_html ?? null,
+    readRaw: () => imapFetchRawMessage(config, folder, msg.uid),
+    readAttachment: async () => {
+      if (!msg.attachments || msg.attachments.length === 0) return null;
+      const b64 = await imapFetchAttachment(config, folder, msg.uid, msg.attachments[0]!.part_id);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    },
+  });
+
+  return {
+    async findFolder(matches) {
+      const folders = await imapListFolders(config);
+      const folder = folders.find((f) => matches(f.path) || matches(f.name));
+      return folder ? (folder.raw_path || folder.path) : null;
+    },
+    ensureFolder: (type) => ensureSettingsFolder(config, type),
+    async fetchAllMessages(folder) {
+      // Another device can replace the snapshot between SEARCH and FETCH.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const uids = (await imapSearchAllUids(config, folder)).sort((a, b) => a - b);
+        if (uids.length === 0) return [];
+        const result = await imapFetchMessages(config, folder, uids);
+        const byUid = new Map(result.messages.map((message) => [message.uid, message]));
+        if (uids.every((uid) => byUid.has(uid))) {
+          return uids.map((uid) => toSettingsMessage(folder, byUid.get(uid)!));
+        }
+      }
+      throw new Error("IMAP rules changed during download");
+    },
+    async fetchLatestMessage(folder) {
+      const uids = await imapSearchAllUids(config, folder);
+      if (uids.length === 0) return null;
+      const latestUid = Math.max(...uids);
+      const fetchResult = await imapFetchMessages(config, folder, [latestUid]);
+      const msg = fetchResult.messages[0];
+      if (!msg) throw new Error("IMAP general settings changed during download");
+      return {
+        latest: toSettingsMessage(folder, msg),
+        oldIds: uids.filter((u) => u !== latestUid).map(String),
+      };
+    },
+    async replaceMessages(folder, base64Url, replacedIds) {
+      let existingUids: number[];
+      if (replacedIds !== undefined) {
+        existingUids = replacedIds.map(Number);
+      } else {
+        existingUids = [];
+        try {
+          existingUids = await imapSearchAllUids(config, folder);
+        } catch (err) {
+          console.warn(`[settingsSidecarSync] Error searching UIDs in ${folder}:`, err);
+        }
+      }
+      await imapAppendMessage(config, folder, base64Url, "(\\Seen)");
+      if (existingUids.length > 0) {
+        try {
+          await imapDeleteMessages(config, folder, existingUids);
+        } catch (err) {
+          console.warn(`[settingsSidecarSync] Error deleting replaced settings UIDs in ${folder}:`, err);
+        }
+      }
+    },
+    async deleteMessages(folder, ids) {
+      if (ids.length === 0) return;
+      await imapDeleteMessages(config, folder, ids.map(Number));
+    },
+    async recordGeneralSynced(accountId, folderPath, latestId) {
+      const status = await imapGetFolderStatus(config, folderPath);
+      await upsertFolderSyncState({
+        account_id: accountId,
+        folder_path: folderPath,
+        uidvalidity: status.uidvalidity,
+        last_uid: Number(latestId),
+        modseq: status.highest_modseq,
+        last_sync_at: Date.now(),
+      });
+    },
+  };
+}
+
+function createGmailSettingsTransport(client: GmailClient): SettingsTransport {
+  let cachedLabels: GmailLabel[] | null = null;
+  const loadLabels = async (): Promise<GmailLabel[]> => {
+    if (!cachedLabels) {
+      cachedLabels = (await client.listLabels()).labels ?? [];
+    }
+    return cachedLabels;
+  };
+
+  const listAllMessageIds = async (labelId: string): Promise<string[]> => {
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    // Always query all messages in the .settings/* label with no date/retention filter.
+    do {
+      const res = await client.listMessages({ labelIds: [labelId], maxResults: 500, pageToken });
+      for (const stub of res.messages ?? []) ids.push(stub.id);
+      pageToken = res.nextPageToken;
+    } while (pageToken);
+    return ids;
+  };
+
+  const fetchAllMessages = async (labelId: string): Promise<SettingsMessage[]> => {
+    const ids = await listAllMessageIds(labelId);
+    if (ids.length === 0) return [];
+    const fetched = await client.getMessages(ids, "full");
+    const items: Array<{ sortKey: number; msg: SettingsMessage }> = [];
+    for (const id of ids) {
+      const raw = fetched.get(id);
+      if (!raw) continue;
+      const parsed = parseGmailMessage(raw);
+      items.push({
+        sortKey: Number(raw.internalDate || 0),
+        msg: {
+          id: raw.id,
+          subject: parsed.subject,
+          bodyText: parsed.bodyText,
+          bodyHtml: parsed.bodyHtml,
+          readRaw: async () => {
+            const fullRaw = await client.getMessage(raw.id, "raw");
+            return fullRaw.raw ? decodeBase64Url(fullRaw.raw) : "";
+          },
+        },
+      });
+    }
+    items.sort((a, b) => a.sortKey - b.sortKey);
+    return items.map((entry) => entry.msg);
+  };
+
+  const findOrCreateLabel = async (name: string): Promise<GmailLabel> => {
+    const labels = await loadLabels();
+    const existing = labels.find((l) => l.name.toLowerCase() === name.toLowerCase());
+    if (existing) return existing;
+    try {
+      const created = await client.createLabel(name, undefined, { hidden: true });
+      labels.push(created);
+      return created;
+    } catch {
+      cachedLabels = null;
+      const refreshed = await loadLabels();
+      const found = refreshed.find((l) => l.name.toLowerCase() === name.toLowerCase());
+      if (found) return found;
+      throw new Error(`Failed to create Gmail settings label ${name}`);
+    }
+  };
+
+  return {
+    async findFolder(matches) {
+      const labels = await loadLabels();
+      const label = labels.find((l) => matches(l.name));
+      return label?.id ?? null;
+    },
+    async ensureFolder(type) {
+      const matcher = type === "general"
+        ? isGeneralSettingsFolder
+        : type === "filters"
+          ? isFiltersSettingsFolder
+          : type === "rules"
+            ? isRulesSettingsFolder
+            : isImageAllowlistSettingsFolder;
+      const existing = await this.findFolder(matcher);
+      if (existing) return existing;
+      await findOrCreateLabel(SETTINGS_SIDECAR_FOLDER);
+      const child = await findOrCreateLabel(`${SETTINGS_SIDECAR_FOLDER}/${type}`);
+      return child.id;
+    },
+    fetchAllMessages,
+    async fetchLatestMessage(labelId) {
+      const messages = await fetchAllMessages(labelId);
+      if (messages.length === 0) return null;
+      const latest = messages[messages.length - 1]!;
+      return {
+        latest,
+        oldIds: messages.slice(0, -1).map((m) => m.id),
+      };
+    },
+    async replaceMessages(labelId, base64Url, replacedIds) {
+      const toRemove = replacedIds ?? await listAllMessageIds(labelId);
+      await client.insertMessage(base64Url, [labelId]);
+      for (const id of toRemove) {
+        try {
+          await client.trashMessage(id);
+        } catch (err) {
+          console.warn(`[settingsSidecarSync] Error trashing replaced Gmail settings message ${id}:`, err);
+        }
+      }
+    },
+    async deleteMessages(_labelId, ids) {
+      for (const id of ids) {
+        try {
+          await client.trashMessage(id);
+        } catch {
+          // best effort
+        }
+      }
+    },
+  };
+}
+
+function resolveExchangeFolderPath(folder: GraphFolderDto, byId: Map<string, GraphFolderDto>): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  let current: GraphFolderDto | undefined = folder;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    parts.unshift(current.displayName);
+    current = current.parentFolderId ? byId.get(current.parentFolderId) : undefined;
+  }
+  return parts.join("/");
+}
+
+function createExchangeSettingsTransport(account: DbAccount, token: string): SettingsTransport {
+  const isEws = account.provider === "ews";
+  let cachedFolders: GraphFolderDto[] | null = null;
+  const loadFolders = async (): Promise<GraphFolderDto[]> => {
+    if (!cachedFolders) {
+      cachedFolders = isEws
+        ? await ewsListFolders(token, account.email)
+        : await msgraphListFolders(token);
+    }
+    return cachedFolders;
+  };
+
+  const fetchAllMessages = async (folderId: string): Promise<SettingsMessage[]> => {
+    // Always pass receivedAfter = null so .settings/* is fetched across all time regardless of retention.
+    const msgs = isEws
+      ? await ewsListFolderMessages(token, account.email, folderId, null)
+      : await msgraphListFolderMessages(token, folderId, null);
+    const sorted = [...msgs].sort((a, b) => {
+      const ta = Date.parse(a.receivedDateTime || a.sentDateTime || "") || 0;
+      const tb = Date.parse(b.receivedDateTime || b.sentDateTime || "") || 0;
+      return ta - tb;
+    });
+    return sorted.map((m) => {
+      const isHtml = (m.bodyContentType || "").toLowerCase() === "html";
+      return {
+        id: m.id,
+        subject: m.subject ?? null,
+        bodyText: isHtml ? null : (m.bodyContent ?? null),
+        bodyHtml: isHtml ? (m.bodyContent ?? null) : null,
+        readRaw: () => (isEws ? ewsGetRaw(token, account.email, m.id) : msgraphGetRaw(token, m.id)),
+      };
+    });
+  };
+
+  return {
+    async findFolder(matches) {
+      const folders = await loadFolders();
+      const byId = new Map(folders.map((f) => [f.id, f]));
+      const found = folders.find((f) =>
+        matches(f.displayName) || matches(resolveExchangeFolderPath(f, byId)),
+      );
+      return found?.id ?? null;
+    },
+    async ensureFolder(type) {
+      const matcher = type === "general"
+        ? isGeneralSettingsFolder
+        : type === "filters"
+          ? isFiltersSettingsFolder
+          : type === "rules"
+            ? isRulesSettingsFolder
+            : isImageAllowlistSettingsFolder;
+      const existing = await this.findFolder(matcher);
+      if (existing) return existing;
+      const folderName = `${SETTINGS_SIDECAR_FOLDER}.${type}`;
+      const created = isEws
+        ? await ewsCreateFolder(token, account.email, folderName)
+        : await msgraphCreateFolder(token, folderName);
+      cachedFolders = [...(cachedFolders ?? []), created];
+      return created.id;
+    },
+    fetchAllMessages,
+    async fetchLatestMessage(folderId) {
+      const messages = await fetchAllMessages(folderId);
+      if (messages.length === 0) return null;
+      return {
+        latest: messages[messages.length - 1]!,
+        oldIds: messages.slice(0, -1).map((m) => m.id),
+      };
+    },
+    async replaceMessages(folderId, base64Url, replacedIds) {
+      const toRemove = replacedIds ?? (await fetchAllMessages(folderId)).map((m) => m.id);
+      const { draftId } = isEws
+        ? await ewsCreateDraftMime(token, account.email, base64Url)
+        : await msgraphCreateDraftMime(token, base64Url);
+      if (isEws) {
+        await ewsMoveMessage(token, account.email, draftId, folderId);
+      } else {
+        await msgraphMoveMessage(token, draftId, folderId);
+      }
+      for (const id of toRemove) {
+        try {
+          if (isEws) await ewsDeleteMessage(token, account.email, id);
+          else await msgraphDeleteMessage(token, id);
+        } catch (err) {
+          console.warn(`[settingsSidecarSync] Error deleting replaced Exchange settings message ${id}:`, err);
+        }
+      }
+    },
+    async deleteMessages(_folderId, ids) {
+      for (const id of ids) {
+        try {
+          if (isEws) await ewsDeleteMessage(token, account.email, id);
+          else await msgraphDeleteMessage(token, id);
+        } catch {
+          // best effort
+        }
+      }
+    },
+  };
+}
+
+export function supportsSettingsSidecarSync(
+  account: Pick<DbAccount, "imap_host" | "provider"> | null | undefined,
+): boolean {
+  return Boolean(
+    account && (
+      account.imap_host ||
+      account.provider === "gmail_api" ||
+      account.provider === "msgraph" ||
+      account.provider === "ews"
+    ),
+  );
+}
 type SettingsPayload = GeneralSettingsPayload | FiltersSettingsPayload | MailRulesPayload | ImageAllowlistPayload;
 
 function settingsSubject(type: SettingsType): string {
@@ -431,37 +809,40 @@ export async function syncGeneralSettings(
   config: ImapConfig,
   restore = false,
 ): Promise<Record<string, string> | null> {
-  const folders = await imapListFolders(config);
-  const generalFolder = folders.find(
-    (f) => isGeneralSettingsFolder(f.path) || isGeneralSettingsFolder(f.name),
-  );
-  if (!generalFolder) return null;
+  return syncGeneralSettingsWithTransport(accountId, createImapSettingsTransport(config), restore);
+}
 
-  const folderPath = generalFolder.raw_path || generalFolder.path;
-  const uids = await imapSearchAllUids(config, folderPath);
-  if (uids.length === 0) return null;
+async function syncGeneralSettingsWithTransport(
+  accountId: string,
+  transport: SettingsTransport,
+  restore = false,
+): Promise<Record<string, string> | null> {
+  const folderPath = await transport.findFolder(isGeneralSettingsFolder);
+  if (!folderPath) return null;
 
-  const latestUid = Math.max(...uids);
-  const fetchResult = await imapFetchMessages(config, folderPath, [latestUid]);
-  const msg = fetchResult.messages[0];
-  if (!msg) {
-    if (restore) throw new Error("IMAP general settings changed during download");
+  let fetched: { latest: SettingsMessage; oldIds: string[] } | null;
+  try {
+    fetched = await transport.fetchLatestMessage(folderPath);
+  } catch (err) {
+    if (restore) throw err;
     return null;
   }
+  if (!fetched) return null;
 
-  let rawText = extractSidecarBodyText(msg.body_text, msg.body_html);
-  if (!rawText && msg.attachments && msg.attachments.length > 0) {
+  const { latest: msg, oldIds } = fetched;
+
+  let rawText = extractSidecarBodyText(msg.bodyText, msg.bodyHtml);
+  if (!rawText && msg.readAttachment) {
     try {
-      const b64 = await imapFetchAttachment(config, folderPath, msg.uid, msg.attachments[0]!.part_id);
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      rawText = extractSidecarBodyText(new TextDecoder().decode(bytes), null);
+      const att = await msg.readAttachment();
+      if (att) rawText = extractSidecarBodyText(att, null);
     } catch {
       // fall through to raw fallback
     }
   }
-  if (!rawText) {
+  if (!rawText && msg.readRaw) {
     try {
-      const raw = await imapFetchRawMessage(config, folderPath, msg.uid);
+      const raw = await msg.readRaw();
       const headersEnd = /\r?\n\r?\n/.exec(raw);
       if (headersEnd) {
         rawText = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
@@ -496,24 +877,15 @@ export async function syncGeneralSettings(
       if (restore) return settings;
 
       // Clean up any old duplicate messages
-      const oldUids = uids.filter((u) => u !== latestUid);
-      if (oldUids.length > 0) {
+      if (oldIds.length > 0) {
         try {
-          await imapDeleteMessages(config, folderPath, oldUids);
+          await transport.deleteMessages(folderPath, oldIds);
         } catch {
           // best effort
         }
       }
 
-      const status = await imapGetFolderStatus(config, folderPath);
-      await upsertFolderSyncState({
-        account_id: accountId,
-        folder_path: folderPath,
-        uidvalidity: status.uidvalidity,
-        last_uid: latestUid,
-        modseq: status.highest_modseq,
-        last_sync_at: Date.now(),
-      });
+      await transport.recordGeneralSynced?.(accountId, folderPath, msg.id);
 
       return settings;
     }
@@ -527,14 +899,12 @@ export async function syncGeneralSettings(
 }
 
 async function readFilterSnapshot(
-  config: ImapConfig,
-  folder: string,
-  message: { uid: number; body_text: string | null; body_html: string | null },
+  message: SettingsMessage,
 ): Promise<FiltersSettingsPayload> {
-  let body = extractSidecarBodyText(message.body_text, message.body_html);
-  if (!body) {
+  let body = extractSidecarBodyText(message.bodyText, message.bodyHtml);
+  if (!body && message.readRaw) {
     // Older clients wrote application/json, which the native mail parser exposes as an attachment.
-    const raw = await imapFetchRawMessage(config, folder, message.uid);
+    const raw = await message.readRaw();
     const headersEnd = /\r?\n\r?\n/.exec(raw);
     if (headersEnd && /^X-SuperMail-Settings-Type:[ \t]*filters[ \t]*\r?$/im.test(raw.slice(0, headersEnd.index))) {
       body = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
@@ -652,7 +1022,7 @@ async function saveSyncedFilters(accountId: string, before: FilterMap, synced: F
 interface RuleExchange<T extends Rule> {
   type: "filters" | "rules" | "image-allowlist";
   matchesFolder: (path: string) => boolean;
-  decode: (message: ImapMessage, folder: string) => Promise<RuleSnapshot<T>>;
+  decode: (message: SettingsMessage) => Promise<RuleSnapshot<T>>;
   readLocal: () => Promise<T[]>;
   readBaseline: () => Promise<T[] | null>;
   save: (before: RuleMap<T>, synced: RuleMap<T>, revisions: Map<string, number>) => Promise<void>;
@@ -663,36 +1033,20 @@ interface RuleExchange<T extends Rule> {
   preserveOnRestore?: (rule: T) => boolean;
 }
 
-async function fetchRuleMessages(config: ImapConfig, folder: string): Promise<ImapMessage[]> {
-  // Another device can replace the snapshot between SEARCH and FETCH.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const uids = (await imapSearchAllUids(config, folder)).sort((a, b) => a - b);
-    if (uids.length === 0) return [];
-    const result = await imapFetchMessages(config, folder, uids);
-    const byUid = new Map(result.messages.map((message) => [message.uid, message]));
-    if (uids.every((uid) => byUid.has(uid))) {
-      return uids.map((uid) => byUid.get(uid)!);
-    }
-  }
-  throw new Error("IMAP rules changed during download");
-}
-
 async function exchangeRuleSettings<T extends Rule>(
-  config: ImapConfig,
+  transport: SettingsTransport,
   getEmail: () => Promise<string>,
   exchange: RuleExchange<T>,
 ): Promise<T[] | null> {
-  const folders = await imapListFolders(config);
-  const folder = folders.find((f) => exchange.matchesFolder(f.path));
-  const folderPath = folder && (folder.raw_path || folder.path);
+  const folderPath = await transport.findFolder(exchange.matchesFolder);
   const snapshots: RuleSnapshot<T>[] = [];
-  const replacedUids: number[] = [];
+  const replacedIds: string[] = [];
   if (folderPath) {
     const subject = settingsSubject(exchange.type);
-    for (const message of await fetchRuleMessages(config, folderPath)) {
+    for (const message of await transport.fetchAllMessages(folderPath)) {
       if (message.subject?.trim() !== subject) continue;
-      snapshots.push(await exchange.decode(message, folderPath));
-      replacedUids.push(message.uid);
+      snapshots.push(await exchange.decode(message));
+      replacedIds.push(message.id);
     }
   }
 
@@ -728,9 +1082,13 @@ async function exchangeRuleSettings<T extends Rule>(
   const entries = [...rules.values()];
   if (changed) {
     const fromEmail = await getEmail();
-    const destination = folderPath ?? await ensureSettingsFolder(config, exchange.type);
-    await appendSettingsReplacement(config, destination, fromEmail, exchange.type,
-      exchange.encode(entries, Object.fromEntries(revisions)), replacedUids);
+    const destination = folderPath ?? await transport.ensureFolder(exchange.type);
+    const rawRfc = buildSettingsEmail(
+      fromEmail,
+      exchange.type,
+      exchange.encode(entries, Object.fromEntries(revisions)),
+    );
+    await transport.replaceMessages(destination, base64UrlEncode(rawRfc), replacedIds);
   }
 
   if (!changed && snapshots.length === 0) return null;
@@ -743,16 +1101,17 @@ async function exchangeRuleSettings<T extends Rule>(
 
 async function exchangeFilterSettings(
   accountId: string,
-  config: ImapConfig,
+  transport: SettingsTransport,
   email?: string,
   restore?: boolean,
+  fallbackUsername?: string,
 ): Promise<FilterRulePayload[] | null> {
-  return exchangeRuleSettings(config, async () => email ?? (await getAccount(accountId))?.email ?? config.username, {
+  return exchangeRuleSettings(transport, async () => email ?? (await getAccount(accountId))?.email ?? fallbackUsername ?? "", {
     type: "filters",
     restore,
     matchesFolder: isFiltersSettingsFolder,
-    async decode(message, folder) {
-      const snapshot = await readFilterSnapshot(config, folder, message);
+    async decode(message) {
+      const snapshot = await readFilterSnapshot(message);
       return { rules: snapshot.filters, revisions: snapshot.revisions };
     },
     readLocal: () => withFilterWriteLock(() => readLocalFilters(accountId)),
@@ -770,16 +1129,21 @@ async function exchangeFilterSettings(
 
 let mailRulesSyncQueue = Promise.resolve();
 
-export async function syncMailRules(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
+async function syncMailRulesWithTransport(
+  accountId: string,
+  transport: SettingsTransport,
+  email: string,
+  restore = false,
+): Promise<void> {
   // Global Smart Folders are shared by every mailbox on this device.
   let quickStepsInitialized = false;
-  const sync = mailRulesSyncQueue.then(() => exchangeRuleSettings(config, async () => email, {
+  const sync = mailRulesSyncQueue.then(() => exchangeRuleSettings(transport, async () => email, {
     type: "rules",
     restore,
     preserveOnRestore: (rule) => rule.global,
     matchesFolder: isRulesSettingsFolder,
     async decode(message) {
-      const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as MailRulesPayload;
+      const payload = JSON.parse(extractSidecarBodyText(message.bodyText, message.bodyHtml)) as MailRulesPayload;
       if (payload?.version !== 1 || !Array.isArray(payload.rules)) throw new Error("Invalid IMAP mail rules message");
       validateRevisions(payload.revisions);
       return { rules: payload.rules.map(readMailRuleEntry), revisions: payload.revisions };
@@ -799,17 +1163,20 @@ export async function syncMailRules(accountId: string, config: ImapConfig, email
   await sync;
 }
 
+export async function syncMailRules(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
+  await syncMailRulesWithTransport(accountId, createImapSettingsTransport(config), email, restore);
+}
+
 const filterSyncs = new Map<string, Promise<FilterRulePayload[] | null>>();
 
-/** Exchange filters with .settings/filters, including edits made while offline. */
-export async function syncFilterSettings(
+async function syncFilterSettingsWithTransport(
   accountId: string,
-  config: ImapConfig,
-  options?: { strict?: boolean; email?: string; restore?: boolean },
+  transport: SettingsTransport,
+  options?: { strict?: boolean; email?: string; restore?: boolean; fallbackUsername?: string },
 ): Promise<FilterRulePayload[] | null> {
   const previous = filterSyncs.get(accountId);
   const sync = (previous ? previous.catch(() => null) : Promise.resolve()).then(
-    () => exchangeFilterSettings(accountId, config, options?.email, options?.restore),
+    () => exchangeFilterSettings(accountId, transport, options?.email, options?.restore, options?.fallbackUsername),
   );
   filterSyncs.set(accountId, sync);
   try {
@@ -823,18 +1190,34 @@ export async function syncFilterSettings(
   }
 }
 
+/** Exchange filters with .settings/filters, including edits made while offline. */
+export async function syncFilterSettings(
+  accountId: string,
+  config: ImapConfig,
+  options?: { strict?: boolean; email?: string; restore?: boolean },
+): Promise<FilterRulePayload[] | null> {
+  return syncFilterSettingsWithTransport(accountId, createImapSettingsTransport(config), {
+    ...options,
+    fallbackUsername: config.username,
+  });
+}
+
 const imageAllowlistSyncs = new Map<string, Promise<Rule[] | null>>();
 
-/** Exchange trusted image senders with the mailbox, including edits made offline. */
-export async function syncImageAllowlist(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
+async function syncImageAllowlistWithTransport(
+  accountId: string,
+  transport: SettingsTransport,
+  email: string,
+  restore = false,
+): Promise<void> {
   const previous = imageAllowlistSyncs.get(accountId);
   const sync = (previous ? previous.catch(() => null) : Promise.resolve()).then(() =>
-    exchangeRuleSettings<Rule>(config, async () => email, {
+    exchangeRuleSettings<Rule>(transport, async () => email, {
       type: "image-allowlist",
       restore,
       matchesFolder: isImageAllowlistSettingsFolder,
       async decode(message) {
-        const payload = JSON.parse(extractSidecarBodyText(message.body_text, message.body_html)) as ImageAllowlistPayload;
+        const payload = JSON.parse(extractSidecarBodyText(message.bodyText, message.bodyHtml)) as ImageAllowlistPayload;
         if (payload?.version !== 1 || !Array.isArray(payload.senders) || payload.senders.some((address) =>
           typeof address !== "string" || !address || normalizeEmail(address) !== address)) {
           throw new Error("Invalid IMAP image allowlist message");
@@ -863,9 +1246,28 @@ export async function syncImageAllowlist(accountId: string, config: ImapConfig, 
   }
 }
 
+/** Exchange trusted image senders with the mailbox, including edits made offline. */
+export async function syncImageAllowlist(accountId: string, config: ImapConfig, email: string, restore = false): Promise<void> {
+  await syncImageAllowlistWithTransport(accountId, createImapSettingsTransport(config), email, restore);
+}
+
 async function getSettingsImapConfig(account: DbAccount): Promise<ImapConfig> {
   const token = account.auth_method === "oauth2" ? await ensureFreshToken(account) : undefined;
   return buildImapConfig(account, token);
+}
+
+async function getSettingsTransport(account: DbAccount): Promise<SettingsTransport | null> {
+  if (account.imap_host) {
+    return createImapSettingsTransport(await getSettingsImapConfig(account));
+  }
+  if (account.provider === "gmail_api") {
+    return createGmailSettingsTransport(await getGmailClient(account.id));
+  }
+  if (account.provider === "msgraph" || account.provider === "ews") {
+    const token = await ensureFreshToken(account);
+    return createExchangeSettingsTransport(account, token);
+  }
+  return null;
 }
 
 /**
@@ -876,12 +1278,18 @@ export async function uploadGeneralSettingsForAccount(
   settings?: Record<string, string>,
 ): Promise<void> {
   const account = await getAccount(accountId);
-  if (!account?.imap_host) {
+  const transport = account ? await getSettingsTransport(account) : null;
+  if (!account || !transport) {
     return;
   }
-  const config = await getSettingsImapConfig(account);
   const toUpload = settings || (await getAllSettings());
-  await uploadGeneralSettings(config, account.email, toUpload);
+  const folder = await transport.ensureFolder("general");
+  const payload: GeneralSettingsPayload = {
+    version: 1,
+    updatedAt: Date.now(),
+    settings: toUpload,
+  };
+  await transport.replaceMessages(folder, base64UrlEncode(buildSettingsEmail(account.email, "general", payload)));
 }
 
 /**
@@ -891,38 +1299,38 @@ export async function syncSettingsForAccount(
   accountId: string,
 ): Promise<{ general: boolean; filters: boolean }> {
   const account = await getAccount(accountId);
-  if (!account?.imap_host) {
+  const transport = account ? await getSettingsTransport(account) : null;
+  if (!account || !transport) {
     return { general: false, filters: false };
   }
-  const config = await getSettingsImapConfig(account);
-  const filtersResult = await syncFilterSettings(accountId, config, { email: account.email });
+  const filtersResult = await syncFilterSettingsWithTransport(accountId, transport, { email: account.email });
   try {
-    await syncMailRules(accountId, config, account.email);
+    await syncMailRulesWithTransport(accountId, transport, account.email);
   } catch (err) {
     console.warn("[settingsSidecarSync] Failed to sync mail rules:", err);
   }
   try {
-    await syncImageAllowlist(accountId, config, account.email);
+    await syncImageAllowlistWithTransport(accountId, transport, account.email);
   } catch (err) {
     console.warn("[settingsSidecarSync] Failed to sync trusted image senders:", err);
   }
-  const generalResult = await syncGeneralSettings(accountId, config);
+  const generalResult = await syncGeneralSettingsWithTransport(accountId, transport);
   return {
     general: generalResult !== null,
     filters: filtersResult !== null,
   };
 }
 
-/** Restore the mailbox's settings from IMAP without publishing local edits. */
+/** Restore the mailbox's settings from the remote sidecar without publishing local edits. */
 export async function restoreSettingsForAccount(account: DbAccount): Promise<void> {
-  if (!account.imap_host) return;
+  const transport = await getSettingsTransport(account);
+  if (!transport) return;
   clearTimeout(filterDebounceTimers.get(account.id));
   filterDebounceTimers.delete(account.id);
-  const config = await getSettingsImapConfig(account);
-  await syncFilterSettings(account.id, config, { email: account.email, restore: true });
-  await syncMailRules(account.id, config, account.email, true);
-  await syncImageAllowlist(account.id, config, account.email, true);
-  await syncGeneralSettings(account.id, config, true);
+  await syncFilterSettingsWithTransport(account.id, transport, { email: account.email, restore: true });
+  await syncMailRulesWithTransport(account.id, transport, account.email, true);
+  await syncImageAllowlistWithTransport(account.id, transport, account.email, true);
+  await syncGeneralSettingsWithTransport(account.id, transport, true);
 }
 
 let listenersInitialized = false;
@@ -932,7 +1340,7 @@ const filterDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const imageAllowlistDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**
- * Initialize automatic listeners to sync settings and filters to IMAP sidecars on change.
+ * Initialize automatic listeners to sync settings and filters to remote sidecars on change.
  */
 export function initSettingsSidecarAutoSync(): void {
   if (listenersInitialized) return;
@@ -945,9 +1353,9 @@ export function initSettingsSidecarAutoSync(): void {
       imageAllowlistDebounceTimers.delete(accountId);
       try {
         const account = await getAccount(accountId);
-        if (account?.imap_host) {
-          const config = await getSettingsImapConfig(account);
-          await syncImageAllowlist(accountId, config, account.email);
+        const transport = account ? await getSettingsTransport(account) : null;
+        if (account && transport) {
+          await syncImageAllowlistWithTransport(accountId, transport, account.email);
         }
       } catch (err) {
         console.warn("[settingsSidecarSync] Failed to auto-sync trusted image senders:", err);
@@ -962,9 +1370,9 @@ export function initSettingsSidecarAutoSync(): void {
       filterDebounceTimers.delete(accountId);
       try {
         const account = await getAccount(accountId);
-        if (account?.imap_host) {
-          const config = await getSettingsImapConfig(account);
-          await syncFilterSettings(accountId, config, { strict: true, email: account.email });
+        const transport = account ? await getSettingsTransport(account) : null;
+        if (account && transport) {
+          await syncFilterSettingsWithTransport(accountId, transport, { strict: true, email: account.email });
         }
       } catch (err) {
         console.warn("[settingsSidecarSync] Failed to auto-sync filter change:", err);
@@ -977,11 +1385,11 @@ export function initSettingsSidecarAutoSync(): void {
     clearTimeout(mailRulesDebounceTimer);
     mailRulesDebounceTimer = setTimeout(async () => {
       try {
-        const accounts = (await getAllAccounts()).filter((account) => account.imap_host);
+        const accounts = (await getAllAccounts()).filter((account) => supportsSettingsSidecarSync(account));
         for (const account of accounts) {
           try {
-            const config = await getSettingsImapConfig(account);
-            await syncMailRules(account.id, config, account.email);
+            const transport = await getSettingsTransport(account);
+            if (transport) await syncMailRulesWithTransport(account.id, transport, account.email);
           } catch (err) {
             console.warn("[settingsSidecarSync] Failed to upload mail rules for account:", err);
           }
@@ -998,8 +1406,8 @@ export function initSettingsSidecarAutoSync(): void {
     generalDebounceTimer = setTimeout(async () => {
       try {
         const accounts = await getAllAccounts();
-        const imapAccounts = accounts.filter((a) => a.imap_host);
-        for (const acc of imapAccounts) {
+        const syncedAccounts = accounts.filter((a) => supportsSettingsSidecarSync(a));
+        for (const acc of syncedAccounts) {
           await uploadGeneralSettingsForAccount(acc.id);
         }
       } catch (err) {

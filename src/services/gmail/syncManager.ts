@@ -8,7 +8,11 @@ import { setSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
 import { deleteAllMessagesForAccount } from "../db/messages";
 import { imapInitialSync, imapDeltaSync } from "../imap/imapSync";
-import { restoreSettingsForAccount } from "../imap/settingsSidecarSync";
+import {
+  restoreSettingsForAccount,
+  supportsSettingsSidecarSync,
+  syncSettingsForAccount,
+} from "../imap/settingsSidecarSync";
 import { syncGraphAccount } from "../microsoft/graphSync";
 import { syncEwsAccount } from "../microsoft/ewsSync";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
@@ -86,6 +90,11 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
   }
 
   const syncDays = await getMailboxSyncPeriod(accountId);
+  // Always sync .settings/* (filters, rules, general settings, image allowlist) across all time,
+  // regardless of the mailbox retention/sync period.
+  const settingsSync = syncSettingsForAccount(accountId).catch((err) => {
+    console.warn("[syncManager] Could not refresh Gmail .settings sidecars:", err);
+  });
   let messagesSynced = 0;
   let storedAny = false;
   let reportedDeltaTotal = false;
@@ -124,6 +133,7 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
   };
 
   const started = Date.now();
+  await settingsSync;
   console.info(`[sync] Gmail ${account.history_id ? "delta" : "initial"} sync for ${accountId} started`);
   if (account.history_id) {
     // Delta sync
@@ -612,7 +622,7 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
             console.warn("[syncManager] Proton Bridge repair failed before full resync:", err);
           }
         }
-        if (account?.is_active && account.imap_host) await restoreSettingsForAccount(account);
+        if (account?.is_active && supportsSettingsSidecarSync(account)) await restoreSettingsForAccount(account);
         await resetMailboxSync(id);
       });
       ready.push(id);
@@ -637,7 +647,7 @@ export async function resyncAccount(accountId: string): Promise<void> {
         console.warn("[syncManager] Proton Bridge repair failed before resync:", err);
       }
     }
-    if (account?.imap_host) await restoreSettingsForAccount(account);
+    if (account && supportsSettingsSidecarSync(account)) await restoreSettingsForAccount(account);
     await deleteAllThreadsForAccount(accountId);
     await deleteAllMessagesForAccount(accountId);
     await resetMailboxSync(accountId);

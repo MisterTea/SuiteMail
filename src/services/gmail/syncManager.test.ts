@@ -33,6 +33,9 @@ vi.mock("../imap/imapSync", () => ({
 }));
 vi.mock("../imap/settingsSidecarSync", () => ({
   restoreSettingsForAccount: vi.fn(),
+  syncSettingsForAccount: vi.fn().mockResolvedValue({ general: false, filters: false }),
+  supportsSettingsSidecarSync: (a: { imap_host?: string | null; provider?: string } | null | undefined) =>
+    Boolean(a && (a.imap_host || a.provider === "gmail_api")),
 }));
 vi.mock("../db/folderSyncState", () => ({
   clearAllFolderSyncStates: vi.fn(),
@@ -564,7 +567,8 @@ describe("syncManager", () => {
       expect(clearAllFolderSyncStates).toHaveBeenCalledWith("i1");
       expect(mockInitialSync).toHaveBeenCalledTimes(1);
       expect(imapInitialSync).toHaveBeenCalledTimes(1);
-      expect(restoreSettingsForAccount).toHaveBeenCalledExactlyOnceWith(imap);
+      expect(restoreSettingsForAccount).toHaveBeenCalledWith(gmail);
+      expect(restoreSettingsForAccount).toHaveBeenCalledWith(imap);
     });
 
     it("resyncs the other mailboxes when one settings download fails", async () => {

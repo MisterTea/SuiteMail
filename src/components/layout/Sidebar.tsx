@@ -256,6 +256,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   const activeLabel = useActiveLabel();
   const settingsGroup = getSettingsGroup(useActiveSettingsTab());
   const android = Capacitor.getPlatform() === "android";
+  const ios = Capacitor.getPlatform() === "ios";
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
   const sidebarNavConfig = useUIStore((s) => s.sidebarNavConfig);
   const taskIncompleteCount = useTaskStore((s) => s.incompleteCount);
@@ -314,7 +315,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   }, [sidebarNavConfig]);
 
   const displayedNavItems = useMemo(() => {
-    let items = Capacitor.getPlatform() === "ios" ? visibleNavItems.filter((item) => item.id !== "calendar") : visibleNavItems;
+    let items = ios ? visibleNavItems.filter((item) => item.id !== "calendar") : visibleNavItems;
     if (isEwsAccount) {
       items = items.flatMap((item) => {
         if (item.id === "inbox") {
@@ -605,7 +606,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
             : "hidden md:flex"
         } ${collapsed && !mobileSidebarOpen ? "md:w-16" : "md:w-60"}`}
       >
-      {mobileSidebarOpen && <div className="flex items-center justify-between px-4 pt-3 md:hidden">
+      {mobileSidebarOpen && !ios && <div className="flex items-center justify-between px-4 pt-3 md:hidden">
         <h2 className="text-lg font-semibold">Mail folders</h2>
         <button data-testid="close-mobile-folders" aria-label="Close folders" onClick={()=>setMobileSidebarOpen(false)} className="flex h-12 w-12 items-center justify-center rounded-full text-xl">×</button>
       </div>}

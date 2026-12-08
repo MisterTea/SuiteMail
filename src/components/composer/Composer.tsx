@@ -47,7 +47,6 @@ import { appendSealedContract } from "@/services/contracts/contractCrypto";
 export function Composer() {
   const androidMobile = useNativePhone();
   const [showFormatting, setShowFormatting] = useState(() => !isIOS());
-  const [showMore, setShowMore] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [closing, setClosing] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -428,7 +427,6 @@ export function Composer() {
   useEffect(() => {
     if (!isOpen) return;
     setShowFormatting(!isIOS());
-    setShowMore(false);
     setSaveError("");
     const onError = () => setSaveError("Couldn't save draft. Please retry Save & close.");
     window.addEventListener("composer-save-error", onError);
@@ -751,13 +749,15 @@ export function Composer() {
       type="button"
       onClick={handleSend}
       disabled={to.length === 0 || closing}
+      aria-label="Send"
+      title="Send"
       style={androidMobile ? { minHeight: 48 } : undefined}
-      className={`min-h-[48px] sm:min-h-0 flex items-center gap-2 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation ${
+      className={`min-h-[48px] sm:min-h-0 flex items-center justify-center gap-2 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation ${
         androidMobile ? "ml-auto shrink-0 rounded-xl px-3" : "px-5 py-2 sm:px-3.5 sm:py-1.5"
       }`}
     >
-      <Send size={15} className="opacity-90" aria-hidden="true" />
-      <span>Send</span>
+      <Send size={androidMobile ? 17 : 15} className="opacity-90" aria-hidden="true" />
+      {!androidMobile && <span>Send</span>}
     </button>
   );
 
@@ -1157,13 +1157,48 @@ export function Composer() {
         </div>}
 
         </div>
-        {androidMobile && <div data-composer-attachments className="shrink-0 border-t border-border-secondary"><AttachmentPicker /></div>}
+        {androidMobile && (
+          <div data-composer-attachments className="shrink-0 border-t border-border-secondary">
+            <AttachmentPicker
+              leading={
+                <button
+                  type="button"
+                  aria-expanded={showFormatting}
+                  onClick={() => setShowFormatting(!showFormatting)}
+                  className={`flex items-center gap-1.5 text-xs font-medium transition-colors py-1 px-2 rounded-md hover:bg-bg-hover/80 active:scale-95 cursor-pointer ${
+                    showFormatting ? "text-accent bg-accent/10" : "text-text-tertiary hover:text-text-primary"
+                  }`}
+                >
+                  <span>Format</span>
+                </button>
+              }
+            />
+          </div>
+        )}
         {androidMobile ? <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-1 border-t border-border-secondary">
-          <button type="button" className="min-h-[40px] px-2.5 text-sm" aria-expanded={showFormatting} onClick={() => setShowFormatting(!showFormatting)}>Format</button>
-          <button type="button" className="min-h-[40px] px-2.5 text-sm" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>More</button>
-          <button type="button" className="min-h-[40px] px-2.5 text-sm text-accent" disabled={!to.length} onClick={() => setShowSchedule(true)}>Send later</button>
+          <SignatureSelector />
+          <TemplatePicker editor={editor} />
+          <button
+            type="button"
+            className="min-h-[40px] px-2 text-sm text-accent inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+            disabled={!to.length}
+            aria-label="Send later"
+            title="Send later"
+            onClick={() => setShowSchedule(true)}
+          >
+            <Send size={14} aria-hidden="true" />
+            <span>later</span>
+          </button>
+          <button
+            type="button"
+            className="min-h-[40px] px-2 text-danger inline-flex items-center justify-center rounded-lg hover:bg-danger/10 active:bg-danger/15 transition-colors touch-manipulation"
+            onClick={() => setConfirmDiscard(true)}
+            aria-label="Discard draft"
+            title="Discard draft"
+          >
+            <Trash2 size={17} aria-hidden="true" />
+          </button>
           {sendButton}
-          {showMore && <div className="flex flex-wrap items-center gap-2 w-full pb-1"><SignatureSelector /><TemplatePicker editor={editor} /><button type="button" className="min-h-[40px] px-3 text-sm text-danger" onClick={() => setConfirmDiscard(true)}>Discard draft</button></div>}
         </div> :
         <div data-composer-footer className="shrink-0 flex items-center justify-between px-4 py-2.5 sm:py-2.5 border-t border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md sm:rounded-b-2xl pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1216,11 +1251,11 @@ export function Composer() {
             <Button
               variant="secondary"
               onClick={() => void handleDiscard()}
-              className="min-h-[48px] sm:min-h-0 px-4 py-2 sm:px-3 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation"
-              title="Discard this draft and close"
+              className="min-h-[48px] sm:min-h-0 px-3 py-2 sm:px-2 sm:py-1.5 hover:text-danger hover:border-danger/30 transition-colors cursor-pointer text-sm sm:text-xs active:scale-95 rounded-xl touch-manipulation"
+              title="Discard draft"
               aria-label="Discard draft"
             >
-              Discard
+              <Trash2 size={15} aria-hidden="true" />
             </Button>
             <div className="inline-flex items-stretch rounded-xl shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden group/split">
               {sendButton}

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { FileSignature, Paperclip, X } from "lucide-react";
 import { useComposerStore, type ComposerAttachment } from "@/stores/composerStore";
 import { readFileAsBase64 } from "@/utils/fileUtils";
@@ -7,7 +7,7 @@ import { FileTypeIcon } from "@/components/attachments/FileTypeIcon";
 
 const MAX_TOTAL_SIZE = 24 * 1024 * 1024; // 24MB
 
-export function AttachmentPicker() {
+export function AttachmentPicker({ leading }: { leading?: ReactNode } = {}) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const attachments = useComposerStore((s) => s.attachments);
   const mode = useComposerStore((s) => s.mode);
@@ -53,6 +53,7 @@ export function AttachmentPicker() {
       />
 
       <div className="flex items-center gap-2 flex-wrap py-1.5">
+        {leading}
         <button
           type="button"
           onClick={() => inputRef.current?.click()}

@@ -8,6 +8,9 @@ import { getPendingOpsForResource } from "../db/pendingOperations";
 import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { addEmail } from "../filters/filterEngine";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
+import { isSettingsFolder, isSidecarFolder } from "../imap/folderMapper";
+import { syncSettingsForAccount } from "../imap/settingsSidecarSync";
+import { syncExchangeSidecarMetadata } from "../imap/metadataSidecarSync";
 import { takeIOSBackgroundPage } from "@/platform/ios";
 import {
   isDeltaExpired,
@@ -34,8 +37,22 @@ async function freshToken(accountId: string): Promise<string> {
 export async function syncGraphFolders(accountId: string): Promise<Map<string, string>> {
   const token = await freshToken(accountId);
   const folders = await msgraphListFolders(token);
+  const byId = new Map(folders.map((f) => [f.id, f]));
   const folderLabelByGraphId = new Map<string, string>();
   for (const folder of folders) {
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    let cur: typeof folder | undefined = folder;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      parts.unshift(cur.displayName);
+      cur = cur.parentFolderId ? byId.get(cur.parentFolderId) : undefined;
+    }
+    const fullPath = parts.join("/");
+    if (isSettingsFolder(folder.displayName) || isSettingsFolder(fullPath) ||
+        isSidecarFolder(folder.displayName) || isSidecarFolder(fullPath)) {
+      continue;
+    }
     const mapped = mapGraphFolder(folder);
     folderLabelByGraphId.set(folder.id, mapped.labelId);
     if (mapped.labelId === "UNREAD" || mapped.labelId === "STARRED") continue;
@@ -340,6 +357,14 @@ export async function syncGraphAccount(
 
   const syncPeriod = daysBack ?? await getMailboxSyncPeriod(accountId);
   onProgress?.("folders", 0, 0);
+
+  // Always sync .settings/* (all time) and .metadata (retention window) before other messages.
+  await syncSettingsForAccount(accountId).catch((err) => {
+    console.warn("[graphSync] Could not refresh Exchange .settings sidecars:", err);
+  });
+  await syncExchangeSidecarMetadata(accountId, syncPeriod).catch((err) => {
+    console.warn("[graphSync] Could not refresh Exchange .metadata sidecar:", err);
+  });
 
   const run = (link: string | null) =>
     followPages(accountId, link, link ? null : receivedAfterIso(syncPeriod), onProgress, false, options.shouldYield);

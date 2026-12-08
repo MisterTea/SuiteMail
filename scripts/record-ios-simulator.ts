@@ -637,8 +637,7 @@ const STORYBOARDS: StoryboardDef[] = [
       await d.tap({ text: draftTitle, desc: draftTitle });
       await d.waitVisible({ css: 'input[value="Draft Proposal for Q3 Campaign"]', desc: "draft subject" });
       await d.waitVisible({ css: "span", hasText: "marketing@workplace.org", desc: "draft recipient" });
-      await d.tap({ rootSelector: ".slide-up-panel", role: "button", name: "More", exact: true, desc: "Composer More" });
-      await d.tap({ rootSelector: ".slide-up-panel", css: "button", hasText: "Discard", desc: "Discard" });
+      await d.tap({ rootSelector: ".slide-up-panel", role: "button", name: "Discard draft", exact: true, desc: "Discard draft" });
       await d.waitVisible({ role: "dialog", name: "Discard this draft?", exact: true, desc: "Confirm discard dialog" });
       await sleep(SLOW_MO);
       await d.eval(`

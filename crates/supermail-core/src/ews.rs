@@ -1175,6 +1175,73 @@ pub async fn ews_sync_page(
     .await
 }
 
+/// List all messages in a specific EWS folder, optionally bounded by `DateTimeReceived >= received_after`.
+/// When `received_after` is None (e.g. `.settings/*`), returns all messages across all time.
+pub async fn ews_list_folder_messages(
+    token: String,
+    anchor: String,
+    folder_id: String,
+    received_after: Option<String>,
+) -> Result<Vec<GraphMessageDto>, String> {
+    let folder_id = assert_id(&folder_id, "Folder")?;
+    let restriction = match received_after.as_deref() {
+        Some(after) if !after.trim().is_empty() => format!(
+            "<m:Restriction><t:IsGreaterThanOrEqualTo><t:FieldURI FieldURI=\"item:DateTimeReceived\"/><t:FieldURIOrConstant><t:Constant Value=\"{}\"/></t:FieldURIOrConstant></t:IsGreaterThanOrEqualTo></m:Restriction>",
+            xml_escape(after.trim())
+        ),
+        _ => String::new(),
+    };
+    let mut item_ids = Vec::new();
+    let mut offset = 0usize;
+    for _ in 0..50 {
+        let root = ews_call(
+            &token,
+            &anchor,
+            "FindItem",
+            format!(
+                "<m:FindItem Traversal=\"Shallow\"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:IndexedPageItemView MaxEntriesReturned=\"100\" Offset=\"{offset}\" BasePoint=\"Beginning\"/>{restriction}<m:SortOrder><t:FieldOrder Order=\"Ascending\"><t:FieldURI FieldURI=\"item:DateTimeReceived\"/></t:FieldOrder></m:SortOrder><m:ParentFolderIds><t:FolderId Id=\"{}\"/></m:ParentFolderIds></m:FindItem>",
+                xml_escape(&folder_id)
+            ),
+        )
+        .await?;
+        let Some(msg) = response_messages(&root).into_iter().next() else {
+            break;
+        };
+        if let Some(err) = response_failure(msg) {
+            return Err(err);
+        }
+        let Some(rf) = msg.find("RootFolder") else {
+            break;
+        };
+        let mut page_count = 0usize;
+        if let Some(items) = rf.find("Items") {
+            for child in &items.children {
+                if let Some(id) = child.child("ItemId").and_then(|n| n.attr("Id")) {
+                    item_ids.push(id.to_string());
+                    page_count += 1;
+                }
+            }
+        }
+        let includes_last = rf
+            .attr("IncludesLastItemInRange")
+            .map(|v| v.eq_ignore_ascii_case("true"))
+            .unwrap_or(true);
+        if includes_last || page_count == 0 {
+            break;
+        }
+        offset += page_count;
+    }
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for chunk in item_ids.chunks(25) {
+        let fetched = get_items(&token, &anchor, chunk, Some(&folder_id)).await?;
+        out.extend(fetched);
+    }
+    Ok(out)
+}
+
 pub async fn ews_get_message(
     token: String,
     anchor: String,

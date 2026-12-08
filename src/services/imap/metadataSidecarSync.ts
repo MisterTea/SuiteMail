@@ -3,13 +3,17 @@ import {
   imapListFolders,
   imapCreateFolder,
   imapAppendMessage,
-  imapSearchAllUids,
+  imapSearchFolder,
   imapFetchMessages,
   imapFetchAttachment,
   imapFetchRawMessage,
-  imapGetFolderStatus,
   type ImapConfig,
 } from "./electronCommands";
+import { computeSinceDate, getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
+import { ensureFreshToken } from "../oauth/oauthTokenManager";
+import { msgraphGetRaw, msgraphListFolderMessages, msgraphListFolders } from "../microsoft/graphCommands";
+import { ewsGetRaw, ewsListFolderMessages, ewsListFolders } from "../microsoft/ewsCommands";
+import { receivedAfterIso, type GraphFolderDto } from "../microsoft/graphModel";
 import { isSidecarFolder, METADATA_SIDECAR_FOLDER } from "./folderMapper";
 import { extractSidecarBodyText } from "./sidecarBody";
 import { getFolderSyncState, upsertFolderSyncState } from "../db/folderSyncState";
@@ -346,6 +350,211 @@ export function parseMetadataLines(rawText: string, strict = false): any[] {
   }
 }
 
+async function applyMetadataMessageText(
+  accountId: string,
+  rawText: string,
+  sourceId: string,
+  imapUid?: number,
+): Promise<number> {
+  let appliedCount = 0;
+  const items = parseMetadataLines(rawText, true);
+
+  for (const payload of items) {
+    const conversationId = payload.conversationId || payload.targetId;
+    if (!conversationId) continue;
+
+    // If this is an append-only ledger entry with an action
+    if (payload.action) {
+      const entryId = payload.id || `${sourceId}-${Date.now()}`;
+      await recordMetadataLedgerEntry({
+        id: entryId,
+        accountId,
+        conversationId,
+        timestamp: payload.timestamp ?? Date.now(),
+        entryJsonl: JSON.stringify(payload),
+        imapUid: imapUid ?? null,
+        syncedToImap: true,
+      });
+
+      if (payload.action === "revert" || payload.isReversion) {
+        if (payload.revertedEntryId) {
+          await markMetadataChangeReverted(payload.revertedEntryId, entryId, payload.timestamp).catch(() => {});
+        }
+        if (payload.field === "labels") {
+          const labels = Array.isArray(payload.newValue) ? payload.newValue : [];
+          await setConversationMetadataLabels(accountId, conversationId, labels, { skipAudit: true });
+        } else if (payload.field === "category") {
+          await setConversationMetadataCategory(accountId, conversationId, payload.newValue, { skipAudit: true });
+        } else if (payload.field === "followUpAt") {
+          await setConversationMetadataFollowUp(accountId, conversationId, payload.newValue, { skipAudit: true });
+        } else if (payload.field === "isFiltered") {
+          await markEmailFiltered(accountId, conversationId, Boolean(payload.newValue), { skipAudit: true });
+        }
+      } else {
+        if (payload.action === "set_labels" || payload.field === "labels") {
+          const labels = payload.newValue ?? payload.personalLabels ?? payload.labels;
+          if (labels && Array.isArray(labels)) {
+            await setConversationMetadataLabels(accountId, conversationId, labels, { skipAudit: true });
+          }
+        }
+        if (payload.action === "set_category" || payload.field === "category") {
+          const category = payload.newValue ?? (payload.categories ? payload.categories[0] : null);
+          await setConversationMetadataCategory(accountId, conversationId, category, { skipAudit: true });
+        }
+        if (payload.action === "set_followup" || payload.field === "followUpAt") {
+          const followUpAt = payload.newValue ?? payload.followUpAt;
+          await setConversationMetadataFollowUp(accountId, conversationId, followUpAt, { skipAudit: true });
+        }
+        if (payload.action === "set_filtered" || payload.field === "isFiltered") {
+          const isFiltered = payload.newValue ?? payload.isFiltered;
+          if (isFiltered !== undefined) {
+            await markEmailFiltered(accountId, conversationId, Boolean(isFiltered), { skipAudit: true });
+          }
+        }
+      }
+
+      if (payload.crdtDocBase64) {
+        const remoteDoc = deserializeMetadataDoc<PersonalMetadataState>(payload.crdtDocBase64);
+        const existing = await getThreadCrdtDoc(accountId, conversationId, "personal");
+        let merged: automerge.Doc<PersonalMetadataState>;
+        if (existing && existing.doc_base64) {
+          const localDoc = deserializeMetadataDoc<PersonalMetadataState>(existing.doc_base64);
+          merged = mergeMetadataDocs(localDoc, remoteDoc);
+        } else {
+          merged = remoteDoc;
+        }
+        await upsertThreadCrdtDoc({
+          account_id: accountId,
+          thread_id: conversationId,
+          scope: "personal",
+          doc_base64: serializeMetadataDoc(merged),
+        });
+        await reconcilePersonalMetadataToDb(accountId, conversationId, merged);
+      }
+    } else {
+      // Backwards-compatible legacy snapshot payload
+      if (payload.categories && payload.categories.length > 0) {
+        const category = payload.categories[0];
+        if (category) {
+          await setThreadCategory(accountId, conversationId, category, true);
+        }
+      }
+
+      if (payload.followUpAt) {
+        await insertFollowUpReminder(accountId, conversationId, conversationId, payload.followUpAt);
+      }
+
+      if (payload.personalLabels && payload.personalLabels.length > 0) {
+        await setConversationMetadataLabels(accountId, conversationId, payload.personalLabels, { skipAudit: true });
+      }
+
+      if (payload.crdtDocBase64) {
+        const remoteDoc = deserializeMetadataDoc<PersonalMetadataState>(payload.crdtDocBase64);
+        const existing = await getThreadCrdtDoc(accountId, conversationId, "personal");
+        let merged: automerge.Doc<PersonalMetadataState>;
+        if (existing && existing.doc_base64) {
+          const localDoc = deserializeMetadataDoc<PersonalMetadataState>(existing.doc_base64);
+          merged = mergeMetadataDocs(localDoc, remoteDoc);
+        } else {
+          merged = remoteDoc;
+        }
+        if (payload.isFiltered !== undefined && merged.isFiltered !== payload.isFiltered) {
+          merged = updatePersonalMetadataDoc(merged, { isFiltered: payload.isFiltered });
+        }
+        await upsertThreadCrdtDoc({
+          account_id: accountId,
+          thread_id: conversationId,
+          scope: "personal",
+          doc_base64: serializeMetadataDoc(merged),
+        });
+        await reconcilePersonalMetadataToDb(accountId, conversationId, merged);
+      } else if (payload.isFiltered !== undefined) {
+        const doc = await getOrInitPersonalMetadataDoc(accountId, conversationId, {
+          conversationId,
+          isFiltered: payload.isFiltered,
+        });
+        const updated = updatePersonalMetadataDoc(doc, { isFiltered: payload.isFiltered });
+        await savePersonalMetadataDoc(accountId, conversationId, updated);
+        await reconcilePersonalMetadataToDb(accountId, conversationId, updated);
+      }
+    }
+
+    appliedCount++;
+  }
+  return appliedCount;
+}
+
+function resolveExchangeMetadataFolderPath(folder: GraphFolderDto, byId: Map<string, GraphFolderDto>): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  let current: GraphFolderDto | undefined = folder;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    parts.unshift(current.displayName);
+    current = current.parentFolderId ? byId.get(current.parentFolderId) : undefined;
+  }
+  return parts.join("/");
+}
+
+/**
+ * Pull and apply remote .metadata sidecar entries for Exchange (msgraph / ews) accounts,
+ * scoped to the mailbox's retention policy (same daysBack window as regular folders).
+ */
+export async function syncExchangeSidecarMetadata(
+  accountId: string,
+  daysBack?: number,
+): Promise<number> {
+  const account = await getAccount(accountId);
+  if (!account || (account.provider !== "msgraph" && account.provider !== "ews")) {
+    return 0;
+  }
+  const isEws = account.provider === "ews";
+  const token = await ensureFreshToken(account);
+  const folders = isEws
+    ? await ewsListFolders(token, account.email)
+    : await msgraphListFolders(token);
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const sidecar = folders.find((f) =>
+    isSidecarFolder(f.displayName) || isSidecarFolder(resolveExchangeMetadataFolderPath(f, byId)),
+  );
+  if (!sidecar) return 0;
+
+  const syncDays = daysBack ?? await getMailboxSyncPeriod(accountId);
+  const receivedAfter = receivedAfterIso(syncDays);
+  const messages = isEws
+    ? await ewsListFolderMessages(token, account.email, sidecar.id, receivedAfter)
+    : await msgraphListFolderMessages(token, sidecar.id, receivedAfter);
+
+  let appliedCount = 0;
+  for (const msg of messages) {
+    const isHtml = (msg.bodyContentType || "").toLowerCase() === "html";
+    let rawText = extractSidecarBodyText(
+      isHtml ? null : (msg.bodyContent ?? null),
+      isHtml ? (msg.bodyContent ?? null) : null,
+    );
+    if (!rawText) {
+      try {
+        const raw = isEws
+          ? await ewsGetRaw(token, account.email, msg.id)
+          : await msgraphGetRaw(token, msg.id);
+        const headersEnd = /\r?\n\r?\n/.exec(raw);
+        if (headersEnd) {
+          rawText = extractSidecarBodyText(raw.slice(headersEnd.index + headersEnd[0].length), null);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!rawText) continue;
+    try {
+      appliedCount += await applyMetadataMessageText(accountId, rawText, `exchange-${msg.id}`);
+    } catch (e) {
+      console.warn(`[metadataSidecarSync] Failed to parse Exchange sidecar message ${msg.id}:`, e);
+    }
+  }
+  return appliedCount;
+}
+
 /**
  * Pull and apply remote metadata changes from the IMAP sidecar folder.
  * Supports both JSONL ledger format and backwards-compatible snapshot format.
@@ -353,6 +562,7 @@ export function parseMetadataLines(rawText: string, strict = false): any[] {
 export async function syncSidecarMetadata(
   accountId: string,
   config: ImapConfig,
+  daysBack?: number,
 ): Promise<number> {
   const folders = await imapListFolders(config);
   const sidecar = folders.find((f) => isSidecarFolder(f.path) || isSidecarFolder(f.name));
@@ -362,11 +572,13 @@ export async function syncSidecarMetadata(
 
   const folderPath = sidecar.raw_path || sidecar.path;
   const syncState = await getFolderSyncState(accountId, folderPath);
-  const status = await imapGetFolderStatus(config, folderPath);
+  const syncDays = daysBack ?? await getMailboxSyncPeriod(accountId);
+  const sinceDate = computeSinceDate(syncDays);
+  const searchResult = await imapSearchFolder(config, folderPath, sinceDate);
+  const status = searchResult.folder_status;
 
   const lastUid = syncState?.uidvalidity === status.uidvalidity ? syncState.last_uid : 0;
-  const allUids = await imapSearchAllUids(config, folderPath);
-  const newUids = allUids.filter((uid) => uid > lastUid);
+  const newUids = searchResult.uids.filter((uid) => uid > lastUid);
 
   if (newUids.length === 0) {
     return 0;
@@ -411,130 +623,7 @@ export async function syncSidecarMetadata(
       }
 
       try {
-        const items = parseMetadataLines(rawText, true);
-
-        for (const payload of items) {
-          const conversationId = payload.conversationId || payload.targetId;
-          if (!conversationId) continue;
-
-          // If this is an append-only ledger entry with an action
-          if (payload.action) {
-            const entryId = payload.id || `imap-${msg.uid}-${Date.now()}`;
-            await recordMetadataLedgerEntry({
-              id: entryId,
-              accountId,
-              conversationId,
-              timestamp: payload.timestamp ?? Date.now(),
-              entryJsonl: JSON.stringify(payload),
-              imapUid: msg.uid,
-              syncedToImap: true,
-            });
-
-            if (payload.action === "revert" || payload.isReversion) {
-              if (payload.revertedEntryId) {
-                await markMetadataChangeReverted(payload.revertedEntryId, entryId, payload.timestamp).catch(() => {});
-              }
-              if (payload.field === "labels") {
-                const labels = Array.isArray(payload.newValue) ? payload.newValue : [];
-                await setConversationMetadataLabels(accountId, conversationId, labels, { skipAudit: true });
-              } else if (payload.field === "category") {
-                await setConversationMetadataCategory(accountId, conversationId, payload.newValue, { skipAudit: true });
-              } else if (payload.field === "followUpAt") {
-                await setConversationMetadataFollowUp(accountId, conversationId, payload.newValue, { skipAudit: true });
-              } else if (payload.field === "isFiltered") {
-                await markEmailFiltered(accountId, conversationId, Boolean(payload.newValue), { skipAudit: true });
-              }
-            } else {
-              if (payload.action === "set_labels" || payload.field === "labels") {
-                const labels = payload.newValue ?? payload.personalLabels ?? payload.labels;
-                if (labels && Array.isArray(labels)) {
-                  await setConversationMetadataLabels(accountId, conversationId, labels, { skipAudit: true });
-                }
-              }
-              if (payload.action === "set_category" || payload.field === "category") {
-                const category = payload.newValue ?? (payload.categories ? payload.categories[0] : null);
-                await setConversationMetadataCategory(accountId, conversationId, category, { skipAudit: true });
-              }
-              if (payload.action === "set_followup" || payload.field === "followUpAt") {
-                const followUpAt = payload.newValue ?? payload.followUpAt;
-                await setConversationMetadataFollowUp(accountId, conversationId, followUpAt, { skipAudit: true });
-              }
-              if (payload.action === "set_filtered" || payload.field === "isFiltered") {
-                const isFiltered = payload.newValue ?? payload.isFiltered;
-                if (isFiltered !== undefined) {
-                  await markEmailFiltered(accountId, conversationId, Boolean(isFiltered), { skipAudit: true });
-                }
-              }
-            }
-
-            if (payload.crdtDocBase64) {
-              const remoteDoc = deserializeMetadataDoc<PersonalMetadataState>(payload.crdtDocBase64);
-              const existing = await getThreadCrdtDoc(accountId, conversationId, "personal");
-              let merged: automerge.Doc<PersonalMetadataState>;
-              if (existing && existing.doc_base64) {
-                const localDoc = deserializeMetadataDoc<PersonalMetadataState>(existing.doc_base64);
-                merged = mergeMetadataDocs(localDoc, remoteDoc);
-              } else {
-                merged = remoteDoc;
-              }
-              await upsertThreadCrdtDoc({
-                account_id: accountId,
-                thread_id: conversationId,
-                scope: "personal",
-                doc_base64: serializeMetadataDoc(merged),
-              });
-              await reconcilePersonalMetadataToDb(accountId, conversationId, merged);
-            }
-          } else {
-            // Backwards-compatible legacy snapshot payload
-            if (payload.categories && payload.categories.length > 0) {
-              const category = payload.categories[0];
-              if (category) {
-                await setThreadCategory(accountId, conversationId, category, true);
-              }
-            }
-
-            if (payload.followUpAt) {
-              await insertFollowUpReminder(accountId, conversationId, conversationId, payload.followUpAt);
-            }
-
-            if (payload.personalLabels && payload.personalLabels.length > 0) {
-              await setConversationMetadataLabels(accountId, conversationId, payload.personalLabels, { skipAudit: true });
-            }
-
-            if (payload.crdtDocBase64) {
-              const remoteDoc = deserializeMetadataDoc<PersonalMetadataState>(payload.crdtDocBase64);
-              const existing = await getThreadCrdtDoc(accountId, conversationId, "personal");
-              let merged: automerge.Doc<PersonalMetadataState>;
-              if (existing && existing.doc_base64) {
-                const localDoc = deserializeMetadataDoc<PersonalMetadataState>(existing.doc_base64);
-                merged = mergeMetadataDocs(localDoc, remoteDoc);
-              } else {
-                merged = remoteDoc;
-              }
-              if (payload.isFiltered !== undefined && merged.isFiltered !== payload.isFiltered) {
-                merged = updatePersonalMetadataDoc(merged, { isFiltered: payload.isFiltered });
-              }
-              await upsertThreadCrdtDoc({
-                account_id: accountId,
-                thread_id: conversationId,
-                scope: "personal",
-                doc_base64: serializeMetadataDoc(merged),
-              });
-              await reconcilePersonalMetadataToDb(accountId, conversationId, merged);
-            } else if (payload.isFiltered !== undefined) {
-              const doc = await getOrInitPersonalMetadataDoc(accountId, conversationId, {
-                conversationId,
-                isFiltered: payload.isFiltered,
-              });
-              const updated = updatePersonalMetadataDoc(doc, { isFiltered: payload.isFiltered });
-              await savePersonalMetadataDoc(accountId, conversationId, updated);
-              await reconcilePersonalMetadataToDb(accountId, conversationId, updated);
-            }
-          }
-
-          appliedCount++;
-        }
+        appliedCount += await applyMetadataMessageText(accountId, rawText, `imap-${msg.uid}`, msg.uid);
       } catch (e) {
         console.warn(`[metadataSidecarSync] Failed to parse sidecar message UID ${msg.uid}:`, e);
         throw e;
@@ -563,6 +652,7 @@ export async function syncSidecarMetadata(
 export async function hasPendingMetadata(
   accountId: string,
   config: ImapConfig,
+  daysBack?: number,
 ): Promise<boolean> {
   const folders = await imapListFolders(config);
   const sidecar = folders.find((f) => isSidecarFolder(f.path) || isSidecarFolder(f.name));
@@ -572,9 +662,13 @@ export async function hasPendingMetadata(
 
   const folderPath = sidecar.raw_path || sidecar.path;
   const syncState = await getFolderSyncState(accountId, folderPath);
-  const lastUid = syncState?.last_uid ?? 0;
-  const allUids = await imapSearchAllUids(config, folderPath);
-  return allUids.some((uid) => uid > lastUid);
+  const syncDays = daysBack ?? await getMailboxSyncPeriod(accountId);
+  const sinceDate = computeSinceDate(syncDays);
+  const searchResult = await imapSearchFolder(config, folderPath, sinceDate);
+  const lastUid = syncState && (syncState.uidvalidity == null || syncState.uidvalidity === searchResult.folder_status.uidvalidity)
+    ? syncState.last_uid
+    : 0;
+  return searchResult.uids.some((uid) => uid > lastUid);
 }
 
 /**

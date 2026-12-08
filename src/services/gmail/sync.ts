@@ -16,6 +16,7 @@ import { getThreadCategory, getThreadCategoryWithManual, setThreadCategory } fro
 import { getVipSenders } from "../db/notificationVips";
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { getBundleRule, holdThread, getNextDeliveryTime } from "../db/bundleRules";
+import { isSettingsFolder, isSidecarFolder } from "../imap/folderMapper";
 
 /** threads.list page size (Gmail's maximum). */
 const LIST_PAGE_SIZE = 500;
@@ -221,16 +222,20 @@ export async function syncLabels(
   accountId: string,
 ): Promise<void> {
   const response = await client.listLabels();
-  await Promise.all(response.labels.map((label) =>
-    upsertLabel({
-      id: label.id,
-      accountId,
-      name: label.name,
-      type: label.type ?? "user",
-      colorBg: label.color?.backgroundColor ?? null,
-      colorFg: label.color?.textColor ?? null,
-    }),
-  ));
+  await Promise.all(
+    response.labels
+      .filter((label) => !isSettingsFolder(label.name) && !isSidecarFolder(label.name))
+      .map((label) =>
+        upsertLabel({
+          id: label.id,
+          accountId,
+          name: label.name,
+          type: label.type ?? "user",
+          colorBg: label.color?.backgroundColor ?? null,
+          colorFg: label.color?.textColor ?? null,
+        }),
+      ),
+  );
 }
 
 /**
@@ -255,6 +260,7 @@ export async function initialSync(
     const saved = raw ? JSON.parse(raw) as Checkpoint : undefined;
     if (saved?.version === 1 && saved.daysBack === daysBack && typeof saved.historyId === "string" && saved.historyId && typeof saved.query === "string" && Number.isFinite(saved.completed) && Array.isArray(saved.storedIds)) checkpoint = saved;
   } catch { /* Invalid/old checkpoints start a fresh listing. */ }
+  let checkpointInitialized = Boolean(checkpoint);
   if (!checkpoint) {
     const afterDate = new Date();
     afterDate.setDate(afterDate.getDate() - daysBack);
@@ -263,8 +269,7 @@ export async function initialSync(
     const profile = await client.getProfile();
     checkpoint = {version:1, daysBack, query:`after:${afterStr}`, historyId:profile.historyId, completed:0, total:0, storedIds:[]};
   }
-  let checkpointInitialized = Boolean(checkpoint);
-  let lastSavedPageToken = checkpoint?.pageToken;
+  let lastSavedPageToken = checkpoint.pageToken;
   const save = async (): Promise<boolean> => {
     if (checkpointInitialized) {
       const raw = await getSetting(key);

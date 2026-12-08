@@ -37,7 +37,8 @@ import {
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { syncSidecarMetadata, syncBatchConversationLabelsToRemote, syncPendingSmartLabelMetadata } from "./metadataSidecarSync";
 import { syncFilterSettings, syncSettingsForAccount } from "./settingsSidecarSync";
-import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
+import { computeSinceDate, formatImapDate, getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
+export { computeSinceDate, formatImapDate };
 import { prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
 
 // ---------------------------------------------------------------------------
@@ -85,31 +86,7 @@ function delay(ms: number): Promise<void> {
 // IMAP SINCE date helpers
 // ---------------------------------------------------------------------------
 
-const IMAP_MONTH_NAMES = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-] as const;
-
-/**
- * Format a Date as `DD-Mon-YYYY` for the IMAP SINCE search criterion (RFC 3501 §6.4.4).
- */
-export function formatImapDate(date: Date): string {
-  const day = date.getUTCDate();
-  const month = IMAP_MONTH_NAMES[date.getUTCMonth()];
-  const year = date.getUTCFullYear();
-  return `${day}-${month}-${year}`;
-}
-
-/**
- * Compute a `DD-Mon-YYYY` SINCE date string for the given `daysBack` value.
- * Subtracts an extra day as a safety margin for timezone differences
- * (IMAP SINCE has date-only granularity, no time component).
- */
-export function computeSinceDate(daysBack: number): string {
-  const date = new Date();
-  date.setUTCDate(date.getUTCDate() - daysBack - 1);
-  return formatImapDate(date);
-}
+// (formatImapDate and computeSinceDate are re-exported from ../sync/mailboxSyncPeriod)
 
 // ---------------------------------------------------------------------------
 // Progress reporting
@@ -463,7 +440,7 @@ export async function imapInitialSync(
   // Sync any remote metadata from the sidecar folder before downloading emails
   // so we don't assume empty metadata items for existing conversations.
   try {
-    await syncSidecarMetadata(accountId, config);
+    await syncSidecarMetadata(accountId, config, daysBack);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in initial sync:`, err);
   }
@@ -1024,7 +1001,7 @@ export async function imapDeltaSync(
 
   // Sync sidecar metadata before downloading emails so we don't assume empty metadata
   if (!inboxOnly) try {
-    await syncSidecarMetadata(accountId, config);
+    await syncSidecarMetadata(accountId, config, daysBack);
   } catch (err) {
     console.warn(`[imapSync] Note on syncing sidecar metadata in delta sync:`, err);
   }

@@ -483,6 +483,101 @@ pub async fn msgraph_sync_page(
     .await
 }
 
+/// List all messages in a specific mail folder, optionally bounded by `receivedDateTime ge <received_after>`.
+/// When `received_after` is None (e.g. `.settings/*`), returns all messages across all time.
+pub async fn msgraph_list_folder_messages(
+    token: String,
+    folder_id: String,
+    received_after: Option<String>,
+) -> Result<Vec<GraphMessageDto>, String> {
+    if folder_id.trim().is_empty() {
+        return Err("Folder ID is required".to_string());
+    }
+    if let Some(after) = &received_after {
+        validate_datetime(after)?;
+    }
+    let client = reqwest::Client::new();
+    let encoded_folder: String = folder_id
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect();
+    let mut url = format!(
+        "https://graph.microsoft.com/v1.0/me/mailFolders/{encoded_folder}/messages?$top=100&$select=id,subject,receivedDateTime,sentDateTime,body,bodyPreview,parentFolderId,conversationId&$orderby=receivedDateTime%20asc"
+    );
+    if let Some(after) = &received_after {
+        url.push_str(&format!("&$filter=receivedDateTime%20ge%20{after}"));
+    }
+
+    let mut out = Vec::new();
+    for _ in 0..50 {
+        let response = client
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(30))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = response.error_for_status().map_err(|e| e.to_string())?;
+        let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+        if let Some(items) = body.get("value").and_then(|v| v.as_array()) {
+            for item in items {
+                let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                let body_obj = item.get("body");
+                let content_type = body_obj
+                    .and_then(|b| b.get("contentType"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                let content = body_obj
+                    .and_then(|b| b.get("content"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                out.push(GraphMessageDto {
+                    id,
+                    subject: item.get("subject").and_then(|v| v.as_str()).map(String::from),
+                    body_preview: item.get("bodyPreview").and_then(|v| v.as_str()).map(String::from),
+                    body_content: content,
+                    body_content_type: content_type,
+                    from: None,
+                    sender: None,
+                    to_recipients: Vec::new(),
+                    cc_recipients: Vec::new(),
+                    bcc_recipients: Vec::new(),
+                    reply_to: Vec::new(),
+                    received_date_time: item.get("receivedDateTime").and_then(|v| v.as_str()).map(String::from),
+                    sent_date_time: item.get("sentDateTime").and_then(|v| v.as_str()).map(String::from),
+                    is_read: true,
+                    is_draft: false,
+                    has_attachments: false,
+                    internet_message_id: None,
+                    headers: Vec::new(),
+                    importance: None,
+                    flag_status: None,
+                    parent_folder_id: item
+                        .get("parentFolderId")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .or_else(|| Some(folder_id.clone())),
+                    conversation_id: item.get("conversationId").and_then(|v| v.as_str()).map(String::from),
+                    attachments: Vec::new(),
+                    inference_classification: None,
+                    categories: Vec::new(),
+                });
+            }
+        }
+        match body.get("@odata.nextLink").and_then(|v| v.as_str()) {
+            Some(next) if !next.is_empty() => url = next.to_string(),
+            _ => break,
+        }
+    }
+    Ok(out)
+}
+
 pub async fn msgraph_get_message(token: String, message_id: String) -> Result<GraphMessageDto, String> {
     blocking(move || {
         let mut client = connect(&token)?;

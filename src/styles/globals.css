@@ -815,3 +815,8 @@ body {
 .ios-app[data-mobile-keyboard="open"] [data-composer-footer] {
   padding-block: 4px;
 }
+@media (max-width: 767px) {
+  .ios-app aside {
+    padding-bottom: max(56px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}

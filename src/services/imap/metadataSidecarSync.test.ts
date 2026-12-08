@@ -22,9 +22,18 @@ const mockCommands = {
   imapCreateFolder: vi.fn(),
   imapAppendMessage: vi.fn(),
   imapSearchAllUids: vi.fn(),
+  imapSearchFolder: vi.fn(),
   imapFetchMessages: vi.fn(),
   imapGetFolderStatus: vi.fn(),
 };
+
+vi.mock("../sync/mailboxSyncPeriod", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sync/mailboxSyncPeriod")>();
+  return {
+    ...actual,
+    getMailboxSyncPeriod: vi.fn(async () => 365),
+  };
+});
 
 vi.mock("./electronCommands", () => ({
   imapListFolders: vi.fn((config) => mockCommands.imapListFolders(config)),
@@ -33,6 +42,18 @@ vi.mock("./electronCommands", () => ({
     mockCommands.imapAppendMessage(config, folder, raw, flags)
   ),
   imapSearchAllUids: vi.fn((config, folder) => mockCommands.imapSearchAllUids(config, folder)),
+  imapSearchFolder: vi.fn(async (config, folder, sinceDate) => {
+    mockCommands.imapSearchFolder(config, folder, sinceDate);
+    const uids = (await mockCommands.imapSearchAllUids(config, folder)) ?? [];
+    const status = (await mockCommands.imapGetFolderStatus(config, folder)) ?? {
+      exists: uids.length,
+      uidvalidity: 1,
+      uidnext: 1,
+      unseen: 0,
+      highest_modseq: null,
+    };
+    return { uids, folder_status: status };
+  }),
   imapFetchMessages: vi.fn((config, folder, uids) => mockCommands.imapFetchMessages(config, folder, uids)),
   imapGetFolderStatus: vi.fn((config, folder) => mockCommands.imapGetFolderStatus(config, folder)),
 }));
@@ -620,6 +641,20 @@ describe("metadataSidecarSync", () => {
       expect(mockCategories["thread-ledger-sync"]?.category).toBe("Finance");
       expect(mockReminders["thread-ledger-sync"]?.remindAt).toBe(1730000000);
       expect(mockFolderSyncState["acc-1:.metadata"]?.last_uid).toBe(50);
+    });
+
+    it("passes the mailbox retention SINCE date when searching .metadata", async () => {
+      mockCommands.imapListFolders.mockResolvedValue([
+        { path: ".metadata", raw_path: ".metadata", name: ".metadata", delimiter: "/", special_use: null, exists: 0, unseen: 0 },
+      ]);
+      mockCommands.imapSearchAllUids.mockResolvedValue([]);
+      mockCommands.imapGetFolderStatus.mockResolvedValue({
+        exists: 0, uidvalidity: 100, uidnext: 1, unseen: 0, highest_modseq: null,
+      });
+
+      const { computeSinceDate } = await import("../sync/mailboxSyncPeriod");
+      await syncSidecarMetadata("acc-1", testConfig, 30);
+      expect(mockCommands.imapSearchFolder).toHaveBeenCalledWith(testConfig, ".metadata", computeSinceDate(30));
     });
   });
 });

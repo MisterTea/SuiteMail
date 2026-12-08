@@ -496,6 +496,20 @@ describe("initialSync streaming and recovery",()=>{
   expect(updateAccountSyncState).not.toHaveBeenCalled();
   vi.mocked(getSetting).mockResolvedValue(null);vi.mocked(setSetting).mockResolvedValue(undefined);
  });
+ it("starts a fresh listing when the stored checkpoint was cleared to empty string by full resync",async()=>{
+  const saved=new Map<string,string>([["gmail_initial_sync:resync",""]]);
+  vi.mocked(getSetting).mockImplementation(async key=>saved.get(key) ?? null);
+  vi.mocked(setSetting).mockImplementation(async(key,value)=>{saved.set(key,value);});
+  const c=client();
+  vi.mocked(c.listThreads).mockResolvedValue({threads:[{id:"t1",snippet:"",historyId:""}],resultSizeEstimate:1});
+  vi.mocked(c.getThreads).mockResolvedValue(new Map([["t1",{id:"t1",historyId:"100",messages:[message("m1","t1",["INBOX"],false)]}]]));
+  await initialSync(c,"resync",365);
+  expect(c.listThreads).toHaveBeenCalledTimes(1);
+  expect(c.getThreads).toHaveBeenCalledExactlyOnceWith(["t1"],"metadata");
+  expect(updateAccountSyncState).toHaveBeenCalledWith("resync","100");
+  expect(saved.get("gmail_initial_sync:resync")).toBe("");
+  vi.mocked(getSetting).mockResolvedValue(null);vi.mocked(setSetting).mockResolvedValue(undefined);
+ });
 });
 
 describe("backfillBodies", () => {

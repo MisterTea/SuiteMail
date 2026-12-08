@@ -52,6 +52,14 @@ export function msgraphSyncPage(
   return call("msgraph_sync_page", { token, link, receivedAfter, limit });
 }
 
+export function msgraphListFolderMessages(
+  token: string,
+  folderId: string,
+  receivedAfter: string | null = null,
+): Promise<GraphMessageDto[]> {
+  return call("msgraph_list_folder_messages", { token, folderId, receivedAfter });
+}
+
 export function msgraphGetMessage(token: string, messageId: string): Promise<GraphMessageDto> {
   return call("msgraph_get_message", { token, messageId });
 }

@@ -24,7 +24,10 @@ describe("ActionFeedbackToast", () => {
 
     render(<ActionFeedbackToast />);
 
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    const toast = screen.getByRole("status");
+    expect(toast).toBeInTheDocument();
+    expect(toast).toHaveClass("items-center");
+    expect(toast).not.toHaveClass("items-start");
     expect(screen.getByText("Conversation archived")).toBeInTheDocument();
   });
 

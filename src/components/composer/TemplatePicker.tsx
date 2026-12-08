@@ -62,7 +62,7 @@ export function TemplatePicker({ editor }: TemplatePickerProps) {
       </button>
 
       {isOpen && (
-        <div className="absolute bottom-full mb-1.5 right-0 sm:right-auto sm:left-0 bg-bg-primary/95 backdrop-blur-md border border-border-primary rounded-xl shadow-xl glass-modal w-60 max-w-[calc(100vw-2rem)] max-h-52 overflow-y-auto z-10 p-1 divide-y divide-border-secondary/40 animate-in fade-in zoom-in-95 duration-150">
+        <div className="absolute bottom-full mb-1.5 left-0 bg-bg-primary/95 backdrop-blur-md border border-border-primary rounded-xl shadow-xl glass-modal w-60 max-w-[calc(100vw-2rem)] max-h-52 overflow-y-auto z-10 p-1 divide-y divide-border-secondary/40 animate-in fade-in zoom-in-95 duration-150">
           {templates.map((tmpl) => (
             <button
               key={tmpl.id}

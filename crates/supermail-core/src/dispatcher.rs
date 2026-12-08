@@ -353,6 +353,14 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let res = ews::ews_sync_page(token, anchor, checkpoint, received_after, limit).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
+        "ews_list_folder_messages" => {
+            let token = args["token"].as_str().unwrap_or("").to_string();
+            let anchor = args["anchor"].as_str().unwrap_or("").to_string();
+            let folder_id = args.get("folderId").or_else(|| args.get("folder_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let received_after = args.get("receivedAfter").or_else(|| args.get("received_after")).and_then(|v| v.as_str()).map(String::from);
+            let res = ews::ews_list_folder_messages(token, anchor, folder_id, received_after).await?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
         "ews_get_message" => {
             let token = args["token"].as_str().unwrap_or("").to_string();
             let anchor = args["anchor"].as_str().unwrap_or("").to_string();
@@ -486,6 +494,14 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let received_after = args.get("receivedAfter").or_else(|| args.get("received_after")).and_then(|v| v.as_str()).map(String::from);
             let limit = args.get("limit").and_then(|v| v.as_u64()).map(|n| n as u32);
             let res = msgraph::msgraph_sync_page(token, link, received_after, limit).await?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        #[cfg(feature = "graph")]
+        "msgraph_list_folder_messages" => {
+            let token = args["token"].as_str().unwrap_or("").to_string();
+            let folder_id = args.get("folderId").or_else(|| args.get("folder_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let received_after = args.get("receivedAfter").or_else(|| args.get("received_after")).and_then(|v| v.as_str()).map(String::from);
+            let res = msgraph::msgraph_list_folder_messages(token, folder_id, received_after).await?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
         #[cfg(feature = "graph")]

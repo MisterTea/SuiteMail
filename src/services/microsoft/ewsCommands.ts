@@ -54,6 +54,15 @@ export function ewsSyncPage(
   });
 }
 
+export function ewsListFolderMessages(
+  token: string,
+  anchor: string,
+  folderId: string,
+  receivedAfter: string | null = null,
+): Promise<GraphMessageDto[]> {
+  return call("ews_list_folder_messages", { token, anchor, folderId, receivedAfter });
+}
+
 export function ewsGetMessage(
   token: string,
   anchor: string,

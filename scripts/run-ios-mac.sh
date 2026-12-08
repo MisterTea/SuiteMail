@@ -57,6 +57,9 @@ if [[ ! -f "$CORE" ]]; then
   exit 1
 fi
 
+npx vite build --mode ios
+npx cap copy ios
+
 xcodebuild \
   -project ios/App/App.xcodeproj \
   -scheme App \
