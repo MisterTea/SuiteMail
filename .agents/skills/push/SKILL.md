@@ -1,16 +1,16 @@
 ---
 name: push
 description: >-
-  Commit any uncommitted changes with a detailed message, pull with rebase from
-  origin/main, run GitHub Actions CI locally using nektos/act (iterating until
-  all jobs pass), and push directly to origin/main. Use when the user invokes
-  /push or asks to commit, rebase, verify CI locally with nektos/act, and push
-  to origin/main.
+  Commit any uncommitted changes with a detailed message, pull and rebase onto
+  the latest remote branch tip, run GitHub Actions CI locally using nektos/act
+  (iterating until all CI jobs pass), and push to origin. Use when the user
+  invokes /push or asks to commit, rebase, verify CI locally with nektos/act,
+  and push.
 ---
 
 # Commit, Rebase, Local CI & Push (`/push`)
 
-Commit pending changes with a detailed commit message, pull with rebase from `origin/main`, run the repository's GitHub Actions CI workflow (`.github/workflows/ci.yml`) locally using `nektos/act`, iterate on any failures until everything passes, and push directly to `origin/main`.
+Commit pending changes with a detailed commit message, pull and rebase onto the latest remote branch tip, run the repository's GitHub Actions CI workflow (`.github/workflows/ci.yml`) locally using `nektos/act`, iterate on any failures until everything passes, and push to the remote branch.
 
 ## Prerequisites
 
@@ -27,15 +27,17 @@ If Docker is not running or `act` is missing, stop and inform the user before pr
    - **Subject line**: Conventional Commit format (`type(scope): description`), imperative mood, under 72 characters.
    - **Body**: Blank line followed by a clear, detailed explanation of *what* changed, *why* it changed, and any notable implementation details or test coverage.
 
-## Step 2: Pull with Rebase
+## Step 2: Pull and Rebase on the Latest Branch Tip
 
-Sync with `origin/main` by pulling with rebase so CI validates the exact rebased tree that will be pushed:
+Sync the current branch with its latest remote tip before running CI so you validate the exact rebased tree that will be pushed:
 
 ```bash
-git pull --rebase origin main
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+git fetch origin
+git pull --rebase origin "$BRANCH"
 ```
 
-If rebase conflicts occur, resolve them carefully, `git rebase --continue`, and verify the rebased diff before proceeding.
+If the current branch does not exist on `origin` yet, rebase onto `origin/main` (`git rebase origin/main`). If rebase conflicts occur, resolve them carefully, `git rebase --continue`, and verify the rebased diff before proceeding.
 
 ## Step 3: Run Linux CI Jobs with `nektos/act`
 
@@ -96,15 +98,16 @@ If running on a non-macOS host, note clearly in the final summary that the `ios`
   4. Re-run the failing job, and once it passes, re-run any other jobs that could be affected by your fix.
 - Repeat until every job passes cleanly on the exact committed tree you intend to push.
 
-## Step 6: Push Directly to `origin/main`
+## Step 6: Push to Remote
 
-1. Verify the working tree is clean (`git status -s`) and check whether `origin/main` moved while CI ran:
+1. Verify the working tree is clean (`git status -s`) and check whether the remote branch tip moved while CI ran:
    ```bash
+   BRANCH=$(git rev-parse --abbrev-ref HEAD)
    git fetch origin
    ```
-   If `origin/main` has new commits, run `git pull --rebase origin main` and re-run CI before pushing.
-2. Push directly to `origin/main`:
+   If `origin/$BRANCH` has new commits, run `git pull --rebase origin "$BRANCH"` and re-run CI before pushing.
+2. Push to the remote branch:
    ```bash
-   git push origin HEAD:main
+   git push origin HEAD:"$BRANCH"
    ```
 3. Report the pushed commit SHA(s) and a brief summary of all CI jobs that passed.
