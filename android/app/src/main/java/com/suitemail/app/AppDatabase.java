@@ -25,7 +25,23 @@ final class AppDatabase {
      * Returns the rows affected by each statement.
      */
     static JSONArray transaction(Context context, Object[]... statements) throws Exception {
-        return (JSONArray) value(SuiteMailPlugin.databaseCall(context, "db_transaction", transactionArgs(statements).toString()));
+        try {
+            return (JSONArray) value(SuiteMailPlugin.databaseCall(context, "db_transaction", transactionArgs(statements).toString()));
+        } catch (IllegalStateException e) {
+            String msg = e.getMessage();
+            if (msg != null && msg.contains("Another transaction is in progress")) {
+                android.util.Log.w("SuiteMailDb", "Background db_transaction collided with active transaction (foreground="
+                    + BackgroundMailScheduler.foreground + ", statements=" + statements.length + ")");
+                try {
+                    CrashReporter.recordBreadcrumb(
+                        context,
+                        "db_race",
+                        "db_transaction collided (foreground=" + BackgroundMailScheduler.foreground + ", n=" + statements.length + ")"
+                    );
+                } catch (Throwable ignored) {}
+            }
+            throw e;
+        }
     }
 
     static JSONObject selectArgs(String query, Object... params) throws Exception {

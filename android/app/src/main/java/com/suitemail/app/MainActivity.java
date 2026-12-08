@@ -8,6 +8,8 @@ import com.getcapacitor.BridgeWebViewClient;
 
 public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle savedInstanceState) {
+        BackgroundMailScheduler.foreground = true;
+        BackgroundMailScheduler.cancelBackgroundWorkForForeground(this);
         CrashReporter.install(this);
         registerPlugin(SuiteMailPlugin.class);
         registerPlugin(AndroidUpdaterPlugin.class);
@@ -30,11 +32,15 @@ public class MainActivity extends BridgeActivity {
     @Override public void onResume() {
         super.onResume();
         BackgroundMailScheduler.foreground = true;
+        BackgroundMailScheduler.cancelBackgroundWorkForForeground(this);
     }
     @Override public void onPause() {
         BackgroundMailScheduler.foreground = false;
         SuiteMailPlugin.stopIdleWatchers();
         BackgroundMailScheduler.scheduleBackfill(this);
+        if (MailNotifications.hasPendingActions(this)) {
+            BackgroundMailScheduler.scheduleNotificationActions(this);
+        }
         super.onPause();
     }
 }

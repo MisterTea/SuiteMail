@@ -89,7 +89,17 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
     private var router: NotificationRouter?
     private var pendingOpen: [String: String]?
     private var deferred: [UNNotificationResponse] = []
+    private var nativeWorkers: [String: Task<Void, Never>] = [:]
     private let store = PendingActionStore.shared
+
+    /// Cancels in-flight background notification workers when the app enters the foreground so background
+    /// and foreground processing never contend on SQLite or provider state.
+    func cancelBackgroundRuns() {
+        for (_, worker) in nativeWorkers {
+            worker.cancel()
+        }
+        nativeWorkers.removeAll()
+    }
 
     // MARK: Setup
 
@@ -207,7 +217,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let text = userText?.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = PendingNotificationAction(
             id: UUID().uuidString, action: action, accountId: context.accountId, threadId: context.threadId,
-            fromAddress: context.fromAddress, subject: context.subject,
+            messageId: context.messageId, fromAddress: context.fromAddress, subject: context.subject,
             replyText: text?.isEmpty == false ? text : nil, notificationId: request.identifier,
             title: content.title, subtitle: content.subtitle.isEmpty ? nil : content.subtitle,
             body: content.body, created: Date(), inFlightUntil: nil)
@@ -238,25 +248,59 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
             box.worker?.cancel()
         }
         box.worker = Task { @MainActor in
+            defer { self.nativeWorkers.removeValue(forKey: item.id) }
             let deadline = Task {
                 try? await Task.sleep(nanoseconds: UInt64(NotificationActionRules.nativeDeadline * 1_000_000_000))
                 box.worker?.cancel()
             }
+            if BackgroundMail.shared.isForeground || Task.isCancelled {
+                deadline.cancel()
+                self.handOffToForegroundOrRelease(item)
+                done()
+                if box.assertion != .invalid { UIApplication.shared.endBackgroundTask(box.assertion) }
+                return
+            }
             let outcome = await self.execute(item)
             deadline.cancel()
+            if outcome == .queued && BackgroundMail.shared.isForeground {
+                // App moved to the foreground while this background action was yielding; hand off directly to JS.
+                self.handOffToForegroundOrRelease(item)
+                done()
+                if box.assertion != .invalid { UIApplication.shared.endBackgroundTask(box.assertion) }
+                return
+            }
             let cleanup = await self.complete(item, outcome, viaJS: false)
             done()
             await cleanup?()
             if box.assertion != .invalid { UIApplication.shared.endBackgroundTask(box.assertion) }
         }
+        if let worker = box.worker {
+            nativeWorkers[item.id] = worker
+        }
     }
 
-    /// Background refresh: retry Gmail actions that were queued while offline.
+    private func handOffToForegroundOrRelease(_ item: PendingNotificationAction) {
+        store.release(item.id)
+        if BackgroundMail.shared.isForeground, let plugin {
+            _ = store.claim([item.id], for: Self.jsClaimSeconds)
+            AppLog.write(level: "info", category: "bg_fg_handoff", message: "NotificationActions handed action \(item.action.rawValue) (\(item.id)) to foreground JS")
+            plugin.deliver(Self.jsPayload(item))
+        }
+    }
+
+    /// Background refresh: retry queued actions across all providers while in the background.
     func retryPending() async {
+        guard !BackgroundMail.shared.isForeground else { return }
         for item in store.claim(for: 60) {
-            if Task.isCancelled { store.release(item.id); continue }
+            if Task.isCancelled || BackgroundMail.shared.isForeground {
+                handOffToForegroundOrRelease(item)
+                continue
+            }
             let outcome = await execute(item)
-            if outcome == .queued { store.release(item.id); continue }
+            if outcome == .queued {
+                handOffToForegroundOrRelease(item)
+                continue
+            }
             _ = await complete(item, outcome, viaJS: false)
         }
     }
@@ -265,6 +309,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
 
     static func jsPayload(_ item: PendingNotificationAction) -> [String: Any] {
         var context: [String: Any] = ["accountId": item.accountId, "threadId": item.threadId]
+        if let messageId = item.messageId { context["messageId"] = messageId }
         if let from = item.fromAddress { context["fromAddress"] = from }
         if let subject = item.subject { context["subject"] = subject }
         var payload: [String: Any] = ["id": item.id, "action": item.action.rawValue, "context": context]
@@ -367,22 +412,52 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         "/threads/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)
     }
 
-    /// Runs the action against Gmail. `.queued` means nothing happened yet and it is safe to try again later;
-    /// a reply that might have been sent is never reported as queued.
+    /// Runs the action natively across Gmail, IMAP, MS Graph, and EWS. `.queued` means nothing happened yet
+    /// and it is safe to try again later; a reply that might have been sent is never reported as queued.
     func execute(_ item: PendingNotificationAction) async -> MailActionOutcome {
+        let account: [String: Any]
         let email: String
+        let provider: String
         do {
-            let rows = try await Self.select("SELECT email, provider FROM accounts WHERE id = $1 AND is_active = 1 LIMIT 1", [item.accountId])
-            guard let row = rows.first, let found = row["email"] as? String, let provider = row["provider"] as? String else { return .failed }
-            // IMAP accounts are executed by the app's own offline queue the next time it opens.
-            guard provider == "gmail_api" else { return .queued }
-            email = found
+            let rows = try await Self.select(
+                """
+                SELECT id, email, provider, imap_host, imap_port, imap_security, imap_username, imap_password,
+                       smtp_host, smtp_port, smtp_security, auth_method, oauth_provider, oauth_client_id,
+                       oauth_client_secret, oauth_tenant, access_token, refresh_token, token_expires_at,
+                       accept_invalid_certs
+                FROM accounts WHERE id = $1 AND is_active = 1 LIMIT 1
+                """,
+                [item.accountId]
+            )
+            guard let row = rows.first, let foundEmail = row["email"] as? String, let foundProvider = row["provider"] as? String else {
+                return .failed
+            }
+            account = row
+            email = foundEmail
+            provider = foundProvider
         } catch { return .queued }
 
+        switch provider {
+        case "gmail_api":
+            return await executeGmail(item, email: email)
+        case "imap":
+            return await executeImap(item, account: account, email: email)
+        case "msgraph", "ews":
+            return await executeMicrosoft(item, account: account, provider: provider, email: email)
+        default:
+            return .queued
+        }
+    }
+
+    private func executeGmail(_ item: PendingNotificationAction, email: String) async -> MailActionOutcome {
         do {
             if let labels = NotificationActionRules.labelsToRemove(item.action) {
                 let result = try await gmail(email, threadPath(item.threadId) + "/modify", method: "POST", json: ["removeLabelIds": labels])
-                return NotificationActionRules.outcome(forStatus: result.status, isSend: false)
+                let outcome = NotificationActionRules.outcome(forStatus: result.status, isSend: false)
+                if outcome == .success {
+                    await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: item.action)
+                }
+                return outcome
             }
             guard let text = item.replyText, !text.isEmpty else { return .failed }
             let thread = try await gmail(email, threadPath(item.threadId), method: "GET", query: [
@@ -397,13 +472,14 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
                 from: email, target: target, text: text,
                 signatureHTML: signature?.first?["body_html"] as? String,
                 messageIdDomain: email.split(separator: "@").last.map(String.init) ?? "suitemail.local")
-            try Task.checkCancellation()
+            if Task.isCancelled || BackgroundMail.shared.isForeground { return .queued }
             do {
                 let sent = try await gmail(email, "/messages/send", method: "POST",
                                            json: ["raw": NotificationActionRules.base64URL(mime), "threadId": item.threadId])
                 let outcome = NotificationActionRules.outcome(forStatus: sent.status, isSend: true)
                 if outcome == .success {
                     _ = try? await gmail(email, threadPath(item.threadId) + "/modify", method: "POST", json: ["removeLabelIds": ["UNREAD"]])
+                    await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
                 }
                 return outcome
             } catch {
@@ -412,6 +488,251 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         } catch {
             return NotificationActionRules.outcome(forError: error, isSend: false)
         }
+    }
+
+    private func buildImapOrSmtpConfig(_ account: [String: Any], email: String, smtp: Bool) async throws -> [String: Any]? {
+        guard let host = account[smtp ? "smtp_host" : "imap_host"] as? String, !host.isEmpty else { return nil }
+        let rawSecurity = (account[smtp ? "smtp_security" : "imap_security"] as? String ?? "tls").lowercased()
+        let security = rawSecurity == "ssl" ? "tls" : (["tls", "starttls", "none"].contains(rawSecurity) ? rawSecurity : "tls")
+        let oauth = (account["auth_method"] as? String) == "oauth2"
+        let password = oauth
+            ? try await BackgroundMail.providerToken(account, id: account["id"] as? String ?? "")
+            : try BackgroundMail.credential(account["imap_password"] as? String)
+        let username = (account["imap_username"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? email
+        let defaultPort = smtp ? 465 : 993
+        let port = (account[smtp ? "smtp_port" : "imap_port"] as? NSNumber)?.intValue ?? defaultPort
+        return [
+            "host": host,
+            "port": port,
+            "security": security,
+            "username": username,
+            "password": password,
+            "auth_method": oauth ? "oauth2" : "password",
+            "accept_invalid_certs": ((account["accept_invalid_certs"] as? NSNumber)?.intValue ?? 0) != 0,
+        ]
+    }
+
+    private func executeImap(_ item: PendingNotificationAction, account: [String: Any], email: String) async -> MailActionOutcome {
+        do {
+            switch item.action {
+            case .markRead:
+                guard let config = try await buildImapOrSmtpConfig(account, email: email, smtp: false) else { return .failed }
+                let byFolder = await resolveImapMessageRefs(accountId: item.accountId, threadId: item.threadId, messageId: item.messageId)
+                guard !byFolder.isEmpty else { return .queued }
+                for (folder, uids) in byFolder {
+                    _ = try await BackgroundMail.coreCall("imap_set_flags", [
+                        "config": config, "folder": folder, "uids": uids, "flags": ["Seen"], "add": true,
+                    ])
+                }
+                await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
+                return .success
+
+            case .archive:
+                guard let config = try await buildImapOrSmtpConfig(account, email: email, smtp: false) else { return .failed }
+                let labels = await resolveArchivedLabels(accountId: item.accountId, threadId: item.threadId)
+                try await pushImapSidecarLabels(config: config, email: email, threadId: item.threadId, labels: labels)
+                await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .archive, addArchiveLabel: true)
+                return .success
+
+            case .reply:
+                guard let text = item.replyText, !text.isEmpty,
+                      let smtpConfig = try await buildImapOrSmtpConfig(account, email: email, smtp: true),
+                      let target = await resolveLocalReplyTarget(item) else { return .failed }
+                let raw = await buildReplyBase64URL(accountId: item.accountId, email: email, target: target, text: text)
+                if Task.isCancelled || BackgroundMail.shared.isForeground { return .queued }
+                _ = try await BackgroundMail.coreCall("smtp_send_email", ["config": smtpConfig, "raw_email": raw])
+                if let imapConfig = try? await buildImapOrSmtpConfig(account, email: email, smtp: false) {
+                    let byFolder = await resolveImapMessageRefs(accountId: item.accountId, threadId: item.threadId, messageId: item.messageId)
+                    for (folder, uids) in byFolder {
+                        _ = try? await BackgroundMail.coreCall("imap_set_flags", [
+                            "config": imapConfig, "folder": folder, "uids": uids, "flags": ["Seen"], "add": true,
+                        ])
+                    }
+                }
+                await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
+                return .success
+            }
+        } catch {
+            return classifyCoreError(error, isSend: item.action == .reply)
+        }
+    }
+
+    private func executeMicrosoft(_ item: PendingNotificationAction, account: [String: Any], provider: String, email: String) async -> MailActionOutcome {
+        let isEws = provider == "ews"
+        do {
+            let token = try await BackgroundMail.providerToken(account, id: item.accountId)
+            switch item.action {
+            case .markRead, .archive:
+                var ids = await resolveDbMessageIds(accountId: item.accountId, threadId: item.threadId)
+                if let mid = item.messageId, !mid.isEmpty, !ids.contains(mid) { ids.append(mid) }
+                guard !ids.isEmpty else { return .queued }
+                let cmd: String
+                if item.action == .markRead {
+                    cmd = isEws ? "ews_update_flags" : "msgraph_update_flags"
+                } else {
+                    cmd = isEws ? "ews_move_message" : "msgraph_move_message"
+                }
+                for mid in ids {
+                    var args: [String: Any] = ["token": token, "messageId": mid]
+                    if isEws { args["anchor"] = email }
+                    if item.action == .markRead { args["isRead"] = true } else { args["destination"] = "archive" }
+                    _ = try await BackgroundMail.coreCall(cmd, args)
+                }
+                await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: item.action)
+                return .success
+
+            case .reply:
+                guard let text = item.replyText, !text.isEmpty,
+                      let target = await resolveLocalReplyTarget(item) else { return .failed }
+                let raw = await buildReplyBase64URL(accountId: item.accountId, email: email, target: target, text: text)
+                if Task.isCancelled || BackgroundMail.shared.isForeground { return .queued }
+                var sendArgs: [String: Any] = ["token": token, "rawBase64Url": raw]
+                if isEws { sendArgs["anchor"] = email }
+                _ = try await BackgroundMail.coreCall(isEws ? "ews_send_mime" : "msgraph_send_mime", sendArgs)
+                var ids = await resolveDbMessageIds(accountId: item.accountId, threadId: item.threadId)
+                if let mid = item.messageId, !mid.isEmpty, !ids.contains(mid) { ids.append(mid) }
+                let flagCmd = isEws ? "ews_update_flags" : "msgraph_update_flags"
+                for mid in ids {
+                    var flagArgs: [String: Any] = ["token": token, "messageId": mid, "isRead": true]
+                    if isEws { flagArgs["anchor"] = email }
+                    _ = try? await BackgroundMail.coreCall(flagCmd, flagArgs)
+                }
+                await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
+                return .success
+            }
+        } catch {
+            return classifyCoreError(error, isSend: item.action == .reply)
+        }
+    }
+
+    private func resolveDbMessageIds(accountId: String, threadId: String) async -> [String] {
+        guard let rows = try? await Self.select(
+            "SELECT id FROM messages WHERE account_id = $1 AND thread_id = $2", [accountId, threadId]
+        ) else { return [] }
+        return rows.compactMap { ($0["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+    }
+
+    private func resolveImapMessageRefs(accountId: String, threadId: String, messageId: String?) async -> [String: [Int]] {
+        var candidates = await resolveDbMessageIds(accountId: accountId, threadId: threadId)
+        if let messageId, !messageId.isEmpty { candidates.append(messageId) }
+        candidates.append(threadId)
+        var grouped: [String: [Int]] = [:]
+        var seen = Set<String>()
+        for candidate in candidates {
+            guard let ref = NotificationActionRules.parseImapMessageRef(candidate, accountId: accountId) else { continue }
+            let key = "\(ref.folder):\(ref.uid)"
+            guard seen.insert(key).inserted else { continue }
+            grouped[ref.folder, default: []].append(ref.uid)
+        }
+        return grouped
+    }
+
+    private func resolveArchivedLabels(accountId: String, threadId: String) async -> [String] {
+        var labels: [String] = []
+        if let rows = try? await Self.select(
+            "SELECT label_id FROM thread_labels WHERE account_id = $1 AND thread_id = $2", [accountId, threadId]
+        ) {
+            for row in rows {
+                if let label = row["label_id"] as? String, !label.isEmpty, label != "INBOX", !labels.contains(label) {
+                    labels.append(label)
+                }
+            }
+        }
+        if !labels.contains("archive") { labels.append("archive") }
+        return labels
+    }
+
+    private func pushImapSidecarLabels(config: [String: Any], email: String, threadId: String, labels: [String]) async throws {
+        let folders = try await BackgroundMail.coreCall("imap_list_folders", ["config": config]) as? [[String: Any]] ?? []
+        var sidecarFolder: String?
+        var hasProtonFolders = false
+        var hasProtonLabels = false
+        var delimiter = "/"
+        for (idx, folder) in folders.enumerated() {
+            let rawPath = folder["raw_path"] as? String ?? ""
+            let path = folder["path"] as? String ?? ""
+            let name = folder["name"] as? String ?? ""
+            if idx == 0, let d = folder["delimiter"] as? String, !d.isEmpty { delimiter = d }
+            if rawPath == "Folders" { hasProtonFolders = true }
+            if rawPath == "Labels" { hasProtonLabels = true }
+            if NotificationActionRules.isSidecarFolder(path) || NotificationActionRules.isSidecarFolder(name) {
+                sidecarFolder = rawPath.isEmpty ? path : rawPath
+                break
+            }
+        }
+        let target = sidecarFolder ?? ((hasProtonFolders && hasProtonLabels) ? "Folders\(delimiter).metadata" : ".metadata")
+        if sidecarFolder == nil {
+            _ = try? await BackgroundMail.coreCall("imap_create_folder", ["config": config, "folder": target])
+        }
+        let sidecarMime = NotificationActionRules.buildSidecarEmail(from: email, conversationId: threadId, personalLabels: labels)
+        _ = try await BackgroundMail.coreCall("imap_append_message", [
+            "config": config,
+            "folder": target,
+            "flags": "(\\Seen)",
+            "raw_message": NotificationActionRules.base64URL(sidecarMime),
+        ])
+    }
+
+    private func resolveLocalReplyTarget(_ item: PendingNotificationAction) async -> NotificationActionRules.ReplyTarget? {
+        let rows = try? await Self.select(
+            "SELECT reply_to, from_address, subject, message_id_header, references_header FROM messages WHERE account_id = $1 AND thread_id = $2 ORDER BY date DESC LIMIT 1",
+            [item.accountId, item.threadId]
+        )
+        return NotificationActionRules.replyTarget(
+            lastMessage: rows?.first, fallbackFrom: item.fromAddress, fallbackSubject: item.subject
+        )
+    }
+
+    private func buildReplyBase64URL(accountId: String, email: String, target: NotificationActionRules.ReplyTarget, text: String) async -> String {
+        let signature = try? await Self.select("SELECT body_html FROM signatures WHERE account_id = $1 AND is_default = 1 LIMIT 1", [accountId])
+        let mime = NotificationActionRules.replyMIME(
+            from: email, target: target, text: text,
+            signatureHTML: signature?.first?["body_html"] as? String,
+            messageIdDomain: email.split(separator: "@").last.map(String.init) ?? "suitemail.local"
+        )
+        return NotificationActionRules.base64URL(mime)
+    }
+
+    private func applyLocalDbSuccess(accountId: String, threadId: String, action: MailNotificationAction, addArchiveLabel: Bool = false) async {
+        guard !BackgroundMail.shared.isForeground else {
+            AppLog.write(level: "warn", category: "bg_fg_guard", message: "NotificationActions skipped local DB write for \(action.rawValue) in foreground")
+            return
+        }
+        do {
+            switch action {
+            case .markRead:
+                _ = try await BackgroundMail.committed([
+                    ("UPDATE threads SET is_read = 1 WHERE account_id = $1 AND id = $2", [accountId, threadId]),
+                    ("UPDATE messages SET is_read = 1 WHERE account_id = $1 AND thread_id = $2", [accountId, threadId]),
+                ])
+            case .archive:
+                var statements: [(String, [Any])] = [
+                    ("DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'INBOX'", [accountId, threadId]),
+                ]
+                if addArchiveLabel {
+                    statements.append((
+                        "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'archive')",
+                        [accountId, threadId]
+                    ))
+                }
+                _ = try await BackgroundMail.committed(statements)
+            case .reply:
+                break
+            }
+        } catch {
+            AppLog.write(level: "warn", category: "notifications", message: "Local DB update after background \(action.rawValue) failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func classifyCoreError(_ error: Error, isSend: Bool) -> MailActionOutcome {
+        if isSend { return .failed }
+        let msg = error.localizedDescription.lowercased()
+        if msg.contains("reconnected") || msg.contains("401") || msg.contains("403")
+            || msg.contains("unauthorized") || msg.contains("auth") || msg.contains("login")
+            || msg.contains("unavailable on ios") {
+            return .failed
+        }
+        return .queued
     }
 
     // MARK: Debug

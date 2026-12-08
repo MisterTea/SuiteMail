@@ -96,6 +96,7 @@ final class BackgroundMail {
         if active {
             worker?.cancel()
             backfillWorker?.cancel()
+            NotificationActions.shared.cancelBackgroundRuns()
         }
     }
 
@@ -262,7 +263,17 @@ final class BackgroundMail {
         }
     }
 
-    private static func credential(_ value: String?) throws -> String {
+    static func coreCall(_ command: String, _ args: [String: Any]) async throws -> Any {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    continuation.resume(returning: try MailCore.call(command, args))
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    static func credential(_ value: String?) throws -> String {
         guard let value, !value.isEmpty else { return "" }
         let fields = value.split(separator: ":")
         guard fields.count == 2 else { return value }
@@ -273,7 +284,7 @@ final class BackgroundMail {
         return String(decoding: try AES.GCM.open(box, using: SymmetricKey(data: key)), as: UTF8.self)
     }
 
-    private static func providerToken(_ account: [String: Any], id: String) async throws -> String {
+    static func providerToken(_ account: [String: Any], id: String) async throws -> String {
         let token = try credential(account["access_token"] as? String)
         let expires = (account["token_expires_at"] as? NSNumber)?.doubleValue ?? 0
         guard token.isEmpty || expires - Date().timeIntervalSince1970 <= 300 else { return token }
@@ -281,6 +292,7 @@ final class BackgroundMail {
               let provider = account["oauth_provider"] as? String else { throw MailError("Mail account needs to be reconnected.") }
         let tokenURL: String
         var scope: String?
+        var resource: String?
         switch provider {
         case "microsoft_graph":
             let tenant = account["oauth_tenant"] as? String ?? "organizations"
@@ -289,10 +301,17 @@ final class BackgroundMail {
             }
             tokenURL = "https://login.microsoftonline.com/\(tenant)/oauth2/v2.0/token"
             scope = "openid profile email offline_access User.Read Mail.ReadWrite Mail.Send"
+        case "microsoft_ews":
+            let tenant = account["oauth_tenant"] as? String ?? "organizations"
+            guard tenant.range(of: "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", options: .regularExpression) != nil else {
+                throw MailError("Microsoft account needs to be reconnected.")
+            }
+            tokenURL = "https://login.microsoftonline.com/\(tenant)/oauth2/token"
+            resource = "https://outlook.office.com"
         case "microsoft":
             tokenURL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
             scope = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email"
-        case "google":
+        case "google", "gmail":
             tokenURL = "https://oauth2.googleapis.com/token"
         case "yahoo":
             tokenURL = "https://api.login.yahoo.com/oauth2/get_token"
@@ -303,23 +322,29 @@ final class BackgroundMail {
         let refresh = try credential(stored)
         guard !refresh.isEmpty else { throw MailError("Mail account needs to be reconnected.") }
         let appSecret = try credential(account["oauth_client_secret"] as? String)
-        var args: [String: Any] = ["tokenUrl": tokenURL, "clientId": client, "refreshToken": refresh, "clientSecret": appSecret]
+        var args: [String: Any] = ["tokenUrl": tokenURL, "clientId": client, "refreshToken": refresh]
+        if !appSecret.isEmpty && provider != "microsoft_ews" { args["clientSecret"] = appSecret }
         if let scope { args["scope"] = scope }
+        if let resource { args["resource"] = resource }
         let response = try await providerCall("oauth_refresh_token", args) as? [String: Any]
         guard let access = response?["access_token"] as? String,
               let lifetime = response?["expires_in"] as? NSNumber,
               let key = try MailStorage.read("credential-key") else { throw MailError("Mail credential refresh failed.") }
         try Task.checkCancellation()
+        if await MainActor.run(body: { BackgroundMail.shared.isForeground }) {
+            AppLog.write(level: "warn", category: "bg_fg_guard", message: "BackgroundMail.providerToken skipped DB write in foreground")
+            return access
+        }
         func seal(_ value: String) throws -> String {
             let box = try AES.GCM.seal(Data(value.utf8), using: SymmetricKey(data: key))
             let nonce = box.nonce.withUnsafeBytes { Data($0) }
             return nonce.base64EncodedString() + ":" + (box.ciphertext + box.tag).base64EncodedString()
         }
         let rotated = try response?["refresh_token"].flatMap { $0 as? String }.map(seal) ?? stored
-        _ = try await execute(
+        _ = try await committed([(
             "UPDATE accounts SET access_token = $1, refresh_token = $2, token_expires_at = $3 WHERE id = $4 AND oauth_provider = $5 AND refresh_token = $6",
             [try seal(access), rotated ?? "", Int(Date().timeIntervalSince1970) + lifetime.intValue, id, provider, stored ?? ""]
-        )
+        )])
         return access
     }
 
@@ -512,18 +537,32 @@ final class BackgroundMail {
                 let address = (provider == "msgraph" ? from?["address"] : message["from_address"]) as? String ?? ""
                 let name = ((provider == "msgraph" ? from?["name"] : message["from_name"]) as? String ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+                let threadId = provider == "msgraph"
+                    ? ((message["conversationId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? batch[0])
+                    : batch[0]
                 content.title = name.isEmpty ? (address.isEmpty ? "New mail" : address) : name
                 content.subtitle = subject.isEmpty ? "(No subject)" : subject
                 content.body = content.subtitle
                 content.threadIdentifier = identifier
+                content.categoryIdentifier = NotificationActionRules.categoryIdentifier
+                var extra: [String: String] = [
+                    "accountId": id,
+                    "threadId": threadId,
+                    "messageId": batch[0],
+                    "subject": content.subtitle,
+                ]
+                if !address.isEmpty { extra["fromAddress"] = address }
+                var info: [String: Any] = ["cap_extra": extra]
+                for (k, v) in extra { info[k] = v }
+                content.userInfo = info
             } else {
                 identifier = "suitemail-provider-\(id)"
                 content.title = email
                 content.body = "\(batch.count) new emails"
                 content.threadIdentifier = "mailbox:\(id)"
+                content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
             }
             content.sound = .default
-            content.userInfo = ["accountId": id, "cap_extra": ["accountId": id]]
             do {
                 try await postNotification(identifier: identifier, content: content,
                                            subject: subject, summarize: summarize, deadline: deadline) { _ in
@@ -792,12 +831,14 @@ final class BackgroundMail {
             let extra: [String: String] = [
                 "accountId": accountId,
                 "threadId": item.threadId,
+                "messageId": item.messageId,
                 "fromAddress": item.fromAddress,
                 "subject": item.subject,
             ]
             content.userInfo = [
                 "accountId": accountId,
                 "threadId": item.threadId,
+                "messageId": item.messageId,
                 "fromAddress": item.fromAddress,
                 "subject": item.subject,
                 "cap_extra": extra,
@@ -850,18 +891,20 @@ final class BackgroundMail {
         try await database { try MailCore.call("db_select", ["query": query, "params": params]) } as? [[String: Any]] ?? []
     }
 
-    nonisolated private static func execute(_ query: String, _ params: [Any]) async throws -> Int {
+    nonisolated static func execute(_ query: String, _ params: [Any]) async throws -> Int {
         let result = try await database { try MailCore.call("db_execute", ["query": query, "params": params]) }
         return ((result as? [String: Any])?["rowsAffected"] as? NSNumber)?.intValue ?? 0
     }
 
     /// Runs the statements in their own committed transaction. The app's JS shares this SQLite connection and
     /// may have a transaction open (and later roll it back); BEGIN fails then, so a claim or a "sent" mark can
-    /// never be undone by someone else's rollback. Returns rows affected per statement.
-    nonisolated private static func committed(_ statements: [(String, [Any])]) async throws -> [Int] {
+    /// never be undone by someone else's rollback. Only rolls back if THIS call began the transaction.
+    nonisolated static func committed(_ statements: [(String, [Any])]) async throws -> [Int] {
         try await database {
-            _ = try MailCore.call("db_execute", ["query": "BEGIN IMMEDIATE", "params": []])
+            var began = false
             do {
+                _ = try MailCore.call("db_execute", ["query": "BEGIN IMMEDIATE", "params": []])
+                began = true
                 var affected: [Int] = []
                 for (query, params) in statements {
                     let result = try MailCore.call("db_execute", ["query": query, "params": params])
@@ -870,7 +913,11 @@ final class BackgroundMail {
                 _ = try MailCore.call("db_execute", ["query": "COMMIT", "params": []])
                 return affected
             } catch {
-                _ = try? MailCore.call("db_execute", ["query": "ROLLBACK", "params": []])
+                if began {
+                    _ = try? MailCore.call("db_execute", ["query": "ROLLBACK", "params": []])
+                } else {
+                    AppLog.write(level: "warn", category: "db_race", message: "BackgroundMail.committed collided with active transaction; skipped without rollback: \(error.localizedDescription)")
+                }
                 throw error
             }
         } as? [Int] ?? []
@@ -885,8 +932,10 @@ final class BackgroundMail {
             let columns = try await Self.select("SELECT name FROM pragma_table_info('scheduled_emails') WHERE name IN ('raw_mime', 'claimed_at')", [])
             guard columns.count == 2 else { return result } // The app hasn't migrated this database yet.
             let now = Self.now
-            _ = try await Self.execute("UPDATE scheduled_emails SET status = 'failed' WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < $1)",
-                                       [now - ScheduledSendRules.staleSendingSeconds])
+            _ = try await Self.committed([(
+                "UPDATE scheduled_emails SET status = 'failed' WHERE status = 'sending' AND (claimed_at IS NULL OR claimed_at < $1)",
+                [now - ScheduledSendRules.staleSendingSeconds]
+            )])
             let due = try await Self.select("SELECT id FROM scheduled_emails WHERE status = 'pending' AND raw_mime IS NOT NULL AND "
                                             + ScheduledSendRules.dueSQL("$1") + " ORDER BY scheduled_at ASC", [now])
             for row in due {

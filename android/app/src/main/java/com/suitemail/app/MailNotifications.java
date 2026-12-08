@@ -410,9 +410,24 @@ final class MailNotifications {
         String contextJson,
         String replyText
     ) {
+        return enqueuePendingAction(context, action, contextJson, replyText, 0L);
+    }
+
+    static synchronized JSObject enqueuePendingAction(
+        Context context,
+        String action,
+        String contextJson,
+        String replyText,
+        long claimForMs
+    ) {
+        long now = System.currentTimeMillis();
         JSObject payload = new JSObject();
         payload.put("id", UUID.randomUUID().toString());
         payload.put("action", action);
+        payload.put("createdAt", now);
+        if (claimForMs > 0L) {
+            payload.put("inFlightUntil", now + claimForMs);
+        }
         if (replyText != null) {
             payload.put("replyText", replyText);
         }
@@ -423,7 +438,7 @@ final class MailNotifications {
         }
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
+        JSONArray queue = pruneExpired(readArray(prefs, PREFS_PENDING_KEY), now);
         queue.put(payload);
         while (queue.length() > MAX_PENDING_ACTIONS) {
             queue.remove(0);
@@ -432,9 +447,14 @@ final class MailNotifications {
         return payload;
     }
 
+    static synchronized boolean hasPendingActions(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return pruneExpired(readArray(prefs, PREFS_PENDING_KEY), System.currentTimeMillis()).length() > 0;
+    }
+
     static synchronized JSArray readPendingActions(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
+        JSONArray queue = pruneExpired(readArray(prefs, PREFS_PENDING_KEY), System.currentTimeMillis());
         JSArray result = new JSArray();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject item = queue.optJSONObject(i);
@@ -444,6 +464,72 @@ final class MailNotifications {
             } catch (Exception ignored) {}
         }
         return result;
+    }
+
+    /**
+     * Atomically claims all pending actions that are not currently owned by another runner
+     * (native background worker or JS) for `claimForMs` milliseconds.
+     */
+    static synchronized JSArray claimPendingActions(Context context, long claimForMs) {
+        long now = System.currentTimeMillis();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSONArray queue = pruneExpired(readArray(prefs, PREFS_PENDING_KEY), now);
+        JSArray claimed = new JSArray();
+        boolean changed = false;
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.optJSONObject(i);
+            if (item == null) continue;
+            long inFlightUntil = item.optLong("inFlightUntil", 0L);
+            if (inFlightUntil > now) continue;
+            try {
+                item.put("inFlightUntil", now + claimForMs);
+                claimed.put(new JSObject(item.toString()));
+                changed = true;
+            } catch (Exception ignored) {}
+        }
+        if (changed) {
+            prefs.edit().putString(PREFS_PENDING_KEY, queue.toString()).commit();
+        }
+        return claimed;
+    }
+
+    static synchronized JSObject handOffPendingActionToJs(Context context, String actionId, long claimForMs) {
+        if (actionId == null || actionId.isEmpty()) return null;
+        long now = System.currentTimeMillis();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
+        JSObject handed = null;
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.optJSONObject(i);
+            if (item != null && actionId.equals(item.optString("id", ""))) {
+                try {
+                    item.put("inFlightUntil", now + claimForMs);
+                    handed = new JSObject(item.toString());
+                } catch (Exception ignored) {}
+                break;
+            }
+        }
+        if (handed != null) {
+            prefs.edit().putString(PREFS_PENDING_KEY, queue.toString()).commit();
+        }
+        return handed;
+    }
+
+    static synchronized void releasePendingAction(Context context, String actionId) {
+        if (actionId == null || actionId.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSONArray queue = readArray(prefs, PREFS_PENDING_KEY);
+        boolean changed = false;
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.optJSONObject(i);
+            if (item != null && actionId.equals(item.optString("id", ""))) {
+                item.remove("inFlightUntil");
+                changed = true;
+            }
+        }
+        if (changed) {
+            prefs.edit().putString(PREFS_PENDING_KEY, queue.toString()).commit();
+        }
     }
 
     static synchronized void acknowledgePendingAction(Context context, String actionId) {
@@ -458,6 +544,20 @@ final class MailNotifications {
             }
         }
         prefs.edit().putString(PREFS_PENDING_KEY, updated.toString()).commit();
+    }
+
+    private static JSONArray pruneExpired(JSONArray queue, long now) {
+        long cutoff = now - NotificationActionRules.MAX_PENDING_AGE_MS;
+        JSONArray fresh = new JSONArray();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.optJSONObject(i);
+            if (item == null) continue;
+            long createdAt = item.optLong("createdAt", now);
+            if (createdAt >= cutoff) {
+                fresh.put(item);
+            }
+        }
+        return fresh;
     }
 
     private static JSONArray readArray(SharedPreferences prefs, String key) {

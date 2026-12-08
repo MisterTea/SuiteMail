@@ -29,7 +29,12 @@ public class MailNotificationActionReceiver extends BroadcastReceiver {
         }
 
         MailNotifications.cancelNotification(context, notificationId, group);
-        JSObject payload = MailNotifications.enqueuePendingAction(context, action, contextJson, replyText);
-        SuiteMailPlugin.deliverNotificationAction(payload);
+        if (SuiteMailPlugin.canDeliverLiveToForeground()) {
+            JSObject payload = MailNotifications.enqueuePendingAction(context, action, contextJson, replyText, 120_000L);
+            SuiteMailPlugin.deliverNotificationAction(payload);
+        } else {
+            MailNotifications.enqueuePendingAction(context, action, contextJson, replyText, 0L);
+            BackgroundMailScheduler.scheduleNotificationActions(context);
+        }
     }
 }

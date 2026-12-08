@@ -49,5 +49,17 @@ final class BackgroundMailStore {
         return file.delete();
     }
     }
+    void removeLabel(String accountId,String threadId,String labelId) { synchronized(LOCK) {
+        try {
+            File file=file(accountId,threadId);
+            if(!file.exists())return;
+            JSONObject entry=read(file);
+            JSONObject thread=entry.optJSONObject("thread");
+            if(NotificationActionRules.removeLabelFromCachedThread(thread, labelId)) {
+                put(accountId, threadId, thread);
+            }
+        } catch (Exception ignored) {}
+    }
+    }
     int count(){File[] files=directory.listFiles((dir,name)->name.endsWith(".json"));return files==null?0:files.length;}
 }

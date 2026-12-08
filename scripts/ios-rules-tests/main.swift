@@ -161,4 +161,50 @@ let timedOut = await S.result(before: Date().addingTimeInterval(0.02)) {
 }
 check(timedOut == nil, "late inference yields the fallback")
 
+// Multi-backend notification action rules (IMAP, MS Graph, EWS)
+let bgRef = R.parseImapMessageRef("imap:INBOX:42", accountId: "acc-1")
+check(bgRef == R.ImapMessageRef(folder: "INBOX", uid: 42), "parses background imap:folder:uid ref")
+let dbRef = R.parseImapMessageRef("imap-acc-1-Work/Sub-Folder-123", accountId: "acc-1")
+check(dbRef == R.ImapMessageRef(folder: "Work/Sub-Folder", uid: 123), "parses local DB imap-account-folder-uid ref")
+check(R.parseImapMessageRef("imap-other-INBOX-12", accountId: "acc-1") == nil, "rejects mismatched account prefix")
+
+let localReply = R.replyTarget(
+    lastMessage: [
+        "from_address": "Bob <bob@example.com>",
+        "subject": "Status",
+        "message_id_header": "<m2@example.com>",
+        "references_header": "<m1@example.com>",
+    ],
+    fallbackFrom: "fallback@example.com",
+    fallbackSubject: "Fallback"
+)
+check(localReply?.recipient == "bob@example.com", "local DB reply target uses from_address")
+check(localReply?.subject == "Re: Status", "local DB reply target prefixes Re:")
+check(localReply?.references == "<m1@example.com> <m2@example.com>", "local DB reply target chains References")
+
+let ctxWithMsg = R.context(from: ["cap_extra": ["accountId": "a1", "threadId": "t1", "messageId": "m1"]])
+check(ctxWithMsg?.messageId == "m1", "notification context preserves messageId")
+
+check(R.isSidecarFolder(".metadata"), "matches root .metadata folder")
+check(R.isSidecarFolder("Folders/.metadata"), "matches Proton Folders/.metadata folder")
+check(!R.isSidecarFolder("INBOX"), "does not match INBOX as sidecar")
+let sidecar = R.buildSidecarEmail(from: "me@example.com", conversationId: "t-9", personalLabels: ["archive"], now: Date(timeIntervalSince1970: 1_704_067_200))
+check(sidecar.contains("Subject: SuperMail-Personal-Metadata: t-9\r\n"), "sidecar email sets subject")
+check(sidecar.contains("\"personalLabels\":[\"archive\"]"), "sidecar email embeds personalLabels")
+
+// Concurrent rules access stress check
+let concurrentOk = await withTaskGroup(of: Bool.self) { group in
+    for i in 0..<16 {
+        group.addTask {
+            let ref = R.parseImapMessageRef("imap:INBOX:\(i + 1)", accountId: "acc-\(i)")
+            let email = R.buildSidecarEmail(from: "me@example.com", conversationId: "t-\(i)", personalLabels: ["archive"])
+            return ref?.uid == i + 1 && email.contains("t-\(i)")
+        }
+    }
+    var all = true
+    for await ok in group { all = all && ok }
+    return all
+}
+check(concurrentOk, "concurrent rules helpers are thread-safe")
+
 if failures == 0 { print("iOS notification rules: all checks passed") } else { print("\(failures) check(s) failed"); exit(1) }

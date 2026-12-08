@@ -335,7 +335,7 @@ export async function initNotifications(): Promise<void> {
         .catch((error) => console.warn("Could not load pending mail notification actions", error));
     };
     drainPendingActions();
-    if (platform === "ios" && typeof document !== "undefined") {
+    if ((platform === "android" || platform === "ios") && typeof document !== "undefined") {
       // Actions tapped while the app was suspended or queued natively run once the app is back.
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") drainPendingActions();

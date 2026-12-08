@@ -27,15 +27,39 @@ public final class BackgroundMailScheduler {
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).addTag(TAG).build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, work);
     }
+    static final String PUSH_NAME = "suitemail-gmail-push";
     static void schedulePush(Context context) {
         if (foreground || !enabled(context)) return;
         OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(BackgroundMailWorker.class)
             .setInputData(new Data.Builder().putBoolean(PUSH_ONLY, true).build())
             .setConstraints(constraints()).setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS).addTag(TAG).build();
         // One wake-up drains Gmail history for every opted-in account, including collapsed push messages.
-        WorkManager.getInstance(context).enqueueUniqueWork("suitemail-gmail-push", ExistingWorkPolicy.KEEP, work);
+        WorkManager.getInstance(context).enqueueUniqueWork(PUSH_NAME, ExistingWorkPolicy.KEEP, work);
     }
     static final String SCHEDULED_SEND = "suitemail-scheduled-send";
+    static final String NOTIFICATION_ACTIONS = "suitemail-notification-actions";
+    /** Notification actions must run even when periodic background sync is off. */
+    static OneTimeWorkRequest buildNotificationActionsRequest() {
+        return new OneTimeWorkRequest.Builder(NotificationActionWorker.class)
+            .setConstraints(constraints())
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+            .build();
+    }
+    static void scheduleNotificationActions(Context context) {
+        if (foreground) return;
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            NOTIFICATION_ACTIONS,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            buildNotificationActionsRequest()
+        );
+    }
+    static void cancelBackgroundWorkForForeground(Context context) {
+        WorkManager wm = WorkManager.getInstance(context);
+        wm.cancelUniqueWork(NOTIFICATION_ACTIONS);
+        wm.cancelUniqueWork(BACKFILL_NAME);
+        wm.cancelUniqueWork(PUSH_NAME);
+    }
     /** Scheduled mail must go out even when background sync is off or the battery is low, so it has its own job. */
     static void scheduleScheduledSend(Context context) {
         PeriodicWorkRequest work = new PeriodicWorkRequest.Builder(ScheduledSendWorker.class,15,TimeUnit.MINUTES)
@@ -55,7 +79,7 @@ public final class BackgroundMailScheduler {
             .build();
     }
     static void scheduleBackfill(Context context) {
-        if (!enabled(context)) return;
+        if (foreground || !enabled(context)) return;
         WorkManager.getInstance(context).enqueueUniqueWork(BACKFILL_NAME, ExistingWorkPolicy.KEEP, buildBackfillRequest());
     }
     static void setEnabled(Context context, boolean enabled) {

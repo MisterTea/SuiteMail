@@ -22,6 +22,18 @@ fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 supermail_core::db::db_execute(query, params)
             }
         }
+        "db_transaction" => {
+            let list = args["statements"]
+                .as_array()
+                .ok_or("Missing statements")?;
+            let mut statements = Vec::with_capacity(list.len());
+            for item in list {
+                let query = item["query"].as_str().ok_or("Missing statement query")?.to_string();
+                let params = item["params"].as_array().cloned().unwrap_or_default();
+                statements.push((query, params));
+            }
+            supermail_core::db::db_transaction(statements)
+        }
         "background_mail_check" => {
             let provider_command = string("command")?;
             if !matches!(provider_command,
@@ -36,7 +48,7 @@ fn dispatch(command: &str, args: Value) -> Result<Value, String> {
             })
         }
         command if command.starts_with("imap_") || command.starts_with("smtp_") ||
-            command.starts_with("msgraph_") ||
+            command.starts_with("msgraph_") || command.starts_with("ews_") ||
             matches!(command, "oauth_device_code_begin" | "oauth_device_code_poll" | "oauth_refresh_token") => RUNTIME
             .get_or_init(|| tokio::runtime::Runtime::new().expect("Tokio runtime"))
             .block_on(supermail_core::dispatcher::dispatch(command, args)),

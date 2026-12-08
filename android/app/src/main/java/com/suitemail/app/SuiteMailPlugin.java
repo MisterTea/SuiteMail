@@ -95,6 +95,10 @@ public class SuiteMailPlugin extends Plugin {
         }
     }
 
+    static boolean canDeliverLiveToForeground() {
+        return BackgroundMailScheduler.foreground && activeInstance.get() != null;
+    }
+
     static void deliverNotificationAction(JSObject payload) {
         SuiteMailPlugin plugin = activeInstance.get();
         if (plugin != null && payload != null) {
@@ -131,7 +135,7 @@ public class SuiteMailPlugin extends Plugin {
     @PluginMethod public void getPendingNotificationActions(PluginCall call) {
         try {
             JSObject result = new JSObject();
-            result.put("actions", MailNotifications.readPendingActions(getContext()));
+            result.put("actions", MailNotifications.claimPendingActions(getContext(), 120_000L));
             call.resolve(result);
         } catch (Exception e) {
             call.reject("Cannot read pending notification actions", e);
@@ -162,6 +166,7 @@ public class SuiteMailPlugin extends Plugin {
     @PluginMethod public void invoke(PluginCall call) {
         String command = call.getString("command");
         if (command == null) { call.reject("Missing command"); return; }
+        if ("db_init".equals(command)) { call.reject("Database initialization is managed by SuiteMail."); return; }
         JSObject args = call.getObject("args", new JSObject());
         if ("android_device_info".equals(command)) {
             JSObject info = new JSObject();
@@ -375,7 +380,7 @@ public class SuiteMailPlugin extends Plugin {
             process = new ProcessBuilder(
                 "logcat", "-d", "-v", "time", "-t", "400", "--pid=" + pid,
                 "-s", "SuiteMailJs", "SuiteMailProton", "SuiteMailImap", "SuiteMailBackfill",
-                "BackgroundMailWorker", "AndroidRuntime", "WM-WorkerWrapper", "SuiteMailCrash"
+                "SuiteMailDb", "BackgroundMailWorker", "NotificationActionWorker", "AndroidRuntime", "WM-WorkerWrapper", "SuiteMailCrash"
             ).redirectErrorStream(true).start();
             try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {

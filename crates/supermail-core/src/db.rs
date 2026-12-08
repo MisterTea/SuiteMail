@@ -308,8 +308,44 @@ mod tests {
 
         // Never joins (and so can never be rolled back by) a transaction someone else opened.
         db_execute("BEGIN", vec![]).unwrap();
-        assert!(db_transaction(vec![("UPDATE items SET count = 1".into(), vec![])]).is_err());
-        db_execute("ROLLBACK", vec![]).unwrap();
+        db_execute(
+            "INSERT INTO items (id, count, title) VALUES ($1, $2, $3);",
+            vec![json!("fg-1"), json!(100), json!("Foreground")],
+        )
+        .unwrap();
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            handles.push(std::thread::spawn(|| {
+                let err = db_transaction(vec![("UPDATE items SET count = -1".into(), vec![])])
+                    .expect_err("background db_transaction must refuse to run inside open transaction");
+                assert!(err.contains("Another transaction is in progress"), "unexpected error: {err}");
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        db_execute("COMMIT", vec![]).unwrap();
+        let fg_rows = db_select("SELECT count FROM items WHERE id = $1", vec![json!("fg-1")]).unwrap();
+        assert_eq!(fg_rows[0]["count"], 100);
+        let orig_rows = db_select("SELECT count FROM items WHERE id = $1", vec![json!("item-1")]).unwrap();
+        assert_eq!(orig_rows[0]["count"], 43);
+
+        // Concurrent committed transactions serialize cleanly without losing updates.
+        let mut inc_handles = Vec::new();
+        for _ in 0..8 {
+            inc_handles.push(std::thread::spawn(|| {
+                db_transaction(vec![(
+                    "UPDATE items SET count = count + 1 WHERE id = $1".into(),
+                    vec![json!("fg-1")],
+                )])
+                .unwrap();
+            }));
+        }
+        for handle in inc_handles {
+            handle.join().unwrap();
+        }
+        let final_fg = db_select("SELECT count FROM items WHERE id = $1", vec![json!("fg-1")]).unwrap();
+        assert_eq!(final_fg[0]["count"], 108);
 
         let _ = std::fs::remove_dir_all(temp_dir);
     }

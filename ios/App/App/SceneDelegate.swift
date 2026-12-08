@@ -7,6 +7,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
+        if windowScene.activationState != .background {
+            BackgroundMail.shared.setForeground(true)
+        }
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = SuiteMailViewController()
         window?.makeKeyAndVisible()
@@ -22,6 +25,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         BackgroundMail.shared.setForeground(true)
         AppleModelReadyAlert.checkInForeground()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        BackgroundMail.shared.setForeground(true)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

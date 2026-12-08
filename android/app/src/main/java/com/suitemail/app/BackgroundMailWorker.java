@@ -39,7 +39,7 @@ public class BackgroundMailWorker extends Worker {
     private static final String GMAIL_URL="https://gmail.googleapis.com/gmail/v1/users/me";
     private static class Paused extends Exception {}
     private static class BudgetExpired extends Paused {}
-    private static class Reconnect extends Exception {}
+    static class Reconnect extends Exception {}
     private static class HttpError extends IOException {
         final int status;
         HttpError(int status){super("Google HTTP "+status);this.status=status;}
@@ -292,7 +292,7 @@ public class BackgroundMailWorker extends Worker {
     }
 
     private void notifyNewMessages(String accountId,String accountEmail,List<NotifiableMessage> arrivals,String provider){
-        if(arrivals.isEmpty() || !MailNotifications.canPost(context))return;
+        if(BackgroundMailScheduler.foreground || arrivals.isEmpty() || !MailNotifications.canPost(context))return;
         List<NotifiableMessage> fresh=new ArrayList<>();
         for(NotifiableMessage item:arrivals){
             if(!shouldNotifyForAccount(accountId,item.fromAddress))continue;
@@ -312,6 +312,7 @@ public class BackgroundMailWorker extends Worker {
                 JSObject extra=new JSObject();
                 extra.put("accountId",accountId);
                 extra.put("threadId",item.threadId);
+                if(!item.messageId.isEmpty())extra.put("messageId",item.messageId);
                 if(!item.fromAddress.isEmpty())extra.put("fromAddress",item.fromAddress);
                 extra.put("subject",item.subject);
                 int notifId=Math.abs((accountId+":"+item.messageId).hashCode()&0x1fffffff);
@@ -330,6 +331,11 @@ public class BackgroundMailWorker extends Worker {
     }
 
     private boolean claimNotification(String accountId, String provider, String messageId) {
+        if (BackgroundMailScheduler.foreground) {
+            android.util.Log.w("SuiteMailDb", "BackgroundMailWorker skipped claimNotification in foreground");
+            try { CrashReporter.recordBreadcrumb(context, "bg_fg_guard", "BackgroundMailWorker skipped claimNotification"); } catch (Throwable ignored) {}
+            return false;
+        }
         if ("imap".equals(provider)) {
             int uidSeparator = messageId.lastIndexOf(':');
             if (uidSeparator <= 5) return false;
@@ -473,6 +479,10 @@ public class BackgroundMailWorker extends Worker {
     }
 
     private byte[] loadDeviceKey() {
+        return loadDeviceKey(context);
+    }
+
+    static byte[] loadDeviceKey(Context context) {
         File keyFile = new File(context.getFilesDir(), "suitemail.key");
         if (!keyFile.exists()) keyFile = new File(context.getFilesDir(), "velo.key");
         if (!keyFile.exists()) return null;
@@ -570,7 +580,7 @@ public class BackgroundMailWorker extends Worker {
         return -1L;
     }
 
-    private static String mapImapSecurity(String security) {
+    static String mapImapSecurity(String security) {
         if (security == null) return "tls";
         String lower = security.toLowerCase(Locale.US);
         if ("starttls".equals(lower)) return "starttls";
@@ -579,6 +589,10 @@ public class BackgroundMailWorker extends Worker {
     }
 
     private String ensureOAuthToken(JSONObject account, byte[] deviceKey) throws Exception {
+        return ensureOAuthToken(context, account, deviceKey);
+    }
+
+    static String ensureOAuthToken(Context context, JSONObject account, byte[] deviceKey) throws Exception {
         String accountId = AppDatabase.string(account, "id");
         String oauthProvider = AppDatabase.string(account, "oauth_provider");
         String rawAccess = AppDatabase.string(account, "access_token");
@@ -635,6 +649,11 @@ public class BackgroundMailWorker extends Worker {
         String newAccess = tokens.getString("access_token");
         String newRefresh = tokens.optString("refresh_token", "");
         long newExpiresAt = nowSec + tokens.optLong("expires_in", 3600L);
+        if (BackgroundMailScheduler.foreground) {
+            android.util.Log.w("SuiteMailDb", "BackgroundMailWorker skipped OAuth token DB write in foreground");
+            try { CrashReporter.recordBreadcrumb(context, "bg_fg_guard", "BackgroundMailWorker skipped OAuth token write"); } catch (Throwable ignored) {}
+            return newAccess;
+        }
         String storedAccess = deviceKey != null ? encryptWithKey(newAccess, deviceKey) : newAccess;
         if (!newRefresh.isEmpty()) {
             String storedRefresh = deviceKey != null ? encryptWithKey(newRefresh, deviceKey) : newRefresh;

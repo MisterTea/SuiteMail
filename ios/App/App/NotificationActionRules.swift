@@ -18,6 +18,7 @@ struct PendingNotificationAction: Codable, Equatable {
     var action: MailNotificationAction
     var accountId: String
     var threadId: String
+    var messageId: String? = nil
     var fromAddress: String?
     var subject: String?
     var replyText: String?
@@ -210,22 +211,106 @@ enum NotificationActionRules {
             .replacingOccurrences(of: "=", with: "")
     }
 
+    struct ImapMessageRef: Equatable {
+        var folder: String
+        var uid: Int
+    }
+
+    /// Parses local DB IMAP message IDs (`imap-<accountId>-<folder>-<uid>`) and background
+    /// notification IDs (`imap:<folder>:<uid>`).
+    static func parseImapMessageRef(_ id: String?, accountId: String) -> ImapMessageRef? {
+        guard let id, !id.isEmpty else { return nil }
+        if id.hasPrefix("imap:") {
+            let remainder = id.dropFirst(5)
+            guard let colon = remainder.lastIndex(of: ":") else { return nil }
+            let folder = String(remainder[..<colon])
+            guard !folder.isEmpty, let uid = Int(remainder[remainder.index(after: colon)...]), uid > 0 else { return nil }
+            return ImapMessageRef(folder: folder, uid: uid)
+        }
+        let prefix = "imap-\(accountId)-"
+        if !accountId.isEmpty, id.hasPrefix(prefix) {
+            let remainder = id.dropFirst(prefix.count)
+            guard let dash = remainder.lastIndex(of: "-") else { return nil }
+            let folder = String(remainder[..<dash])
+            guard !folder.isEmpty, let uid = Int(remainder[remainder.index(after: dash)...]), uid > 0 else { return nil }
+            return ImapMessageRef(folder: folder, uid: uid)
+        }
+        return nil
+    }
+
+    /// Picks reply target from a local SQLite `messages` row (if synced) or notification context fallback.
+    static func replyTarget(lastMessage: [String: Any]?, fallbackFrom: String?, fallbackSubject: String?) -> ReplyTarget? {
+        let replyTo = (lastMessage?["reply_to"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let from = (lastMessage?["from_address"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        var recipient = (replyTo ?? from).map(address(from:)) ?? ""
+        if recipient.isEmpty { recipient = fallbackFrom.map(address(from:)) ?? "" }
+        recipient = headerValue(recipient)
+        guard !recipient.isEmpty, !recipient.contains(","), recipient.contains("@") else { return nil }
+        let rawSubject = (lastMessage?["subject"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackSubject ?? ""
+        let messageId = (lastMessage?["message_id_header"] as? String).map(headerValue).flatMap { $0.isEmpty ? nil : $0 }
+        let previous = (lastMessage?["references_header"] as? String).map(headerValue).flatMap { $0.isEmpty ? nil : $0 }
+        let references = [previous, messageId].compactMap { $0 }.joined(separator: " ")
+        return ReplyTarget(recipient: recipient, subject: replySubject(rawSubject),
+                           inReplyTo: messageId, references: references.isEmpty ? nil : references)
+    }
+
+    static func isSidecarFolder(_ nameOrPath: String?) -> Bool {
+        guard let nameOrPath, !nameOrPath.isEmpty else { return false }
+        let lower = nameOrPath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == ".metadata" || lower.hasSuffix("/.metadata") || lower.hasSuffix("..metadata")
+    }
+
+    /// Formats a `.metadata` IMAP sidecar email matching `metadataSidecarSync.ts`.
+    static func buildSidecarEmail(from: String, conversationId: String, personalLabels: [String], now: Date = Date()) -> String {
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let payload: [String: Any] = [
+            "conversationId": conversationId,
+            "targetId": conversationId,
+            "type": "personal",
+            "updatedAt": nowMs,
+            "personalLabels": personalLabels,
+        ]
+        let jsonBody = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let cleanEmail = headerValue(from)
+        let cleanConv = headerValue(conversationId)
+        return [
+            "From: <\(cleanEmail)>",
+            "To: <\(cleanEmail)>",
+            "Subject: SuperMail-Personal-Metadata: \(cleanConv)",
+            "Date: \(formatter.string(from: now))",
+            "Message-ID: <metadata-\(cleanConv)-\(nowMs)@supermail.local>",
+            "X-SuperMail-Sidecar: true",
+            "X-SuperMail-Metadata-Scope: personal",
+            "X-SuperMail-Conversation-Id: \(cleanConv)",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=utf-8",
+            "Content-Transfer-Encoding: 8bit",
+            "",
+            jsonBody,
+        ].joined(separator: "\r\n")
+    }
+
     // MARK: Notification payload
 
     /// The mail context stored by BackgroundMail and by Capacitor's LocalNotifications (`cap_extra`).
     static func openContext(from userInfo: [AnyHashable: Any]) -> [String: String]? {
         let extra = userInfo["cap_extra"] as? [String: Any] ?? userInfo as? [String: Any] ?? [:]
         var context: [String: String] = [:]
-        for key in ["accountId", "threadId", "fromAddress", "subject"] {
+        for key in ["accountId", "threadId", "messageId", "fromAddress", "subject"] {
             if let value = extra[key] as? String, !value.isEmpty { context[key] = value }
         }
         guard context["accountId"] != nil || context["threadId"] != nil else { return nil }
         return context
     }
 
-    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, fromAddress: String?, subject: String?)? {
+    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, messageId: String?, fromAddress: String?, subject: String?)? {
         guard let extra = openContext(from: userInfo),
               let accountId = extra["accountId"], let threadId = extra["threadId"] else { return nil }
-        return (accountId, threadId, extra["fromAddress"], extra["subject"])
+        return (accountId, threadId, extra["messageId"], extra["fromAddress"], extra["subject"])
     }
 }

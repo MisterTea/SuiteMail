@@ -19,7 +19,6 @@ public class BackgroundMailPlugin extends Plugin {
     @Override public void load() {
         activeInstance = this;
         store=new BackgroundMailStore(getContext());BackgroundMailScheduler.schedule(getContext());
-        BackgroundMailScheduler.scheduleBackfill(getContext());
         BackgroundMailScheduler.scheduleScheduledSend(getContext());
     }
     @Override protected void handleOnDestroy() {
