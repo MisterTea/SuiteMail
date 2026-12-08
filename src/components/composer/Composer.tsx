@@ -37,7 +37,7 @@ import { insertScheduledEmail } from "@/services/db/scheduledEmails";
 import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
 import { resolveFromAddress } from "@/utils/resolveFromAddress";
-import { hasDraftContent, startAutoSave, stopAutoSave, flushAutoSave, waitForPendingAutoSave } from "@/services/composer/draftAutoSave";
+import { hasDraftContent as hasAutoSaveDraftContent, startAutoSave, stopAutoSave, flushAutoSave, waitForPendingAutoSave } from "@/services/composer/draftAutoSave";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { readFileAsBase64 } from "@/utils/fileUtils";
 import { interpolateVariables } from "@/utils/templateVariables";
@@ -406,7 +406,7 @@ export function Composer() {
 
   const handleSaveClose = useCallback(async () => {
     if (exitingRef.current || !commitRecipientInputs()) return;
-    if (!hasDraftContent(useComposerStore.getState())) {
+    if (!hasAutoSaveDraftContent(useComposerStore.getState())) {
       await handleDiscard(false);
       return;
     }
