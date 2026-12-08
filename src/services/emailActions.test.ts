@@ -346,6 +346,36 @@ describe("emailActions", () => {
           Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
         }
       });
+
+      it("does not navigateBack on mobile when removing a thread while on the list view", () => {
+        const originalWidth = window.innerWidth;
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+        try {
+          vi.mocked(getSelectedThreadId).mockReturnValue(null);
+          vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+            threads,
+            updateThread: mockUpdateThread,
+            removeThread: mockRemoveThread,
+          }) as never);
+
+          removeThreadAndAdvance("t1", "acct-1");
+          expect(navigateBack).not.toHaveBeenCalled();
+        } finally {
+          Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+        }
+      });
+
+      it("navigatesBack when removing the currently viewed unified thread", () => {
+        vi.mocked(getSelectedThreadId).mockReturnValue(JSON.stringify(["acct-1", "t1"]));
+        vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+          threads: [],
+          updateThread: mockUpdateThread,
+          removeThread: mockRemoveThread,
+        }) as never);
+
+        removeThreadAndAdvance("t1", "acct-1");
+        expect(navigateBack).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("navigates on trash action", async () => {

@@ -106,13 +106,16 @@ function getNextThreadId(currentId: string): string | null {
  * back to the list; on desktop advance to the next (else previous) thread, or close the pane if
  * the list is now empty.
  */
-export function removeThreadAndAdvance(threadId: string): void {
+export function removeThreadAndAdvance(threadId: string, accountId?: string): void {
   const nextId = getNextThreadId(threadId);
-  const wasViewed = getSelectedThreadId() === threadId;
+  const selectedId = getSelectedThreadId();
+  const wasViewed =
+    selectedId === threadId ||
+    (accountId !== undefined && selectedId === JSON.stringify([accountId, threadId]));
   useThreadStore.getState().removeThread(threadId);
   if (!wasViewed) return;
   if (typeof window !== "undefined" && window.innerWidth < 768) {
-    navigateBack();
+    if (wasViewed) navigateBack();
   } else if (nextId) {
     navigateToThread(nextId);
     focusMailListThread(nextId);
@@ -121,7 +124,7 @@ export function removeThreadAndAdvance(threadId: string): void {
   }
 }
 
-function applyOptimisticUpdate(action: EmailAction): void {
+function applyOptimisticUpdate(accountId: string, action: EmailAction): void {
   const store = useThreadStore.getState();
   switch (action.type) {
     case "archive":
@@ -129,7 +132,7 @@ function applyOptimisticUpdate(action: EmailAction): void {
     case "permanentDelete":
     case "spam":
     case "moveToFolder": {
-      removeThreadAndAdvance(action.threadId);
+      removeThreadAndAdvance(action.threadId, accountId);
       break;
     }
     case "markRead":
@@ -390,7 +393,7 @@ export async function executeEmailAction(
   let removalOutcome: "succeeded" | "queued" | "failed" = "failed";
   try {
     // 1. Optimistic UI update
-    applyOptimisticUpdate(action);
+    applyOptimisticUpdate(accountId, action);
 
     // 2. Local DB update
     try {
@@ -495,37 +498,40 @@ export function archiveThread(
   try {
     useToastStore.getState().showToast({
       message: "Conversation archived",
-      action: thread
-        ? {
-            label: "Undo",
-            onClick: async () => {
-              clearPendingInboxRemoval(accountId, threadId);
-              useToastStore.getState().dismissToast();
-              const currentStore = useThreadStore.getState();
-              if (currentStore?.threads && !currentStore.threads.some((t) => t.id === threadId)) {
-                const newThreads = [thread, ...currentStore.threads];
-                const newMap = currentStore.threadMap ? new Map(currentStore.threadMap).set(threadId, thread) : undefined;
-                useThreadStore.setState({
-                  threads: newThreads,
-                  ...(newMap ? { threadMap: newMap } : {}),
-                });
-              }
-              try {
-                const db = await getDb();
-                await db.execute(
-                  "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'INBOX')",
-                  [accountId, threadId],
-                );
-                const provider = await getEmailProvider(accountId);
-                if (provider && "addLabel" in provider) {
-                  await provider.addLabel(threadId, "INBOX");
-                }
-              } catch (err) {
-                console.warn("Undo archive failed:", err);
-              }
-            },
+      action: {
+        label: "Undo",
+        onClick: async () => {
+          clearPendingInboxRemoval(accountId, threadId);
+          useToastStore.getState().dismissToast();
+          if (thread) {
+            const currentStore = useThreadStore.getState();
+            if (currentStore?.threads && !currentStore.threads.some((t) => t.id === threadId)) {
+              const newThreads = [thread, ...currentStore.threads];
+              const newMap = currentStore.threadMap ? new Map(currentStore.threadMap).set(threadId, thread) : undefined;
+              useThreadStore.setState({
+                threads: newThreads,
+                ...(newMap ? { threadMap: newMap } : {}),
+              });
+            }
           }
-        : undefined,
+          try {
+            const db = await getDb();
+            await db.execute(
+              "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'INBOX')",
+              [accountId, threadId],
+            );
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new Event("suitemail-thread-changed"));
+            }
+            const provider = await getEmailProvider(accountId);
+            if (provider && "addLabel" in provider) {
+              await provider.addLabel(threadId, "INBOX");
+            }
+          } catch (err) {
+            console.warn("Undo archive failed:", err);
+          }
+        },
+      },
     });
   } catch {
     // ignore

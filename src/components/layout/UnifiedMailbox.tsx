@@ -2,12 +2,13 @@ import { isIOS } from "@/platform/ios";
 import { IOSDrafts, useIOSDrafts } from "./IOSDrafts";
 import { openThreadDraft } from "@/services/draft/openThreadDraft";
 import { useEffect, useMemo, useState } from "react";
-import { Inbox, Menu, Search } from "lucide-react";
+import { Inbox, Menu, Search, Star } from "lucide-react";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { useScrollReset } from "@/hooks/useScrollReset";
+import { useThreadSwipe, type SwipeDirection, type SwipeOutcome } from "@/hooks/useThreadSwipe";
 import { navigateToLabel, navigateToThread } from "@/router/navigate";
 import { getUnifiedThreads } from "@/services/db/unifiedMail";
 import { getThreadById } from "@/services/db/threads";
@@ -15,6 +16,7 @@ import { mapDbThread } from "@/services/db/mapThread";
 import { MANUAL_MAIL_REFRESH_EVENT } from "@/services/gmail/refreshMail";
 import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
+import { ThreadSwipeBackdrop } from "../email/ThreadSwipeBackdrop";
 import { MailListScrollArea } from "./MailListScrollArea";
 
 const PAGE_SIZE = 50;
@@ -29,6 +31,92 @@ const VIEWS = [
 
 function mailboxThreadKey(thread: Thread): string {
   return JSON.stringify([thread.accountId, thread.id]);
+}
+
+function toSwipeLabel(label: string | null, isSearching: boolean): string {
+  if (isSearching) return "all";
+  switch (label) {
+    case "INBOX":
+      return "inbox";
+    case "STARRED":
+      return "starred";
+    case "SENT":
+      return "sent";
+    case "DRAFT":
+      return "drafts";
+    default:
+      return "all";
+  }
+}
+
+interface UnifiedThreadRowProps {
+  thread: Thread;
+  email?: string;
+  isSelected: boolean;
+  activeLabel: string;
+  resetOnArchive: boolean;
+  onSelect: (thread: Thread) => void;
+  onSwipeComplete: (thread: Thread, direction: SwipeDirection, outcome: SwipeOutcome) => void;
+}
+
+function UnifiedThreadRow({
+  thread,
+  email,
+  isSelected,
+  activeLabel,
+  resetOnArchive,
+  onSelect,
+  onSwipeComplete,
+}: UnifiedThreadRowProps) {
+  const swipe = useThreadSwipe({
+    thread,
+    activeLabel,
+    resetOnArchive,
+    onActionComplete: (direction, outcome) => onSwipeComplete(thread, direction, outcome),
+  });
+
+  const isSwiping = swipe.touchOffset !== 0 || swipe.swipeCompletion !== null;
+
+  return (
+    <div className={swipe.containerClassName}>
+      <ThreadSwipeBackdrop
+        touchOffset={swipe.touchOffset}
+        swipeReady={swipe.swipeReady}
+        isStarred={thread.isStarred}
+        isDraft={swipe.isDraft}
+        activeLabel={activeLabel}
+      />
+      <button
+        type="button"
+        aria-pressed={isSelected}
+        {...swipe.handlers}
+        style={swipe.swipeStyle}
+        className={`block w-full text-left p-3 select-none [-webkit-touch-callout:none] ${
+          isSwiping ? "bg-bg-primary" : isSelected ? "bg-accent/10" : "hover:bg-bg-hover"
+        }`}
+        onClick={(e) => {
+          if (swipe.shouldSuppressClick(e)) return;
+          onSelect(thread);
+        }}
+      >
+        <span className="flex justify-between items-baseline gap-2">
+          <span className={`truncate text-sm ${thread.isRead ? "" : "font-semibold"}`}>
+            {thread.fromName || thread.fromAddress || "(Unknown sender)"}
+          </span>
+          <span className="flex items-center gap-1.5 min-w-0 max-w-1/2">
+            {thread.isStarred && (
+              <Star size={12} className="shrink-0 fill-amber-400 text-amber-500" aria-label="Starred" />
+            )}
+            <span className="text-xs text-text-tertiary truncate">{email}</span>
+          </span>
+        </span>
+        <span className={`block truncate text-sm ${thread.isRead ? "" : "font-semibold"}`}>
+          {thread.subject || "(No subject)"}
+        </span>
+        <span className="block truncate text-xs text-text-secondary">{thread.snippet}</span>
+      </button>
+    </div>
+  );
 }
 
 export function UnifiedMailbox() {
@@ -168,23 +256,45 @@ export function UnifiedMailbox() {
           {threads.map((thread) => {
             const key = mailboxThreadKey(thread);
             const email = mailAccounts.find((account) => account.id === thread.accountId)?.email;
+            const isSearching = Boolean(trimmedQuery);
+            const activeSwipeLabel = toSwipeLabel(label, isSearching);
+            const leavesViewOnArchive = !isSearching && label === "INBOX";
             return (
-              <button key={key} type="button" aria-pressed={key === selectedKey} className={`block w-full text-left p-3 border-b border-border-secondary ${key === selectedKey ? "bg-accent/10" : "hover:bg-bg-hover"}`}
-                onClick={() => {
-                  if (thread.labelIds.includes("DRAFT")) {
-                    void openThreadDraft(thread);
+              <UnifiedThreadRow
+                key={key}
+                thread={thread}
+                email={email}
+                isSelected={key === selectedKey}
+                activeLabel={activeSwipeLabel}
+                resetOnArchive={!leavesViewOnArchive}
+                onSelect={(selectedThread) => {
+                  if (selectedThread.labelIds.includes("DRAFT")) {
+                    void openThreadDraft(selectedThread);
                   } else {
-                    setOpenedThread(thread);
-                    navigateToThread(key);
+                    setOpenedThread(selectedThread);
+                    navigateToThread(mailboxThreadKey(selectedThread));
                   }
-                }}>
-                <span className="flex justify-between items-baseline gap-2">
-                  <span className={`truncate text-sm ${thread.isRead ? "" : "font-semibold"}`}>{thread.fromName || thread.fromAddress || "(Unknown sender)"}</span>
-                  <span className="text-xs text-text-tertiary truncate max-w-1/2">{email}</span>
-                </span>
-                <span className={`block truncate text-sm ${thread.isRead ? "" : "font-semibold"}`}>{thread.subject || "(No subject)"}</span>
-                <span className="block truncate text-xs text-text-secondary">{thread.snippet}</span>
-              </button>
+                }}
+                onSwipeComplete={(swipedThread, _direction, outcome) => {
+                  const swipedKey = mailboxThreadKey(swipedThread);
+                  if (outcome === "discarded" || (outcome === "archived" && leavesViewOnArchive)) {
+                    setThreads((prev) => prev.filter((t) => mailboxThreadKey(t) !== swipedKey));
+                    setOpenedThread((prev) => (prev && mailboxThreadKey(prev) === swipedKey ? null : prev));
+                  } else if (outcome === "starred") {
+                    const nextStarred = !swipedThread.isStarred;
+                    if (!isSearching && label === "STARRED" && !nextStarred) {
+                      setThreads((prev) => prev.filter((t) => mailboxThreadKey(t) !== swipedKey));
+                    } else {
+                      setThreads((prev) =>
+                        prev.map((t) => (mailboxThreadKey(t) === swipedKey ? { ...t, isStarred: nextStarred } : t)),
+                      );
+                    }
+                    setOpenedThread((prev) =>
+                      prev && mailboxThreadKey(prev) === swipedKey ? { ...prev, isStarred: nextStarred } : prev,
+                    );
+                  }
+                }}
+              />
             );
           })}
           {hasMore && <button type="button" disabled={loading} className="p-3 text-accent" onClick={() => setLimit((value) => value + PAGE_SIZE)}>Load more</button>}

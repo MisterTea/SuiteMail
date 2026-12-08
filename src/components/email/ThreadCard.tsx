@@ -1,18 +1,18 @@
-import { useNativePhone } from "@/hooks/useNativePhone";
 import { memo, useId, useMemo, useState, useRef, useEffect } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import type { Thread } from "@/stores/threadStore";
-import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
+import { useThreadSwipe } from "@/hooks/useThreadSwipe";
 import { formatRelativeDate } from "@/utils/date";
-import { Paperclip, Star, Check, Pin, BellRing, VolumeX, Archive, Trash2, FileEdit, Clock } from "lucide-react";
+import { Paperclip, Star, Check, Pin, BellRing, VolumeX, FileEdit, Clock } from "lucide-react";
 import type { DragData } from "@/components/dnd/DndProvider";
-import { starThread, permanentDeleteThread, archiveThread } from "@/services/emailActions";
-import { pinThread, unpinThread, deleteThread } from "@/services/db/threads";
+import { starThread } from "@/services/emailActions";
+import { pinThread, unpinThread } from "@/services/db/threads";
 import { useToastStore } from "@/stores/toastStore";
 import { summarizeInboxThread } from "@/services/ai/aiService";
+import { ThreadSwipeBackdrop } from "./ThreadSwipeBackdrop";
 
 const CATEGORY_COLORS: Record<string, string> = {
   Updates: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400",
@@ -20,11 +20,6 @@ const CATEGORY_COLORS: Record<string, string> = {
   Social: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
   Newsletters: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
 };
-
-const SWIPE_TRANSITION_MS = 200;
-const SWIPE_DEADZONE_PX = 24;
-const VERTICAL_SCROLL_CANCEL_PX = 12;
-const HORIZONTAL_SWIPE_RATIO = 1.5;
 
 interface ThreadCardProps {
   thread: Thread;
@@ -60,22 +55,16 @@ function highlightMatch(text: string | null | undefined, query?: string | null) 
 }
 
 export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelected, onClick, onContextMenu, category, showCategoryBadge, hasFollowUp }: ThreadCardProps) {
-  const consumedContextMenu = useRef(false);
-  const [touchOffset, setTouchOffset] = useState(0);
-  const [swipeCompletion, setSwipeCompletion] = useState<"exit" | "star" | null>(null);
-  const consumedSwipe = useRef(false);
-  const androidMobile = useNativePhone();
   const isMultiSelected = useThreadStore((s) => s.selectedThreadIds.has(thread.id));
   const hasMultiSelect = useThreadStore((s) => s.selectedThreadIds.size > 0);
   const toggleThreadSelection = useThreadStore((s) => s.toggleThreadSelection);
   const selectThreadRange = useThreadStore((s) => s.selectThreadRange);
   const activeLabel = useActiveLabel();
-  const isGmail = useAccountStore((s) => s.accounts.find((a) => a.id === thread.accountId)?.provider === "gmail_api");
-  const canSwipeToExit = activeLabel !== "trash" || !isGmail;
+  const swipe = useThreadSwipe({ thread, activeLabel, disabled: hasMultiSelect });
+  const { androidMobile, isDraft } = swipe;
   const emailDensity = useUIStore((s) => s.emailDensity);
   const searchQuery = useThreadStore((s) => s.searchQuery);
   const isSpam = thread.labelIds.includes("SPAM");
-  const isDraft = thread.labelIds.includes("DRAFT");
   const previewId = useId();
   const previewRef = useRef<HTMLSpanElement>(null);
   const canSummarize = summarize && emailDensity !== "compact" && !isSpam && !isDraft && !searchQuery?.trim();
@@ -126,16 +115,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   });
 
   const handleClick = (e: React.MouseEvent) => {
-    if (consumedContextMenu.current) {
-      consumedContextMenu.current = false;
-      e.preventDefault();
-      return;
-    }
-    if (swipeCompletion || (consumedSwipe.current && e.detail !== 0)) {
-      consumedSwipe.current = false;
-      e.preventDefault();
-      return;
-    }
+    if (swipe.shouldSuppressClick(e)) return;
     if (e.shiftKey) {
       e.preventDefault();
       selectThreadRange(thread.id);
@@ -151,10 +131,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
 
   const handleContextMenu = onContextMenu
     ? (e: React.MouseEvent) => {
-        if (touchStartXRef.current !== null) {
-          consumedContextMenu.current = true;
-          resetSwipe();
-        }
+        swipe.cancelSwipeForContextMenu();
         onContextMenu(e, thread.id);
       }
     : undefined;
@@ -255,230 +232,15 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     "?"
   ).toUpperCase();
 
-  const isExiting = swipeCompletion === "exit";
-  const swipeThreshold = androidMobile ? 104 : 75;
-  const swipeReady = Math.abs(touchOffset) > swipeThreshold;
-  const touchOffsetRef = useRef(0);
-  const touchStartYRef = useRef<number | null>(null);
-  const touchStartXRef = useRef<number | null>(null);
-  const swipeAxisRef = useRef<"horizontal" | null>(null);
-  const pendingSwipe = useRef<{ run: () => Promise<void>; timeout: ReturnType<typeof setTimeout> } | null>(null);
-
-  useEffect(() => () => {
-    if (pendingSwipe.current) {
-      clearTimeout(pendingSwipe.current.timeout);
-      pendingSwipe.current = null;
-    }
-  }, []);
-
-  const resetSwipe = () => {
-    touchOffsetRef.current = 0;
-    setTouchOffset(0);
-    setSwipeCompletion(null);
-  };
-
-  const finishSwipe = () => {
-    const pending = pendingSwipe.current;
-    if (!pending) return;
-    pendingSwipe.current = null;
-    clearTimeout(pending.timeout);
-    void pending.run();
-  };
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (swipeCompletion || pendingSwipe.current) return;
-    consumedSwipe.current = false;
-    consumedContextMenu.current = false;
-    if (androidMobile && (e.target as HTMLElement).closest('[role="checkbox"], [role="button"]')) return;
-    if (androidMobile && (isDraft || activeLabel === "trash" || hasMultiSelect)) {
-      return;
-    }
-    touchStartYRef.current = e.touches[0]?.clientY ?? null;
-    touchStartXRef.current = e.touches[0]?.clientX ?? null;
-    swipeAxisRef.current = null;
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (touchStartXRef.current === null) return;
-    if (e.touches.length > 1) {
-      touchStartXRef.current = null;
-      touchStartYRef.current = null;
-      swipeAxisRef.current = null;
-      resetSwipe();
-      return;
-    }
-    const currentX = e.touches[0]?.clientX ?? 0;
-    const currentY = e.touches[0]?.clientY ?? 0;
-    const diff = currentX - touchStartXRef.current;
-    const absX = Math.abs(diff);
-    const absY = touchStartYRef.current !== null ? Math.abs(currentY - touchStartYRef.current) : 0;
-
-    if (swipeAxisRef.current === null) {
-      if (absY > VERTICAL_SCROLL_CANCEL_PX && absX <= absY * HORIZONTAL_SWIPE_RATIO) {
-        touchStartXRef.current = null;
-        touchStartYRef.current = null;
-        resetSwipe();
-        return;
-      }
-      if (absX < SWIPE_DEADZONE_PX || absX <= absY * HORIZONTAL_SWIPE_RATIO) {
-        return;
-      }
-      swipeAxisRef.current = "horizontal";
-    }
-
-    const offset = Math.max(canSwipeToExit ? -120 : 0, Math.min(120, diff));
-    touchOffsetRef.current = offset;
-    setTouchOffset(offset);
-  };
-
-  const performSwipeAction = async (direction: "exit" | "star") => {
-    if (direction === "exit") {
-      if (isDraft || activeLabel === "drafts") {
-        try {
-          await deleteThread(thread.accountId, thread.id);
-          useThreadStore.getState().removeThreads?.([thread.id]);
-          useToastStore.getState().showToast({
-            message: "Draft discarded",
-            icon: <Trash2 size={15} className="text-red-500 shrink-0" aria-hidden="true" />,
-          });
-          window.dispatchEvent(new CustomEvent("suitemail-sync-done"));
-          window.dispatchEvent(new CustomEvent("draft-count-changed"));
-        } catch (err) {
-          console.error("Failed to discard draft on swipe:", err);
-          resetSwipe();
-        }
-      } else if (activeLabel === "trash") {
-        try {
-          const result = await permanentDeleteThread(thread.accountId, thread.id, []);
-          if (!result.success) resetSwipe();
-        } catch (err) {
-          console.error("Failed to delete permanently on swipe:", err);
-          resetSwipe();
-        }
-      } else {
-        try {
-          await archiveThread(thread.accountId, thread.id, []);
-        } catch (err) {
-          console.error("Failed to archive on swipe:", err);
-          resetSwipe();
-        }
-      }
-    } else {
-      resetSwipe();
-      try {
-        await starThread(thread.accountId, thread.id, [], !thread.isStarred);
-      } catch (err) {
-        console.error("Failed to star on swipe:", err);
-      }
-    }
-  };
-
-  const handleTouchEnd = () => {
-    if (touchStartXRef.current === null) return;
-    touchStartXRef.current = null;
-    touchStartYRef.current = null;
-    swipeAxisRef.current = null;
-
-    const finalOffset = touchOffsetRef.current;
-    if (consumedContextMenu.current || Math.abs(finalOffset) <= swipeThreshold) {
-      resetSwipe();
-      return;
-    }
-
-    const direction = finalOffset < 0 ? "exit" : "star";
-    consumedSwipe.current = true;
-    setSwipeCompletion(direction);
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      void performSwipeAction(direction);
-      return;
-    }
-
-    pendingSwipe.current = {
-      run: () => performSwipeAction(direction),
-      // The transition can be skipped if the browser never paints the drag offset.
-      timeout: setTimeout(finishSwipe, SWIPE_TRANSITION_MS + 50),
-    };
-  };
-
-  const handleTouchCancel = () => {
-    if (touchStartXRef.current === null) return;
-    touchStartXRef.current = null;
-    touchStartYRef.current = null;
-    swipeAxisRef.current = null;
-    resetSwipe();
-  };
-
   return (
-    <div
-      className={`relative overflow-hidden select-none [-webkit-touch-callout:none] touch-pan-y touch-pinch-zoom border-b border-border-secondary transition-all duration-200 ease-out ${
-        isExiting ? "max-h-0 opacity-0 pointer-events-none" : "max-h-48 opacity-100"
-      }`}
-    >
-      {touchOffset !== 0 && (
-        <div
-          className={`absolute inset-0 flex items-center px-4 transition-all duration-150 ${
-            touchOffset > 0
-              ? `justify-start ${
-                  swipeReady
-                    ? "bg-amber-500 text-white shadow-inner font-semibold"
-                    : "bg-amber-500/20 text-amber-500 font-medium"
-                }`
-              : (isDraft || activeLabel === "drafts" || activeLabel === "trash")
-                ? `justify-end ${
-                    swipeReady
-                      ? "bg-red-600 text-white shadow-inner font-semibold"
-                      : "bg-red-500/25 text-red-600 dark:text-red-400 font-medium"
-                  }`
-                : `justify-end ${
-                    swipeReady
-                      ? "bg-emerald-600 text-white dark:bg-emerald-500 shadow-inner font-semibold"
-                      : "bg-emerald-500/20 text-emerald-500 font-medium"
-                  }`
-          }`}
-        >
-          {touchOffset > 0 ? (
-            <div className="flex items-center gap-2 text-xs">
-              <Star
-                size={16}
-                className={`transition-transform duration-150 ${
-                  swipeReady ? "scale-125" : "scale-100"
-                } ${thread.isStarred ? "" : "fill-current"}`}
-              />
-              <span>{thread.isStarred ? "Unstar" : "Star"}</span>
-            </div>
-          ) : (isDraft || activeLabel === "drafts") ? (
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <Trash2
-                size={16}
-                className={`transition-transform duration-150 ${
-                  swipeReady ? "scale-125" : "scale-100"
-                }`}
-              />
-              <span>Discard draft</span>
-            </div>
-          ) : activeLabel === "trash" ? (
-            <div className="flex items-center gap-2 text-xs">
-              <Trash2
-                size={16}
-                className={`transition-transform duration-150 ${
-                  swipeReady ? "scale-125" : "scale-100"
-                }`}
-              />
-              <span>Delete permanently</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-xs">
-              <Archive
-                size={16}
-                className={`transition-transform duration-150 ${
-                  swipeReady ? "scale-125 -translate-y-0.5" : "scale-100"
-                }`}
-              />
-              <span>Archive</span>
-            </div>
-          )}
-        </div>
-      )}
+    <div className={swipe.containerClassName}>
+      <ThreadSwipeBackdrop
+        touchOffset={swipe.touchOffset}
+        swipeReady={swipe.swipeReady}
+        isStarred={thread.isStarred}
+        isDraft={isDraft}
+        activeLabel={activeLabel}
+      />
 
       <button
         ref={setNodeRef}
@@ -486,21 +248,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         {...(androidMobile ? {} : listeners)}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchCancel}
-        onTransitionEnd={(e) => {
-          if (e.target === e.currentTarget && e.propertyName === "transform") finishSwipe();
-        }}
-        style={{
-          transform: isExiting
-            ? "translateX(-100%)"
-            : swipeCompletion === "star"
-              ? "translateX(0)"
-              : touchOffset ? `translateX(${touchOffset}px)` : undefined,
-          transition: swipeCompletion || touchOffset === 0 ? `transform ${SWIPE_TRANSITION_MS}ms ease-out` : "none",
-        }}
+        {...swipe.handlers}
+        style={swipe.swipeStyle}
         aria-label={`${isDraft ? "Draft: " : thread.isRead ? "" : "Unread email from "}${thread.fromName ?? thread.fromAddress ?? "Unknown"}: ${thread.subject ?? "(No subject)"}`}
         aria-describedby={summary ? previewId : undefined}
         aria-selected={isSelected || isMultiSelected}
