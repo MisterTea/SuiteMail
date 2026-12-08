@@ -148,34 +148,34 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
             </div>
             <div className="min-w-0 flex-1">
               <div data-message-sender-row className="min-w-0 flex-1">
-                <div className="flex items-start sm:items-center justify-between gap-2">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0 flex-1">
-                  <span className="text-sm font-semibold text-text-primary tracking-tight break-words">
-                    {fromDisplay}
-                  </span>
-                  {expanded && message.from_address && message.from_name && (
-                    <span data-message-address-inline className="hidden sm:inline text-xs text-text-tertiary font-normal truncate">
-                      &lt;{message.from_address}&gt;
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 flex-1">
+                    <span className="text-sm font-semibold text-text-primary tracking-tight break-words">
+                      {fromDisplay}
                     </span>
-                  )}
-                  <AuthBadge authResults={message.auth_results} />
-                  <TrackingPixelBadge trackers={detectedTrackers} />
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span data-message-date className="text-[11px] sm:text-xs font-medium text-text-tertiary whitespace-nowrap px-2 sm:px-2.5 py-0.5 rounded-md bg-bg-tertiary/40 border border-border-secondary/40">
-                    {formatFullDate(message.date)}
-                  </span>
+                    {expanded && message.from_address && message.from_name && (
+                      <span data-message-address-inline className="hidden sm:inline text-xs text-text-tertiary font-normal break-all">
+                        &lt;{message.from_address}&gt;
+                      </span>
+                    )}
+                  </div>
                   <ChevronDown
                     size={16}
-                    className={`text-text-tertiary transition-transform duration-200 shrink-0 ${expanded ? "rotate-180" : ""}`}
+                    className={`text-text-tertiary transition-transform duration-200 shrink-0 mt-0.5 ${expanded ? "rotate-180" : ""}`}
                   />
-                </div>
                 </div>
                 {expanded && message.from_address && message.from_name && (
                   <span className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all">
                     &lt;{message.from_address}&gt;
                   </span>
                 )}
+                <div data-message-meta-row className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <AuthBadge authResults={message.auth_results} />
+                  <TrackingPixelBadge trackers={detectedTrackers} />
+                  <span data-message-date className="text-[11px] sm:text-xs font-medium text-text-tertiary whitespace-nowrap px-2 sm:px-2.5 py-0.5 rounded-md bg-bg-tertiary/40 border border-border-secondary/40">
+                    {formatFullDate(message.date)}
+                  </span>
+                </div>
               </div>
               {!expanded ? (
                 <span className="text-xs text-text-tertiary truncate block mt-0.5">
