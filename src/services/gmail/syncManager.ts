@@ -13,6 +13,10 @@ import {
   supportsSettingsSidecarSync,
   syncSettingsForAccount,
 } from "../imap/settingsSidecarSync";
+import {
+  syncGmailSidecarMetadata,
+  syncPendingDeepEmailInspectionMetadata,
+} from "../imap/metadataSidecarSync";
 import { syncGraphAccount } from "../microsoft/graphSync";
 import { syncEwsAccount } from "../microsoft/ewsSync";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
@@ -134,6 +138,10 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
 
   const started = Date.now();
   await settingsSync;
+  await syncGmailSidecarMetadata(accountId, syncDays).catch((err) => {
+    console.warn("[syncManager] Could not refresh Gmail .metadata sidecar:", err);
+  });
+  void syncPendingDeepEmailInspectionMetadata(accountId);
   console.info(`[sync] Gmail ${account.history_id ? "delta" : "initial"} sync for ${accountId} started`);
   if (account.history_id) {
     // Delta sync

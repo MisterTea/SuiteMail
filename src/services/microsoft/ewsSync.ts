@@ -7,7 +7,10 @@ import { mapGraphFolder, receivedAfterIso } from "./graphModel";
 import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { isSettingsFolder, isSidecarFolder } from "../imap/folderMapper";
 import { syncSettingsForAccount } from "../imap/settingsSidecarSync";
-import { syncExchangeSidecarMetadata } from "../imap/metadataSidecarSync";
+import {
+  syncExchangeSidecarMetadata,
+  syncPendingDeepEmailInspectionMetadata,
+} from "../imap/metadataSidecarSync";
 
 async function freshAccount(accountId: string): Promise<{ token: string; email: string }> {
   const account = await getAccount(accountId);
@@ -113,6 +116,7 @@ export async function syncEwsAccount(
   await syncExchangeSidecarMetadata(accountId, syncPeriod).catch((err) => {
     console.warn("[ewsSync] Could not refresh Exchange .metadata sidecar:", err);
   });
+  void syncPendingDeepEmailInspectionMetadata(accountId);
 
   const receivedAfter = receivedAfterIso(syncPeriod);
   const run = (checkpoint: string | null) => followPages(

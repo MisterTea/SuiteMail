@@ -942,7 +942,7 @@ export function SettingsPage() {
                     <FilterEditor />
                   </Section>
 
-                  <Section title="Deep Email Classification">
+                  <Section title="Deep Email Inspection">
                     <p className="text-xs text-text-tertiary mb-3">
                       Describe what emails should get a label using plain English. AI automatically labels matching emails during sync.
                     </p>

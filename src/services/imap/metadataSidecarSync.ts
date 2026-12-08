@@ -11,8 +11,24 @@ import {
 } from "./electronCommands";
 import { computeSinceDate, getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
-import { msgraphGetRaw, msgraphListFolderMessages, msgraphListFolders } from "../microsoft/graphCommands";
-import { ewsGetRaw, ewsListFolderMessages, ewsListFolders } from "../microsoft/ewsCommands";
+import { getGmailClient } from "../gmail/tokenManager";
+import { parseGmailMessage } from "../gmail/messageParser";
+import {
+  msgraphCreateDraftMime,
+  msgraphCreateFolder,
+  msgraphGetRaw,
+  msgraphListFolderMessages,
+  msgraphListFolders,
+  msgraphMoveMessage,
+} from "../microsoft/graphCommands";
+import {
+  ewsCreateDraftMime,
+  ewsCreateFolder,
+  ewsGetRaw,
+  ewsListFolderMessages,
+  ewsListFolders,
+  ewsMoveMessage,
+} from "../microsoft/ewsCommands";
 import { receivedAfterIso, type GraphFolderDto } from "../microsoft/graphModel";
 import { isSidecarFolder, METADATA_SIDECAR_FOLDER } from "./folderMapper";
 import { extractSidecarBodyText } from "./sidecarBody";
@@ -41,7 +57,7 @@ import {
   recordMetadataLedgerEntry,
   markMetadataChangeReverted,
 } from "../db/metadataHistory";
-import { getAccount } from "../db/accounts";
+import { getAccount, type DbAccount } from "../db/accounts";
 import { buildImapConfig } from "./imapConfigBuilder";
 import {
   checkOutgoingSyncAllowed,
@@ -298,31 +314,102 @@ export async function appendLedgerEntriesToRemote(
   await imapAppendMessage(config, folder, base64Url, "(\\Seen)");
 }
 
-const pendingSmartLabelUploads = new Map<string, Promise<void>>();
+const pendingDeepEmailInspectionUploads = new Map<string, Promise<void>>();
 
-/** Upload locally recorded evaluations to the mailbox's private shadow folder. */
-export function syncPendingSmartLabelMetadata(accountId: string): Promise<void> {
-  const previous = pendingSmartLabelUploads.get(accountId) ?? Promise.resolve();
+function decodeBase64UrlText(input: string): string {
+  const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+async function appendLedgerEntriesForAccount(
+  account: DbAccount,
+  conversationId: string,
+  entries: MetadataLedgerEntry[],
+): Promise<boolean> {
+  if (entries.length === 0) return true;
+  if (account.imap_host || account.provider === "imap") {
+    const token = account.auth_method === "oauth2" ? await ensureFreshToken(account) : undefined;
+    const config = buildImapConfig(account, token);
+    await appendLedgerEntriesToRemote(config, account.email, conversationId, entries);
+    return true;
+  }
+  const rawRfc = buildLedgerEmail(account.email, conversationId, entries);
+  const base64Url = base64UrlEncode(rawRfc);
+  if (account.provider === "gmail_api") {
+    const client = await getGmailClient(account.id);
+    const { labels } = await client.listLabels();
+    let label = (labels ?? []).find((l) => isSidecarFolder(l.name));
+    if (!label) {
+      label = await client.createLabel(METADATA_SIDECAR_FOLDER, undefined, { hidden: true });
+    }
+    await client.insertMessage(base64Url, [label.id]);
+    return true;
+  }
+  if (account.provider === "msgraph" || account.provider === "ews") {
+    const isEws = account.provider === "ews";
+    const token = await ensureFreshToken(account);
+    const folders = isEws
+      ? await ewsListFolders(token, account.email)
+      : await msgraphListFolders(token);
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    let sidecar = folders.find((f) =>
+      isSidecarFolder(f.displayName) || isSidecarFolder(resolveExchangeMetadataFolderPath(f, byId)),
+    );
+    if (!sidecar) {
+      sidecar = isEws
+        ? await ewsCreateFolder(token, account.email, METADATA_SIDECAR_FOLDER)
+        : await msgraphCreateFolder(token, METADATA_SIDECAR_FOLDER);
+    }
+    const { draftId } = isEws
+      ? await ewsCreateDraftMime(token, account.email, base64Url)
+      : await msgraphCreateDraftMime(token, base64Url);
+    if (isEws) {
+      await ewsMoveMessage(token, account.email, draftId, sidecar.id);
+    } else {
+      await msgraphMoveMessage(token, draftId, sidecar.id);
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Push unsynced deep email inspection (`evaluate_smart_labels`) ledger entries to the
+ * account's `.metadata` sidecar across IMAP/ProtonMail, Gmail API, Microsoft 365, and EWS.
+ */
+export function syncPendingDeepEmailInspectionMetadata(accountId: string): Promise<void> {
+  const previous = pendingDeepEmailInspectionUploads.get(accountId) ?? Promise.resolve();
   const upload = previous.then(async () => {
     const account = await getAccount(accountId);
-    if (account?.provider !== "imap") return;
-    const config = buildImapConfig(account);
+    if (!account) return;
+    if (!account.imap_host && account.provider !== "imap" && account.provider !== "gmail_api" &&
+        account.provider !== "msgraph" && account.provider !== "ews") {
+      return;
+    }
 
     while (true) {
       const rows = await getUnsyncedLedgerEntries(accountId, SMART_LABEL_EVALUATION_ACTION, 50);
       if (rows.length === 0) break;
       const entries: MetadataLedgerEntry[] = rows.map((row) => JSON.parse(row.entry_jsonl));
-      await appendLedgerEntriesToRemote(config, account.email, "smart-labels", entries);
+      const pushed = await appendLedgerEntriesForAccount(account, "deep-email-inspection", entries);
+      if (!pushed) break;
       await markLedgerEntriesSynced(rows.map((row) => row.id));
     }
   }).catch((error) => {
-    console.warn("Could not sync smart label metadata:", error);
+    console.warn("Could not sync deep email inspection metadata:", error);
   }).finally(() => {
-    if (pendingSmartLabelUploads.get(accountId) === upload) pendingSmartLabelUploads.delete(accountId);
+    if (pendingDeepEmailInspectionUploads.get(accountId) === upload) {
+      pendingDeepEmailInspectionUploads.delete(accountId);
+    }
   });
-  pendingSmartLabelUploads.set(accountId, upload);
+  pendingDeepEmailInspectionUploads.set(accountId, upload);
   return upload;
 }
+
+/** Backwards-compatible alias for `syncPendingDeepEmailInspectionMetadata`. */
+export const syncPendingSmartLabelMetadata = syncPendingDeepEmailInspectionMetadata;
 
 /**
  * Parse raw email body which can either be a JSONL stream (one JSON object per line)
@@ -494,6 +581,76 @@ function resolveExchangeMetadataFolderPath(folder: GraphFolderDto, byId: Map<str
     current = current.parentFolderId ? byId.get(current.parentFolderId) : undefined;
   }
   return parts.join("/");
+}
+
+/**
+ * Pull and apply remote .metadata sidecar entries for Gmail API accounts,
+ * scoped to the mailbox's retention policy (same daysBack window as regular mail).
+ */
+export async function syncGmailSidecarMetadata(
+  accountId: string,
+  daysBack?: number,
+): Promise<number> {
+  const account = await getAccount(accountId);
+  if (!account || account.provider !== "gmail_api") {
+    return 0;
+  }
+  const client = await getGmailClient(accountId);
+  const { labels } = await client.listLabels();
+  const sidecar = (labels ?? []).find((l) => isSidecarFolder(l.name));
+  if (!sidecar) return 0;
+
+  const syncDays = daysBack ?? await getMailboxSyncPeriod(accountId);
+  const afterDate = new Date();
+  afterDate.setDate(afterDate.getDate() - syncDays);
+  const afterQuery = `after:${afterDate.getFullYear()}/${afterDate.getMonth() + 1}/${afterDate.getDate()}`;
+
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await client.listMessages({
+      labelIds: [sidecar.id],
+      q: afterQuery,
+      maxResults: 500,
+      pageToken,
+    });
+    for (const stub of res.messages ?? []) ids.push(stub.id);
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+
+  if (ids.length === 0) return 0;
+  const fetched = await client.getMessages(ids, "full");
+  const sorted = ids
+    .map((id) => fetched.get(id))
+    .filter((m): m is NonNullable<typeof m> => Boolean(m))
+    .sort((a, b) => (Number(a.internalDate || 0) - Number(b.internalDate || 0)));
+
+  let appliedCount = 0;
+  for (const msg of sorted) {
+    const parsed = parseGmailMessage(msg);
+    let rawText = extractSidecarBodyText(parsed.bodyText, parsed.bodyHtml);
+    if (!rawText) {
+      try {
+        const fullRaw = await client.getMessage(msg.id, "raw");
+        if (fullRaw.raw) {
+          const decoded = decodeBase64UrlText(fullRaw.raw);
+          const headersEnd = /\r?\n\r?\n/.exec(decoded);
+          if (headersEnd) {
+            rawText = extractSidecarBodyText(decoded.slice(headersEnd.index + headersEnd[0].length), null);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!rawText) continue;
+    try {
+      appliedCount += await applyMetadataMessageText(accountId, rawText, `gmail-${msg.id}`);
+    } catch (e) {
+      console.warn(`[metadataSidecarSync] Failed to parse Gmail sidecar message ${msg.id}:`, e);
+    }
+  }
+  return appliedCount;
 }
 
 /**

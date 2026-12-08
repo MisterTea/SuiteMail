@@ -62,9 +62,9 @@ export function MessageMetadataPopover({ accountId, threadId, messages, onClose 
           <p role="status" className="text-text-secondary">Loading metadata…</p>
         ) : (
           <>
-            <section aria-label="Deep email classification evaluations" className="space-y-3">
-              <h4 className="font-semibold">Deep email classification evaluations</h4>
-              {evaluations.length === 0 && <p className="text-text-secondary">No deep email classification evaluations for this message.</p>}
+            <section aria-label="Deep email inspection evaluations" className="space-y-3">
+              <h4 className="font-semibold">Deep email inspection evaluations</h4>
+              {evaluations.length === 0 && <p className="text-text-secondary">No deep email inspection evaluations for this message.</p>}
               {evaluations.map((evaluation) => (
                 <div key={evaluation.id} className="space-y-2">
                   <time dateTime={new Date(evaluation.timestamp).toISOString()} className="text-xs text-text-secondary">

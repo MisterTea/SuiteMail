@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   saveSyncedMailRules: vi.fn(async () => {}),
   dbSelect: vi.fn(async () => []),
   dbExecute: vi.fn(async () => {}),
+  getUnsyncedLedgerEntries: vi.fn(async () => []),
+  markLedgerEntriesSynced: vi.fn(async () => {}),
+  recordMetadataLedgerEntry: vi.fn(async () => {}),
   gmailClient: {
     listLabels: vi.fn(),
     createLabel: vi.fn(),
@@ -73,7 +76,15 @@ vi.mock("../gmail/tokenManager", () => ({
   getGmailClient: vi.fn(async () => mocks.gmailClient),
 }));
 
+vi.mock("../db/metadataHistory", () => ({
+  getUnsyncedLedgerEntries: mocks.getUnsyncedLedgerEntries,
+  markLedgerEntriesSynced: mocks.markLedgerEntriesSynced,
+  recordMetadataLedgerEntry: mocks.recordMetadataLedgerEntry,
+  markMetadataChangeReverted: vi.fn(async () => {}),
+}));
+
 import { syncSettingsForAccount, supportsSettingsSidecarSync } from "./settingsSidecarSync";
+import { syncGmailSidecarMetadata, syncPendingDeepEmailInspectionMetadata } from "./metadataSidecarSync";
 
 function b64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -181,5 +192,55 @@ describe("Gmail API .settings sidecar sync", () => {
       expect.stringContaining("INSERT INTO filter_rules"),
       expect.arrayContaining(["f1", "gmail-1", "Old Filter From Years Ago"]),
     );
+  });
+
+  it("pulls Gmail .metadata within retention window and pushes evaluate_smart_labels entries", async () => {
+    mocks.gmailClient.listLabels.mockResolvedValue({
+      labels: [{ id: "lbl-meta", name: ".metadata" }],
+    });
+    const evalEntry = {
+      id: "ev-1",
+      conversationId: "thread-1",
+      timestamp: 1700000000000,
+      action: "evaluate_smart_labels",
+      messageId: "msg-1",
+      responses: [{ ruleId: "r1", labelId: "L1", description: "Receipts", matches: true, matchedCriteria: false, response: "Yes" }],
+    };
+    mocks.gmailClient.listMessages.mockResolvedValue({
+      messages: [{ id: "m-meta-1", threadId: "t-meta" }],
+    });
+    mocks.gmailClient.getMessages.mockResolvedValue(new Map([
+      ["m-meta-1", {
+        id: "m-meta-1",
+        threadId: "t-meta",
+        labelIds: ["lbl-meta"],
+        snippet: "",
+        historyId: "1",
+        internalDate: "1700000000000",
+        payload: {
+          mimeType: "text/plain",
+          headers: [{ name: "Subject", value: "SuperMail-Metadata-Ledger: deep-email-inspection" }],
+          body: { data: b64(JSON.stringify(evalEntry)) },
+        },
+      }],
+    ]));
+
+    const applied = await syncGmailSidecarMetadata("gmail-1", 30);
+    expect(applied).toBe(1);
+    expect(mocks.gmailClient.listMessages).toHaveBeenCalledWith(
+      expect.objectContaining({ labelIds: ["lbl-meta"], q: expect.stringMatching(/^after:\d{4}\/\d{1,2}\/\d{1,2}$/) }),
+    );
+    expect(mocks.recordMetadataLedgerEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ev-1", accountId: "gmail-1", conversationId: "thread-1", syncedToImap: true }),
+    );
+
+    mocks.getUnsyncedLedgerEntries
+      .mockResolvedValueOnce([{ id: "ev-2", entry_jsonl: JSON.stringify({ ...evalEntry, id: "ev-2" }) }])
+      .mockResolvedValueOnce([]);
+    mocks.gmailClient.insertMessage.mockResolvedValue({ id: "inserted-1" });
+
+    await syncPendingDeepEmailInspectionMetadata("gmail-1");
+    expect(mocks.gmailClient.insertMessage).toHaveBeenCalledWith(expect.any(String), ["lbl-meta"]);
+    expect(mocks.markLedgerEntriesSynced).toHaveBeenCalledWith(["ev-2"]);
   });
 });

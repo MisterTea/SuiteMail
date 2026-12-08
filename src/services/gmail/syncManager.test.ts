@@ -37,6 +37,10 @@ vi.mock("../imap/settingsSidecarSync", () => ({
   supportsSettingsSidecarSync: (a: { imap_host?: string | null; provider?: string } | null | undefined) =>
     Boolean(a && (a.imap_host || a.provider === "gmail_api")),
 }));
+vi.mock("../imap/metadataSidecarSync", () => ({
+  syncGmailSidecarMetadata: vi.fn().mockResolvedValue(0),
+  syncPendingDeepEmailInspectionMetadata: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("../db/folderSyncState", () => ({
   clearAllFolderSyncStates: vi.fn(),
 }));

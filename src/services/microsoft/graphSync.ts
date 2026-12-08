@@ -10,7 +10,10 @@ import { addEmail } from "../filters/filterEngine";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import { isSettingsFolder, isSidecarFolder } from "../imap/folderMapper";
 import { syncSettingsForAccount } from "../imap/settingsSidecarSync";
-import { syncExchangeSidecarMetadata } from "../imap/metadataSidecarSync";
+import {
+  syncExchangeSidecarMetadata,
+  syncPendingDeepEmailInspectionMetadata,
+} from "../imap/metadataSidecarSync";
 import { takeIOSBackgroundPage } from "@/platform/ios";
 import {
   isDeltaExpired,
@@ -365,6 +368,7 @@ export async function syncGraphAccount(
   await syncExchangeSidecarMetadata(accountId, syncPeriod).catch((err) => {
     console.warn("[graphSync] Could not refresh Exchange .metadata sidecar:", err);
   });
+  void syncPendingDeepEmailInspectionMetadata(accountId);
 
   const run = (link: string | null) =>
     followPages(accountId, link, link ? null : receivedAfterIso(syncPeriod), onProgress, false, options.shouldYield);
