@@ -112,6 +112,8 @@ describe("existing helpers", () => {
     expect(canPreview("application/pdf", null)).toBe(true);
     expect(canPreview("text/plain", null)).toBe(true);
     expect(canPreview("application/zip", null)).toBe(false);
+    expect(canPreview("application/ics", "invite.ics")).toBe(true);
+    expect(canPreview("application/octet-stream", "invite.ics")).toBe(true);
   });
 
   it("formatFileSize works", () => {

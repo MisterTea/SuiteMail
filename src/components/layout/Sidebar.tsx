@@ -728,9 +728,11 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                     {isInbox && inboxUnreadCount > 0 && !isEffectiveCollapsed && (
                       <span
                         data-testid="inbox-unread-badge"
+                        title={`${inboxUnreadCount} unread`}
                         className="text-[0.6875rem] font-bold bg-accent/15 text-accent px-1.5 rounded-full leading-normal min-w-[1.25rem] text-center"
                       >
                         {inboxUnreadCount}
+                        <span className="ml-1 font-semibold normal-case">unread</span>
                       </span>
                     )}
                     {isFocused && focusedUnreadCount > 0 && !isEffectiveCollapsed && (

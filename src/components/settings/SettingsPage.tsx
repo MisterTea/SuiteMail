@@ -109,9 +109,10 @@ import {
 import { ALL_NAV_ITEMS } from "@/components/layout/Sidebar";
 import type { SidebarNavItem } from "@/stores/uiStore";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { TextField } from "@/components/ui/TextField";
 import appIcon from "@/assets/icon.png";
-import { getActiveProviderName, clearProviderClients } from "@/services/ai/providerManager";
+import { getActiveProviderName, clearProviderClients, isAiAvailable } from "@/services/ai/providerManager";
 import { testConnection } from "@/services/ai/aiService";
 import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
 import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
@@ -203,7 +204,9 @@ export function SettingsPage() {
   const [autostartEnabled, setAutostartEnabled] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
   const desktopApple = supportsDesktopAppleIntelligence();
-  const [aiProvider, setAiProvider] = useState<AiProvider>(desktopApple ? "apple" : "claude");
+  const [aiProvider, setAiProvider] = useState<AiProvider>(desktopApple ? "apple" : "ollama");
+  const [providerReady, setProviderReady] = useState<boolean | null>(null);
+  const [mailboxPendingRemoval, setMailboxPendingRemoval] = useState<Account | null>(null);
   const [claudeApiKey, setClaudeApiKey] = useState("");
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
@@ -289,6 +292,7 @@ export function SettingsPage() {
       setAndroidEmulator(emulator);
       const provider = await getActiveProviderName();
       setAiProvider(provider);
+      setProviderReady(await isAiAvailable().catch(() => false));
       const ollamaUrl = await getSetting("ollama_server_url");
       setOllamaServerUrl(await resolveOllamaServerUrl(ollamaUrl));
       const ollamaModelVal = await getSetting("ollama_model");
@@ -340,6 +344,14 @@ export function SettingsPage() {
     }
     load();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    isAiAvailable()
+      .then((ready) => { if (active) setProviderReady(ready); })
+      .catch(() => { if (active) setProviderReady(false); });
+    return () => { active = false; };
+  }, [aiProvider, claudeApiKey, openaiApiKey, geminiApiKey, copilotApiKey, ollamaServerUrl]);
 
   const handleSaveApiSettings = useCallback(async () => {
     const trimmedId = clientId.trim();
@@ -981,6 +993,46 @@ export function SettingsPage() {
 
               {activeTab === "accounts" && (
                 <>
+                  <Section title="Mailboxes">
+                    {accounts.filter((account) => account.provider !== "caldav").length === 0 ? (
+                      <p className="text-sm text-text-secondary">No mail accounts yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {accounts.filter((account) => account.provider !== "caldav").map((account) => (
+                          <div key={account.id} className="flex flex-col gap-2 py-2.5 px-4 bg-bg-secondary rounded-lg sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-text-primary break-words">{account.displayName || account.email}</div>
+                              <div className="text-xs text-text-tertiary break-all">{account.email}</div>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 sm:shrink-0">
+                              <span className="text-[0.65rem] font-medium px-1.5 py-0.5 rounded-full bg-accent/10 text-accent">{mailboxProviderLabel(account.provider ?? "mail")}</span>
+                              <button
+                                type="button"
+                                onClick={() => setMailboxPendingRemoval(account)}
+                                className="text-xs text-text-primary hover:underline"
+                                aria-label={`Remove mailbox ${account.email}`}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Section>
+                  <ConfirmDialog
+                    isOpen={mailboxPendingRemoval !== null}
+                    onClose={() => setMailboxPendingRemoval(null)}
+                    onConfirm={() => {
+                      const account = mailboxPendingRemoval;
+                      setMailboxPendingRemoval(null);
+                      if (account) void handleRemoveAccount(account.id);
+                    }}
+                    title="Remove mailbox"
+                    message={mailboxPendingRemoval ? `Remove ${mailboxPendingRemoval.displayName || mailboxPendingRemoval.email} (${mailboxPendingRemoval.email}) from SuiteMail? Cached mail for this mailbox is deleted from this device.` : ""}
+                    confirmLabel="Remove"
+                    variant="danger"
+                  />
                   <AndroidBackgroundSyncSettings />
                   {!ios && <Section title="Address Book Sync (Google & CardDAV)">
                     <ContactsSyncSection />
@@ -1079,6 +1131,21 @@ export function SettingsPage() {
                       {aiProvider === "pi" && `Uses ${PROVIDER_MODELS.pi.find((m) => m.id === piModel)?.label ?? piModel} loaded via local Llama server & Pi harness. No cloud API key required.`}
                       {aiProvider === "aicore" && `Uses Android’s on-device AI. Availability depends on your device.`}
                     </p>
+                    {(["claude", "openai", "gemini", "copilot"] as const).includes(aiProvider as "claude") && !(
+                      aiProvider === "claude" ? claudeApiKey
+                        : aiProvider === "openai" ? openaiApiKey
+                          : aiProvider === "gemini" ? geminiApiKey
+                            : copilotApiKey
+                    ).trim() && (
+                      <p role="alert" className="mt-3 text-sm text-text-primary">
+                        Add an API key to use this provider. AI features stay off on every mailbox until a key is saved.
+                      </p>
+                    )}
+                    {aiProvider === "ollama" && providerReady === false && (
+                      <p role="status" className="mt-3 text-sm text-text-primary">
+                        Ollama and LM Studio were not detected. AI features stay off until a local server is running.
+                      </p>
+                    )}
                   </Section>
 
                   {aiProvider === "apple" ? (
@@ -2591,6 +2658,21 @@ function MailboxNotificationSettings({ account }: { account: Account }) {
   );
 }
 
+function AiAvailabilityNote({ accountId }: { accountId: string }) {
+  const [ready, setReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    isAiAvailable(accountId).then((value) => { if (active) setReady(value); }).catch(() => { if (active) setReady(false); });
+    return () => { active = false; };
+  }, [accountId]);
+  if (ready !== false) return null;
+  return (
+    <p role="status" className="text-sm text-text-secondary">
+      AI features are unavailable for this mailbox. Choose Local AI with Ollama or LM Studio running, or save an API key, in Settings → AI.
+    </p>
+  );
+}
+
 function MailboxAiSettings({ account }: { account: Account }) {
   const accountId = account.id;
   const android = Capacitor.getPlatform() === "android";
@@ -2633,6 +2715,7 @@ function MailboxAiSettings({ account }: { account: Account }) {
 
       {settings && (
         <>
+          <AiAvailabilityNote accountId={accountId} />
           <Section title="Features">
             <ToggleRow
               label="Enable AI features"
@@ -3038,6 +3121,26 @@ function VectorDatabaseSettings({ accountId }: { accountId: string }) {
       </div>
     </div>
   );
+}
+
+function mailboxProviderLabel(provider: string): string {
+  switch (provider) {
+    case "gmail_api":
+    case "gmail":
+      return "Gmail";
+    case "imap":
+      return "IMAP";
+    case "msgraph":
+      return "Microsoft 365";
+    case "ews":
+      return "Exchange";
+    case "proton":
+      return "Proton";
+    case "sandbox":
+      return "Sandbox";
+    default:
+      return provider;
+  }
 }
 
 function ContactsSyncSection() {

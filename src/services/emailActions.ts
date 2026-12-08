@@ -15,6 +15,12 @@ import {
   clearPendingInboxRemoval,
   finishPendingInboxRemoval,
 } from "@/services/sync/pendingInboxRemovals";
+import {
+  focusMailListThread,
+  focusedListThreadId,
+  getVisibleThreadIds,
+  threadIdAfterRemoval,
+} from "@/services/mailListCursor";
 
 // ---------------------------------------------------------------------------
 // Action types
@@ -84,18 +90,13 @@ export interface ActionResult {
 // ---------------------------------------------------------------------------
 
 function getNextThreadId(currentId: string): string | null {
-  // Only auto-advance if the removed thread is the one being viewed
+  // Only auto-advance if the removed thread is the one being viewed or focused.
   const selectedId = getSelectedThreadId();
-  if (selectedId !== currentId) return null;
+  if (selectedId !== currentId && focusedListThreadId() !== currentId) return null;
+  const visible = getVisibleThreadIds();
+  if (visible.includes(currentId)) return threadIdAfterRemoval(visible, currentId);
   const { threads } = useThreadStore.getState();
-  const idx = threads.findIndex((t) => t.id === currentId);
-  if (idx === -1) return null;
-  // Prefer next thread, fall back to previous
-  const next = threads[idx + 1];
-  if (next) return next.id;
-  const prev = threads[idx - 1];
-  if (prev) return prev.id;
-  return null;
+  return threadIdAfterRemoval(threads.map((thread) => thread.id), currentId);
 }
 
 /**
@@ -114,6 +115,7 @@ export function removeThreadAndAdvance(threadId: string): void {
     navigateBack();
   } else if (nextId) {
     navigateToThread(nextId);
+    focusMailListThread(nextId);
   } else {
     navigateBack();
   }

@@ -504,6 +504,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         aria-label={`${isDraft ? "Draft: " : thread.isRead ? "" : "Unread email from "}${thread.fromName ?? thread.fromAddress ?? "Unknown"}: ${thread.subject ?? "(No subject)"}`}
         aria-describedby={summary ? previewId : undefined}
         aria-selected={isSelected || isMultiSelected}
+        data-selected={isSelected ? "true" : "false"}
         className={`w-full text-left select-none [-webkit-touch-callout:none] group hover-lift press-scale border-l-2 transition-colors ${
           isMultiSelected || !thread.isRead || thread.isPinned ? "border-l-accent" : "border-l-transparent"
         } ${
@@ -514,7 +515,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
             : isMultiSelected
               ? "bg-accent/10 dark:bg-accent/15"
               : isSelected
-                ? "bg-bg-selected"
+                ? "bg-bg-selected ring-2 ring-inset ring-accent"
                 : thread.isPinned
                   ? "bg-accent/[0.03] hover:bg-accent/[0.06] dark:bg-accent/[0.05] dark:hover:bg-accent/[0.08]"
                   : !thread.isRead

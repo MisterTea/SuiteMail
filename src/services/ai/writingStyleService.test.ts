@@ -9,6 +9,7 @@ import {
 import type { DbMessage } from "@/services/db/messages";
 
 vi.mock("./providerManager", () => ({
+  isAiAvailable: vi.fn(async () => true),
   getActiveProvider: vi.fn().mockResolvedValue({
     complete: vi.fn().mockResolvedValue("Mocked AI response"),
     testConnection: vi.fn().mockResolvedValue(true),

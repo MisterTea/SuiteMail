@@ -50,7 +50,8 @@ vi.mock("@/services/db/settings", () => ({
 }));
 
 vi.mock("@/services/ai/providerManager", () => ({
-  getActiveProviderName: vi.fn(async () => (mocks.settings["ai_provider"] as string) ?? "claude"),
+  getActiveProviderName: vi.fn(async () => (mocks.settings["ai_provider"] as string) ?? "ollama"),
+  isAiAvailable: vi.fn(async () => false),
   clearProviderClients: vi.fn(),
 }));
 
@@ -127,7 +128,8 @@ describe("SettingsPage AI sections", () => {
       expect(screen.getByText("Provider")).toBeInTheDocument();
     });
     expect(screen.getByText("AI Provider")).toBeInTheDocument();
-    expect(screen.getByText("API Key")).toBeInTheDocument();
+    expect(screen.getByText("Local Server")).toBeInTheDocument();
+    expect(screen.queryByText("API Key")).not.toBeInTheDocument();
 
     expect(screen.queryByText("Enable AI features")).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-Draft Replies")).not.toBeInTheDocument();

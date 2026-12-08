@@ -24,9 +24,9 @@ export function formatRelativeDate(timestamp: number): string {
     return "Yesterday";
   }
 
-  // Within last 7 days: show day name
-  if (diffDays < 7) {
-    return date.toLocaleDateString(undefined, { weekday: "short" });
+  // Within the last week, spell the weekday out so it doesn't sit next to "Yesterday" as "Sun".
+  if (diffDays < 7 && diffDays >= 0) {
+    return date.toLocaleDateString(undefined, { weekday: "long" });
   }
 
   // Same year: show month + day

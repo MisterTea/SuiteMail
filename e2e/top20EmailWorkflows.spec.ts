@@ -159,7 +159,7 @@ test.describe("Top 20 Email Workflows", () => {
     await expect(page.locator("span:has-text('colleague@workplace.org')").first()).toBeVisible();
 
     // Enter Subject
-    const subjectInput = page.locator('input[placeholder="Subject"]');
+    const subjectInput = page.locator('input[aria-label="Subject"]');
     await subjectInput.fill("Project Milestone Review");
 
     // Enter Body in TipTap editor
@@ -503,7 +503,7 @@ test.describe("Top 20 Email Workflows", () => {
     await toInput.fill("team@workplace.org");
     await toInput.press("Enter");
 
-    const subjectInput = page.locator('input[placeholder="Subject"]');
+    const subjectInput = page.locator('input[aria-label="Subject"]');
     await subjectInput.fill("Morning Standup Agenda");
 
     // Tap Schedule Send trigger button

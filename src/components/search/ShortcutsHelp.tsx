@@ -11,8 +11,8 @@ export function ShortcutsHelp({ isOpen, onClose }: ShortcutsHelpProps) {
   const keyMap = useShortcutStore((s) => s.keyMap);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Keyboard Shortcuts" width="w-full max-w-lg" zIndex="z-[60]">
-      <div className="p-4 max-h-[60vh] overflow-y-auto space-y-4">
+    <Modal isOpen={isOpen} onClose={onClose} title="Keyboard Shortcuts" width="w-full max-w-3xl" zIndex="z-[60]">
+      <div className="p-4 max-h-[70vh] overflow-y-auto space-y-4">
         {SHORTCUTS.map((section) => (
           <div key={section.category}>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-text-tertiary mb-2">
@@ -22,12 +22,12 @@ export function ShortcutsHelp({ isOpen, onClose }: ShortcutsHelpProps) {
               {section.items.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between py-1"
+                  className="grid grid-cols-[minmax(0,1fr)_11rem] items-center gap-4 py-1.5"
                 >
                   <span className="text-sm text-text-secondary">
                     {item.desc}
                   </span>
-                  <kbd className="text-xs text-text-tertiary bg-bg-tertiary px-2 py-0.5 rounded font-mono">
+                  <kbd className="justify-self-end text-xs text-text-tertiary bg-bg-tertiary px-2 py-1 rounded font-mono whitespace-nowrap">
                     {keyMap[item.id] ?? item.keys}
                   </kbd>
                 </div>

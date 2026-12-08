@@ -31,11 +31,11 @@ export function UndoSendToast() {
         ref={toastRef}
         role="status"
         aria-live="polite"
-        className="fixed bottom-[calc(max(5.25rem,4.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] flex items-center gap-3 px-4 py-2.5 rounded-full shadow-2xl bg-zinc-900/95 dark:bg-zinc-100/95 text-zinc-100 dark:text-zinc-900 border border-zinc-700/60 dark:border-zinc-300/60 backdrop-blur-md text-xs sm:text-sm select-none"
+        className="fixed z-[80] bottom-[calc(max(5.25rem,4.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-6 left-[max(0.75rem,var(--safe-area-inset-left,env(safe-area-inset-left,0px)))] right-[max(0.75rem,var(--safe-area-inset-right,env(safe-area-inset-right,0px)))] md:left-1/2 md:right-auto md:w-max md:max-w-[min(32rem,calc(100vw-1.5rem))] md:-translate-x-1/2 flex items-start md:items-center gap-3 px-4 py-2.5 rounded-2xl md:rounded-full shadow-2xl bg-zinc-900/95 dark:bg-zinc-100/95 text-zinc-100 dark:text-zinc-900 border border-zinc-700/60 dark:border-zinc-300/60 backdrop-blur-md text-xs sm:text-sm select-none"
       >
-        <div className="flex items-center gap-2 font-medium min-w-0">
-          <Send size={15} className="text-accent shrink-0 animate-pulse" />
-          <span className="tracking-tight truncate">Sending email...</span>
+        <div className="flex items-start md:items-center gap-2 font-medium min-w-0 flex-1">
+          <Send size={15} className="text-accent shrink-0 animate-pulse mt-0.5 md:mt-0" />
+          <span className="tracking-tight whitespace-normal break-words">Sending email...</span>
         </div>
         <div className="h-4 w-px shrink-0 bg-zinc-700/80 dark:bg-zinc-300/80" />
         <button

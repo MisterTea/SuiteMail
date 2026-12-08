@@ -98,14 +98,15 @@ describe("MobileNavBar", () => {
     }
   });
 
-  it("renders nav buttons for Inbox, Starred, Calendar, Tasks, and both settings groups", () => {
+  it("keeps Folders, Inbox, Starred, Calendar, and Tasks on the phone bar", () => {
     render(<MobileNavBar />);
+    expect(screen.getByText("Folders")).toBeInTheDocument();
     expect(screen.getByText("Inbox")).toBeInTheDocument();
     expect(screen.getByText("Starred")).toBeInTheDocument();
     expect(screen.getByText("Calendar")).toBeInTheDocument();
     expect(screen.getByText("Tasks")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "General settings" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mailbox settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "General settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mailbox settings" })).not.toBeInTheDocument();
   });
 
   it("navigates to Starred when clicked", () => {
@@ -127,9 +128,16 @@ describe("MobileNavBar", () => {
     expect(mockOpenComposer).toHaveBeenCalledWith({ mode: "new" });
   });
 
-  it.each([["General", "general"], ["Mailbox", "mailbox-general"]])("opens %s settings", (label, tab) => {
-    render(<MobileNavBar />);
-    fireEvent.click(screen.getByRole("button", { name: `${label} settings` }));
-    expect(mockNavigateToSettings).toHaveBeenCalledWith(tab);
+  it("shows Calendar instead of Settings on the iOS phone bar", () => {
+    const platform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+    mockRoute.android = true;
+    try {
+      render(<MobileNavBar />);
+      expect(screen.getByText("Calendar")).toBeInTheDocument();
+      expect(screen.queryByText("Settings")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "General settings" })).not.toBeInTheDocument();
+    } finally {
+      platform.mockRestore();
+    }
   });
 });

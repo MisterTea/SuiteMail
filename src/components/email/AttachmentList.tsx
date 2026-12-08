@@ -19,6 +19,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { Modal } from "@/components/ui/Modal";
 import { CalendarPlus, Download, Eye, Paperclip } from "lucide-react";
 import { formatFileSize, isImage, isPdf, isText, canPreview, getFileTypeMeta } from "@/utils/fileTypeHelpers";
+import { calendarPreviewEvents } from "@/services/calendar/eventPreview";
 import { FileTypeIcon } from "@/components/attachments/FileTypeIcon";
 
 /** Dedup attachments by filename+size (content-based) */
@@ -155,7 +156,7 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
   }, [accountId, messageId, downloadingId]);
 
   const openAttachment = useCallback(async (att: DbAttachment) => {
-    if (!window.supermail?.presentFile || !canPreview(att.mime_type, att.filename)) {
+    if (isCalendarAttachment(att.filename, att.mime_type) || !window.supermail?.presentFile || !canPreview(att.mime_type, att.filename)) {
       setPreview(att);
       return;
     }
@@ -254,32 +255,32 @@ export function AttachmentList({ accountId, messageId, attachments, referencedCi
                 </div>
 
                 {/* Touch/hover action buttons */}
-                <div className={android ? "flex flex-wrap gap-2 w-full" : "flex items-center gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"}>
+                <div className="flex flex-wrap items-center gap-1 w-full sm:w-auto">
                   {isPreviewable && (
                     <button
-              style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+                      style={android ? { minHeight: 48, minWidth: 48 } : undefined}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         void openAttachment(att);
                       }}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 rounded-lg sm:rounded-md text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary active:scale-90 transition-all flex items-center justify-center touch-manipulation"
+                      className="min-h-9 px-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-tertiary active:scale-95 transition-all flex items-center justify-center gap-1 touch-manipulation"
                       title="Preview"
                       aria-label={`Preview ${att.filename ?? "file"}`}
                     >
-                      <Eye size={14} />{android && <span>Open</span>}
+                      <Eye size={14} /><span className="text-[11px] font-medium">Preview</span>
                     </button>
                   )}
                   <button
-              style={android ? { minHeight: 48, minWidth: 48 } : undefined}
+                    style={android ? { minHeight: 48, minWidth: 48 } : undefined}
                     type="button"
                     onClick={(e) => handleDownloadAttachment(att, e)}
                     disabled={downloadingId === att.id}
-                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 rounded-lg sm:rounded-md text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary active:scale-90 transition-all flex items-center justify-center touch-manipulation disabled:opacity-50"
+                    className="min-h-9 px-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-tertiary active:scale-95 transition-all flex items-center justify-center gap-1 touch-manipulation disabled:opacity-50"
                     title="Download"
                     aria-label={`Download ${att.filename ?? "file"}`}
                   >
-                    <Download size={14} />{android && <span>{downloadingId === att.id ? "Downloading…" : "Download"}</span>}
+                    <Download size={14} /><span className="text-[11px] font-medium">{downloadingId === att.id ? "Downloading…" : "Download"}</span>
                   </button>
                   <AddToCalendarButton
                     attachment={att}
@@ -336,20 +337,25 @@ function AddToCalendarButton({
   const unavailable = state === "disabled";
   const label = adding ? "Adding…" : "Add to calendar";
   return (
+    <>
     <button
       style={android ? { minHeight: 48, minWidth: 48 } : undefined}
       type="button"
       aria-disabled={unavailable || adding}
       onKeyDown={(event) => event.stopPropagation()}
       onClick={(event) => onAdd(attachment, event)}
-      className={`min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1 rounded-lg sm:rounded-md text-text-tertiary hover:text-text-primary hover:bg-bg-tertiary active:scale-90 transition-all flex items-center justify-center gap-1 touch-manipulation ${unavailable ? "opacity-60" : ""}`}
+      className={`min-h-9 px-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-tertiary active:scale-95 transition-all flex items-center justify-center gap-1 touch-manipulation ${unavailable ? "opacity-70" : ""}`}
       title={unavailable ? CALENDAR_UNAVAILABLE_REASON : "Add to calendar"}
       aria-label={unavailable
         ? `Add to calendar unavailable. ${CALENDAR_UNAVAILABLE_REASON}`
         : `Add ${attachment.filename ?? "calendar file"} to calendar`}
     >
-      <CalendarPlus size={14} />{android && <span>{label}</span>}
+      <CalendarPlus size={14} /><span className="text-[11px] font-medium">{label}</span>
     </button>
+    {unavailable && (
+      <p className="basis-full text-[11px] text-text-secondary leading-snug">{CALENDAR_UNAVAILABLE_REASON}</p>
+    )}
+    </>
   );
 }
 
@@ -388,6 +394,7 @@ export function AttachmentPreview({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [calendarText, setCalendarText] = useState<string | null>(null);
   const [pdfPages, setPdfPages] = useState<RenderedPdfPage[] | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [loadingMorePages, setLoadingMorePages] = useState(false);
@@ -396,6 +403,7 @@ export function AttachmentPreview({
 
   const isPreviewable = canPreview(attachment.mime_type, attachment.filename);
   const pdfAttachment = isPdf(attachment.mime_type, attachment.filename);
+  const calendarAttachment = isCalendarAttachment(attachment.filename, attachment.mime_type);
 
   const fetchData = useCallback(async (): Promise<Uint8Array> => {
     if (bytesRef.current) return bytesRef.current;
@@ -407,11 +415,15 @@ export function AttachmentPreview({
   }, [accountId, messageId, attachment]);
 
   const handlePreviewLoad = useCallback(async () => {
-    if (!isPreviewable || blobUrl || pdfPages) return;
+    if (!isPreviewable || blobUrl || pdfPages || calendarText) return;
 
     setLoading(true);
     try {
       const bytes = await fetchData();
+      if (calendarAttachment) {
+        setCalendarText(new TextDecoder().decode(bytes));
+        return;
+      }
       if (pdfAttachment && window.supermail?.renderPdfPages) {
         const result = await window.supermail.renderPdfPages(bytes, {
           startPage: 0,
@@ -440,7 +452,7 @@ export function AttachmentPreview({
     } finally {
       setLoading(false);
     }
-  }, [attachment, isPreviewable, pdfAttachment, blobUrl, pdfPages, fetchData]);
+  }, [attachment, isPreviewable, pdfAttachment, calendarAttachment, blobUrl, pdfPages, calendarText, fetchData]);
 
   const handleLoadMorePages = useCallback(async () => {
     if (!window.supermail?.renderPdfPages || loadingMorePages || !pdfPages || pdfPages.length >= pdfPageCount) {
@@ -466,10 +478,10 @@ export function AttachmentPreview({
 
   // Trigger preview load for previewable types
   useEffect(() => {
-    if (isPreviewable && !blobUrl && !pdfPages && !loading && !error) {
+    if (isPreviewable && !blobUrl && !pdfPages && !calendarText && !loading && !error) {
       handlePreviewLoad();
     }
-  }, [isPreviewable, blobUrl, pdfPages, loading, error, handlePreviewLoad]);
+  }, [isPreviewable, blobUrl, pdfPages, calendarText, loading, error, handlePreviewLoad]);
 
   const handleDownload = async () => {
     if (saving) return;
@@ -602,7 +614,10 @@ export function AttachmentPreview({
             className="w-full h-[70vh] border-0 rounded"
           />
         )}
-        {!loading && !error && blobUrl && isText(attachment.mime_type) && (
+        {!loading && !error && calendarText !== null && (
+          <CalendarEventSummary text={calendarText} />
+        )}
+        {!loading && !error && blobUrl && isText(attachment.mime_type) && !calendarAttachment && (
           <TextPreview url={blobUrl} />
         )}
         {!isPreviewable && !loading && (
@@ -614,6 +629,23 @@ export function AttachmentPreview({
         )}
       </div>
     </Modal>
+  );
+}
+
+function CalendarEventSummary({ text }: { text: string }) {
+  const events = calendarPreviewEvents(text);
+  if (events.length === 0) return <p className="text-sm text-text-secondary">This calendar file has no events to show.</p>;
+  return (
+    <div className="w-full max-w-lg space-y-3 text-left">
+      {events.map((event) => (
+        <article key={`${event.title}-${event.when}`} className="rounded-xl border border-border-primary bg-bg-secondary/60 p-4">
+          <h3 className="text-base font-semibold text-text-primary">{event.title}</h3>
+          <p className="mt-1 text-sm text-text-secondary">{event.when}</p>
+          {event.location && <p className="mt-1 text-sm text-text-secondary">Location: {event.location}</p>}
+          {event.organizer && <p className="mt-1 text-sm text-text-secondary">Organizer: {event.organizer}</p>}
+        </article>
+      ))}
+    </div>
   );
 }
 
