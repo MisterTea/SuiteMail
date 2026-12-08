@@ -19,8 +19,14 @@ export function isText(mimeType: string | null): boolean {
   return mimeType.startsWith("text/") || mimeType === "application/json" || mimeType === "application/xml";
 }
 
+export function isCalendarFile(mimeType: string | null, filename?: string | null): boolean {
+  const mime = mimeType?.toLowerCase() ?? "";
+  const name = filename?.trim().toLowerCase() ?? "";
+  return mime.includes("text/calendar") || mime.includes("application/ics") || name.endsWith(".ics");
+}
+
 export function canPreview(mimeType: string | null, filename: string | null): boolean {
-  return isImage(mimeType) || isPdf(mimeType, filename) || isText(mimeType);
+  return isImage(mimeType) || isPdf(mimeType, filename) || isText(mimeType) || isCalendarFile(mimeType, filename);
 }
 
 export function isDocument(mimeType: string | null, filename?: string | null): boolean {

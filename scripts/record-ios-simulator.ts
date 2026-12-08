@@ -433,7 +433,7 @@ const STORYBOARDS: StoryboardDef[] = [
       await d.fill({ css: 'input[aria-label="To"]', desc: "To input" }, "colleague@workplace.org");
       await d.press({ css: 'input[aria-label="To"]', desc: "To input" }, "Enter");
       await d.waitVisible({ css: "span", hasText: "colleague@workplace.org", desc: "recipient chip" });
-      await d.fill({ css: 'input[placeholder="Subject"]', desc: "Subject input" }, "Project Milestone Review");
+      await d.fill({ css: 'input[aria-label="Subject"]', desc: "Subject input" }, "Project Milestone Review");
       await d.tap({ css: ".tiptap.ProseMirror", desc: "TipTap editor" });
       await d.fill({ css: ".tiptap.ProseMirror", desc: "TipTap editor" }, "Hi Dave, here is the milestone breakdown for our review.");
       await d.tap({ role: "button", name: "Send", exact: true, desc: "Send button" });
@@ -620,7 +620,7 @@ const STORYBOARDS: StoryboardDef[] = [
       });
       await d.fill({ css: 'input[aria-label="To"]', desc: "To input" }, "team@workplace.org");
       await d.press({ css: 'input[aria-label="To"]', desc: "To input" }, "Enter");
-      await d.fill({ css: 'input[placeholder="Subject"]', desc: "Subject" }, "Morning Standup Agenda");
+      await d.fill({ css: 'input[aria-label="Subject"]', desc: "Subject" }, "Morning Standup Agenda");
       await d.tap({ role: "button", name: "Send later", exact: true, desc: "Send later" });
       await d.tap({ css: "button", hasText: "Tomorrow morning", desc: "Tomorrow morning" });
       await d.waitCount({ css: ".slide-up-panel" }, 0);

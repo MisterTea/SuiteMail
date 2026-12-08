@@ -4,6 +4,7 @@ import { openThreadDraft } from "@/services/draft/openThreadDraft";
 import { mapDbThread } from "@/services/db/mapThread";
 import { useToastStore } from "@/stores/toastStore";
 import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CSSTransition } from "react-transition-group";
 import { ThreadCard } from "../email/ThreadCard";
 import { MailListScrollArea } from "./MailListScrollArea";
@@ -35,9 +36,10 @@ import { MANUAL_MAIL_REFRESH_EVENT, refreshMail } from "@/services/gmail/refresh
 import { LARGE_SYNC_PROGRESS_THRESHOLD } from "@/services/gmail/sync";
 import { archiveThread, trashThread, permanentDeleteThread, spamThread, markThreadRead, starThread } from "@/services/emailActions";
 import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
+import { setVisibleMailList } from "@/services/mailListCursor";
 import { BatchActionBar } from "../email/BatchActionBar";
 import { MoveToFolderDialog } from "../email/MoveToFolderDialog";
-import { Trash2, X, Filter, ChevronRight, Package, FolderSearch, Pin, PenSquare, Menu, RotateCcw, Search, RefreshCw } from "lucide-react";
+import { X, Filter, ChevronRight, Package, FolderSearch, Pin, PenSquare, Menu, RotateCcw, Search, RefreshCw } from "lucide-react";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { InitialSyncProgress } from "./InitialSyncProgress";
@@ -399,6 +401,11 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     () => visibleThreads.length - pinnedCount,
     [visibleThreads, pinnedCount],
   );
+  const visibleIds = useMemo(() => visibleThreads.map((thread) => thread.id), [visibleThreads]);
+  useEffect(() => {
+    setVisibleMailList(visibleIds);
+    return () => setVisibleMailList([]);
+  }, [visibleIds]);
 
   const mapDbThreads = useCallback(async (dbThreads: Awaited<ReturnType<typeof getThreadsForAccount>>): Promise<Thread[]> => {
     return Promise.all(dbThreads.filter((thread) => thread.is_filtered == null || thread.is_filtered === 1).map(mapDbThread));
@@ -773,7 +780,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
                 </span>
               </>
             ) : (
-              `${filteredThreads.length} conversation${filteredThreads.length !== 1 ? "s" : ""}`
+              `${filteredThreads.length}${hasMore && filteredThreads.length % PAGE_SIZE === 0 ? "+" : ""} conversation${filteredThreads.length === 1 && !(hasMore && filteredThreads.length % PAGE_SIZE === 0) ? "" : "s"}`
             )}
           </span>
           <div role="status">
@@ -837,20 +844,15 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
       {/* Trash policy banner and empty action */}
       {activeLabel === "trash" && (
-        <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 bg-red-500/5 dark:bg-red-500/10 border-b border-red-500/20 flex flex-row items-center justify-between gap-2 sm:gap-3 text-xs animate-in fade-in duration-200">
-          <div className="flex items-center gap-2 min-w-0 text-text-secondary">
-            <span className="p-1 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 shrink-0">
-              <Trash2 size={14} />
-            </span>
-            <span className="leading-snug">
-              Messages in Trash for more than 30 days are automatically deleted.
-            </span>
-          </div>
+        <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 border-b border-border-primary flex flex-row items-center justify-between gap-2 sm:gap-3 text-xs text-text-secondary animate-in fade-in duration-200">
+          <p className="leading-snug min-w-0">
+            Messages in Trash for more than 30 days are automatically deleted.
+          </p>
           {canPermanentlyDelete && filteredThreads.length > 0 && (
             <button
               data-compact-toggle
               onClick={() => setShowEmptyTrashConfirm(true)}
-              className="shrink-0 whitespace-nowrap font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 px-2.5 py-1 rounded-full sm:rounded border border-red-500/25 sm:border-transparent hover:bg-red-500/10 active:bg-red-500/20 active:scale-95 transition-all text-xs touch-manipulation flex items-center justify-center cursor-pointer"
+              className="shrink-0 whitespace-nowrap font-medium text-text-primary px-2.5 py-1 rounded-full border border-border-primary hover:bg-bg-hover active:scale-95 transition-all text-xs touch-manipulation flex items-center justify-center cursor-pointer"
             >
               Empty Trash now
             </button>
@@ -865,12 +867,6 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
             <span className="text-text-tertiary shrink-0 text-xs font-medium hidden sm:inline">Search:</span>
             <span className="inline-flex items-center gap-1 font-semibold text-accent bg-accent/15 px-2.5 py-1 sm:py-0.5 rounded-full truncate max-w-[160px] sm:max-w-[200px] text-xs shadow-2xs">
               &ldquo;{searchQuery.trim()}&rdquo;
-            </span>
-            <span
-              data-testid="search-results-badge"
-              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-bg-secondary text-text-secondary border border-border-secondary/80 shrink-0 shadow-2xs"
-            >
-              {searchPending ? "Searching…" : `${filteredThreads.length} ${filteredThreads.length === 1 ? "result" : "results"}`}
             </span>
           </div>
           <button
@@ -907,6 +903,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
             onClearSearch={clearSearch}
             onRefresh={checkForNewMail}
             refreshDisabled={isAccountSyncing || isCheckingForMail}
+            readingPaneVisible={readingPanePosition !== "hidden"}
           />
         ) : (
           <>
@@ -1031,6 +1028,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       </MailListScrollArea>
 
       {/* Floating Multi-select batch action bar */}
+      {createPortal(
       <CSSTransition
         nodeRef={multiSelectBarRef}
         in={multiSelectCount > 0}
@@ -1040,8 +1038,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       >
         <div
           ref={multiSelectBarRef}
-          data-bulk-anchor className="absolute bottom-[calc(max(5.25rem,4.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto"
+          data-bulk-anchor
+          className="fixed z-[80] bottom-[calc(max(5.25rem,4.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))] md:bottom-5 left-[max(0.75rem,var(--safe-area-inset-left,env(safe-area-inset-left,0px)))] right-[max(0.75rem,var(--safe-area-inset-right,env(safe-area-inset-right,0px)))] flex justify-center pointer-events-none"
         >
+          <div className="pointer-events-auto max-w-full">
           <BatchActionBar
             selectedCount={multiSelectCount}
             totalCount={filteredThreads.length}
@@ -1057,8 +1057,11 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
             onClear={clearMultiSelect}
             onSelectAll={selectAll}
           />
+          </div>
         </div>
-      </CSSTransition>
+      </CSSTransition>,
+      document.body,
+      )}
 
       {/* Move to folder modal */}
       {isMoveFolderOpen && (
@@ -1094,6 +1097,7 @@ function EmptyStateForContext({
   onClearSearch,
   onRefresh,
   refreshDisabled,
+  readingPaneVisible,
 }: {
   searchQuery: string | null;
   activeAccountId: string | null;
@@ -1102,8 +1106,16 @@ function EmptyStateForContext({
   onClearSearch?: () => void;
   onRefresh?: () => void;
   refreshDisabled: boolean;
+  readingPaneVisible: boolean;
 }) {
   const syncError = useUIStore((s) => (activeAccountId ? s.accountSyncError[activeAccountId] : undefined));
+  if (searchQuery && searchQuery.trim().length > 0 && readingPaneVisible) {
+    return (
+      <div className="flex h-full items-center justify-center px-6 text-center text-sm text-text-secondary">
+        No emails matching &ldquo;{searchQuery.trim()}&rdquo;
+      </div>
+    );
+  }
   if (searchQuery && searchQuery.trim().length > 0) {
     const query = searchQuery.trim();
     return (
@@ -1138,7 +1150,7 @@ function EmptyStateForContext({
     return <EmptyState icon={Filter} title={`No ${readFilter} emails`} subtitle="Try changing the filter" />;
   }
   if (!activeAccountId) {
-    return <EmptyState illustration={NoAccountIllustration} title="No account connected" subtitle="Add a Gmail account to get started" />;
+    return <EmptyState illustration={NoAccountIllustration} title="No account connected" subtitle="Add a mail account" />;
   }
 
   const refreshAction = onRefresh ? (

@@ -14,6 +14,7 @@ import { EventDetailModal } from "./EventDetailModal";
 import { CalendarList } from "./CalendarList";
 import { CalendarReauthBanner } from "./CalendarReauthBanner";
 import { useFluidCalendarSwipe } from "@/hooks/useCalendarSwipe";
+import { navigateToSettings } from "@/router/navigate";
 
 export function CalendarPage() {
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
@@ -260,11 +261,23 @@ export function CalendarPage() {
   }
 
   if (!hasCalendar) {
+    const imap = activeAccount?.provider === "imap";
     return (
-      <div className="flex-1 flex items-center justify-center text-text-tertiary text-sm">
-        <div className="text-center">
+      <div className="flex-1 flex items-center justify-center text-text-secondary text-sm px-6">
+        <div className="text-center max-w-sm">
           <p>Calendar is not configured for this account.</p>
-          <p className="mt-1 text-xs">For IMAP accounts, configure CalDAV in Settings.</p>
+          <p className="mt-1 text-xs text-text-tertiary">
+            {imap
+              ? "Connect a CalDAV calendar for this mailbox in Settings."
+              : "This mailbox does not have a calendar connected."}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigateToSettings("mailbox-general")}
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+          >
+            {imap ? "Configure CalDAV" : "Open mailbox settings"}
+          </button>
         </div>
       </div>
     );

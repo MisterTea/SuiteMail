@@ -8,7 +8,8 @@ import { MessageSyncingPopover } from "../email/MessageSyncingPopover";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
 import { EmptyState } from "../ui/EmptyState";
-import { ReadingPaneIllustration } from "../ui/illustrations";
+import { NoSearchResultsIllustration, ReadingPaneIllustration } from "../ui/illustrations";
+import { RotateCcw, Search } from "lucide-react";
 
 export function ReadingPane() {
   const selectedThreadId = useSelectedThreadId();
@@ -22,6 +23,11 @@ export function ReadingPane() {
   const selectedThread = listed?.accountId === accountId
     ? listed
     : direct?.key === lookupKey ? direct.thread : null;
+  const searchQuery = useThreadStore((state) => state.searchQuery).trim();
+  const searchThreadIds = useThreadStore((state) => state.searchThreadIds);
+  const threads = useThreadStore((state) => state.threads);
+  const searchMiss = searchQuery.length >= 2 && searchThreadIds !== null
+    && !threads.some((thread) => thread.isFiltered !== false && searchThreadIds.has(thread.id));
 
   useEffect(() => {
     if (!accountId || !selectedThreadId || listed?.accountId === accountId) return;
@@ -55,6 +61,35 @@ export function ReadingPane() {
     return (
       <div className="relative flex-1 flex flex-col bg-bg-primary/50 glass-panel">
         <MessageSyncingPopover />
+      </div>
+    );
+  }
+
+  if (!selectedThread && searchMiss) {
+    return (
+      <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel">
+        <div className="flex flex-col items-center justify-center h-full text-text-tertiary px-6 py-12 text-center">
+          <div className="relative mb-4">
+            <NoSearchResultsIllustration size={160} className="opacity-85 drop-shadow-sm" />
+            <div className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-accent/15 border-2 border-bg-primary flex items-center justify-center text-accent shadow-xs">
+              <Search size={15} />
+            </div>
+          </div>
+          <h3 className="text-lg font-semibold text-text-primary max-w-[360px] leading-snug">
+            No emails matching &ldquo;{searchQuery}&rdquo;
+          </h3>
+          <p className="text-sm mt-1.5 max-w-[320px] text-text-tertiary leading-relaxed">
+            No conversations found. Check for typos or try searching with fewer keywords.
+          </p>
+          <button
+            type="button"
+            onClick={() => useThreadStore.getState().clearSearch()}
+            className="mt-5 min-h-[44px] px-5 py-2.5 text-sm font-semibold text-white bg-accent hover:bg-accent-hover active:scale-95 rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <RotateCcw size={15} />
+            Reset search
+          </button>
+        </div>
       </div>
     );
   }

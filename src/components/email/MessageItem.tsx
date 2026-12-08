@@ -147,13 +147,14 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
               {fromDisplay[0]?.toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <div data-message-sender-row className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-                  <span className="text-sm font-semibold text-text-primary tracking-tight truncate">
+              <div data-message-sender-row className="min-w-0 flex-1">
+                <div className="flex items-start sm:items-center justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0 flex-1">
+                  <span className="text-sm font-semibold text-text-primary tracking-tight break-words">
                     {fromDisplay}
                   </span>
                   {expanded && message.from_address && message.from_name && (
-                    <span data-message-address-inline className="inline text-xs text-text-tertiary font-normal truncate max-w-[140px] sm:max-w-none">
+                    <span data-message-address-inline className="hidden sm:inline text-xs text-text-tertiary font-normal truncate">
                       &lt;{message.from_address}&gt;
                     </span>
                   )}
@@ -169,6 +170,12 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
                     className={`text-text-tertiary transition-transform duration-200 shrink-0 ${expanded ? "rotate-180" : ""}`}
                   />
                 </div>
+                </div>
+                {expanded && message.from_address && message.from_name && (
+                  <span className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all">
+                    &lt;{message.from_address}&gt;
+                  </span>
+                )}
               </div>
               {!expanded ? (
                 <span className="text-xs text-text-tertiary truncate block mt-0.5">
@@ -176,11 +183,6 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
                 </span>
               ) : (
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-text-tertiary flex-wrap">
-                  {message.from_address && message.from_name && (
-                    <span className="sm:hidden text-xs text-text-tertiary font-normal truncate max-w-full block">
-                      &lt;{message.from_address}&gt;
-                    </span>
-                  )}
                   {message.to_addresses && (
                     <div className="flex items-center gap-1.5">
                       <span className="text-text-tertiary/75 font-medium shrink-0">to</span>

@@ -14,6 +14,7 @@ import { loadPiServerUrl } from "./llamaServer";
 import { isAndroidAiRuntime, isAndroidEmulator, resolveOllamaServerUrl } from "./androidHostAi";
 import { createAiCoreProvider, clearAiCoreProvider } from "./providers/aicoreProvider";
 import { appleFoundationModels, supportsDesktopAppleIntelligence } from "./providers/appleProvider";
+import { clearLocalAiDetection, detectLocalAiServer } from "./localAi";
 
 const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama" | "pi" | "aicore" | "apple">, string> = {
   claude: "claude_api_key",
@@ -44,7 +45,18 @@ export async function getActiveProviderName(): Promise<AiProvider> {
   }
 
   if (android) return "aicore";
-  return desktopApple ? "apple" : "claude";
+  if (desktopApple) return "apple";
+  // A saved cloud key with no provider pick is an existing setup. New installs
+  // with neither a key nor a provider use Local AI.
+  return await legacyCloudProvider() ?? "ollama";
+}
+
+async function legacyCloudProvider(): Promise<AiProvider | null> {
+  if (await getSecureSetting("claude_api_key")) return "claude";
+  if (await getSecureSetting("openai_api_key")) return "openai";
+  if (await getSecureSetting("gemini_api_key")) return "gemini";
+  if (await getSecureSetting("copilot_api_key")) return "copilot";
+  return null;
 }
 
 export async function getActiveProvider(): Promise<AiProviderClient> {
@@ -136,8 +148,9 @@ export async function isAiAvailable(accountId?: string | null): Promise<boolean>
     const providerName = await getActiveProviderName();
 
     if (providerName === "ollama") {
+      if (await isAndroidEmulator()) return true;
       const serverUrl = await getSetting("ollama_server_url");
-      return !!serverUrl || await isAndroidEmulator();
+      return (await detectLocalAiServer(serverUrl)) !== null;
     }
 
     if (providerName === "pi") {
@@ -159,6 +172,7 @@ export async function isAiAvailable(accountId?: string | null): Promise<boolean>
 
 export function clearProviderClients(): void {
   cachedProvider = null;
+  clearLocalAiDetection();
   clearClaudeProvider();
   clearOpenAIProvider();
   clearGeminiProvider();

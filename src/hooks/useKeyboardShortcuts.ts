@@ -14,6 +14,12 @@ import { getMessagesForThread } from "@/services/db/messages";
 import { parseUnsubscribeUrl } from "@/components/email/MessageItem";
 import { platformOpenUrl as openUrl } from "@/platform";
 import { refreshMail } from "@/services/gmail/refreshMail";
+import {
+  focusMailListThread,
+  focusedListThreadId,
+  getVisibleThreadIds,
+  neighborThreadId,
+} from "@/services/mailListCursor";
 
 /**
  * Parse a key binding string and check if it matches a keyboard event.
@@ -205,6 +211,16 @@ export function useKeyboardShortcuts() {
   }, []);
 }
 
+function listedThreadIds(stored: { id: string }[]): string[] {
+  const visible = getVisibleThreadIds();
+  return visible.length > 0 ? [...visible] : stored.map((thread) => thread.id);
+}
+
+/** The row keyboard actions apply to: the focused list row, otherwise the open thread. */
+function actionThreadId(routeId: string | null): string | null {
+  return focusedListThreadId() ?? routeId;
+}
+
 async function executeAction(actionId: string): Promise<void> {
   // The unified view has its own account-scoped thread selection.
   if (getActiveLabel() === "unified") {
@@ -218,27 +234,27 @@ async function executeAction(actionId: string): Promise<void> {
   }
   const threads = useThreadStore.getState().threads;
   const selectedId = getSelectedThreadId();
-  const currentIdx = threads.findIndex((t) => t.id === selectedId);
   const activeAccountId = useAccountStore.getState().activeAccountId;
+  const listIds = listedThreadIds(threads);
+  const cursorId = actionThreadId(selectedId);
 
   switch (actionId) {
-    case "nav.next": {
-      const nextIdx = Math.min(currentIdx + 1, threads.length - 1);
-      if (threads[nextIdx]) {
-        navigateToThread(threads[nextIdx].id);
-      }
-      break;
-    }
+    case "nav.next":
     case "nav.prev": {
-      const prevIdx = Math.max(currentIdx - 1, 0);
-      if (threads[prevIdx]) {
-        navigateToThread(threads[prevIdx].id);
+      const nextId = neighborThreadId(listIds, cursorId, actionId === "nav.next" ? 1 : -1);
+      if (nextId) {
+        if (nextId !== selectedId) navigateToThread(nextId);
+        focusMailListThread(nextId);
       }
       break;
     }
     case "nav.open": {
-      if (!selectedId && threads[0]) {
-        navigateToThread(threads[0].id);
+      if (cursorId && cursorId !== selectedId) {
+        navigateToThread(cursorId);
+        focusMailListThread(cursorId);
+      } else if (!selectedId && listIds[0]) {
+        navigateToThread(listIds[0]);
+        focusMailListThread(listIds[0]);
       }
       break;
     }
@@ -307,18 +323,21 @@ async function executeAction(actionId: string): Promise<void> {
       useComposerStore.getState().openComposer();
       break;
     case "action.reply": {
-      if (selectedId) {
+      if (cursorId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
         window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode: "default" } }));
       }
       break;
     }
     case "action.replyAll":
-      if (selectedId) {
+      if (cursorId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
         window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode: "replyAll" } }));
       }
       break;
     case "action.forward":
-      if (selectedId) {
+      if (cursorId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
         window.dispatchEvent(new CustomEvent("suitemail-inline-reply", { detail: { mode: "forward" } }));
       }
       break;
@@ -329,8 +348,9 @@ async function executeAction(actionId: string): Promise<void> {
         for (const id of ids) {
           await archiveThread(activeAccountId, id, []);
         }
-      } else if (selectedId && activeAccountId) {
-        await archiveThread(activeAccountId, selectedId, []);
+      } else if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
+        await archiveThread(activeAccountId, cursorId, []);
       }
       break;
     }
@@ -357,28 +377,30 @@ async function executeAction(actionId: string): Promise<void> {
             await trashThread(activeAccountId, id, []);
           }
         }
-      } else if (selectedId && activeAccountId) {
+      } else if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
         if (isTrashView) {
-          await permanentDeleteThread(activeAccountId, selectedId, []);
+          await permanentDeleteThread(activeAccountId, cursorId, []);
         } else if (isDraftsView) {
           try {
             const client = await getGmailClient(activeAccountId);
-            await deleteDraftsForThread(client, activeAccountId, selectedId);
-            useThreadStore.getState().removeThread(selectedId);
+            await deleteDraftsForThread(client, activeAccountId, cursorId);
+            useThreadStore.getState().removeThread(cursorId);
           } catch (err) {
             console.error("Draft delete failed:", err);
           }
         } else {
-          await trashThread(activeAccountId, selectedId, []);
+          await trashThread(activeAccountId, cursorId, []);
         }
       }
       break;
     }
     case "action.star": {
-      if (selectedId && activeAccountId) {
-        const thread = threads.find((t) => t.id === selectedId);
+      if (cursorId && activeAccountId) {
+        const thread = threads.find((t) => t.id === cursorId);
         if (thread) {
-          await starThread(activeAccountId, selectedId, [], !thread.isStarred);
+          if (cursorId !== selectedId) navigateToThread(cursorId);
+          await starThread(activeAccountId, cursorId, [], !thread.isStarred);
         }
       }
       break;
@@ -391,26 +413,28 @@ async function executeAction(actionId: string): Promise<void> {
         for (const id of ids) {
           await spamThread(activeAccountId, id, [], !isSpamView);
         }
-      } else if (selectedId && activeAccountId) {
-        await spamThread(activeAccountId, selectedId, [], !isSpamView);
+      } else if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
+        await spamThread(activeAccountId, cursorId, [], !isSpamView);
       }
       break;
     }
     case "action.pin": {
-      if (selectedId && activeAccountId) {
-        const thread = threads.find((t) => t.id === selectedId);
+      if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
+        const thread = threads.find((t) => t.id === cursorId);
         if (thread) {
           const newPinned = !thread.isPinned;
-          useThreadStore.getState().updateThread(selectedId, { isPinned: newPinned });
+          useThreadStore.getState().updateThread(cursorId, { isPinned: newPinned });
           try {
             if (newPinned) {
-              await pinThreadDb(activeAccountId, selectedId);
+              await pinThreadDb(activeAccountId, cursorId);
             } else {
-              await unpinThreadDb(activeAccountId, selectedId);
+              await unpinThreadDb(activeAccountId, cursorId);
             }
           } catch (err) {
             console.error("Pin failed:", err);
-            useThreadStore.getState().updateThread(selectedId, { isPinned: !newPinned });
+            useThreadStore.getState().updateThread(cursorId, { isPinned: !newPinned });
           }
         }
       }
@@ -425,15 +449,16 @@ async function executeAction(actionId: string): Promise<void> {
       break;
     }
     case "action.unsubscribe": {
-      if (selectedId && activeAccountId) {
+      if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
         try {
-          const msgs = await getMessagesForThread(activeAccountId, selectedId);
+          const msgs = await getMessagesForThread(activeAccountId, cursorId);
           const unsubMsg = msgs.find((m) => m.list_unsubscribe);
           if (unsubMsg) {
             const url = parseUnsubscribeUrl(unsubMsg.list_unsubscribe!);
             if (url) {
               await openUrl(url);
-              await archiveThread(activeAccountId, selectedId, []);
+              await archiveThread(activeAccountId, cursorId, []);
             }
           }
         } catch (err) {
@@ -456,29 +481,31 @@ async function executeAction(actionId: string): Promise<void> {
             await archiveThread(activeAccountId, id, []);
           }
         }
-      } else if (selectedId && activeAccountId) {
-        const thread = threads.find((t) => t.id === selectedId);
+      } else if (cursorId && activeAccountId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
+        const thread = threads.find((t) => t.id === cursorId);
         if (thread) {
           if (thread.isMuted) {
-            await unmuteThreadDb(activeAccountId, selectedId);
-            useThreadStore.getState().updateThread(selectedId, { isMuted: false });
+            await unmuteThreadDb(activeAccountId, cursorId);
+            useThreadStore.getState().updateThread(cursorId, { isMuted: false });
           } else {
-            await muteThreadDb(activeAccountId, selectedId);
-            await archiveThread(activeAccountId, selectedId, []);
+            await muteThreadDb(activeAccountId, cursorId);
+            await archiveThread(activeAccountId, cursorId, []);
           }
         }
       }
       break;
     }
     case "action.createTaskFromEmail": {
-      if (selectedId) {
-        window.dispatchEvent(new CustomEvent("suitemail-extract-task", { detail: { threadId: selectedId } }));
+      if (cursorId) {
+        if (cursorId !== selectedId) navigateToThread(cursorId);
+        window.dispatchEvent(new CustomEvent("suitemail-extract-task", { detail: { threadId: cursorId } }));
       }
       break;
     }
     case "action.moveToFolder": {
       const multiMoveIds = useThreadStore.getState().selectedThreadIds;
-      const moveThreadIds = multiMoveIds.size > 0 ? [...multiMoveIds] : selectedId ? [selectedId] : [];
+      const moveThreadIds = multiMoveIds.size > 0 ? [...multiMoveIds] : cursorId ? [cursorId] : [];
       if (moveThreadIds.length > 0) {
         window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: moveThreadIds } }));
       }

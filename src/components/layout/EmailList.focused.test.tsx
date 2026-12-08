@@ -292,12 +292,13 @@ describe("EmailList focused and other empty states", () => {
     render(<EmailList />);
     await screen.findByText("0 conversations");
     act(() => useThreadStore.getState().setSearch("Roadmap", null));
-    expect(await screen.findByTestId("search-results-badge")).toHaveTextContent("Searching…");
+    expect(await screen.findByText("Searching…")).toBeInTheDocument();
     expect(screen.queryByText(/matching conversations?$/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("search-results-badge")).not.toBeInTheDocument();
 
     act(() => useThreadStore.getState().setSearch("Roadmap", new Set()));
-    expect(screen.getByTestId("search-results-badge")).toHaveTextContent("0 results");
     expect(screen.getByText("0 matching conversations")).toBeInTheDocument();
+    expect(screen.queryByTestId("search-results-badge")).not.toBeInTheDocument();
   });
 
   it.each(["smart folder", "list filter"])("keeps opened read mail in the Unread %s until a manual refresh", async (view) => {
@@ -365,7 +366,7 @@ describe("EmailList focused and other empty states", () => {
     useUIStore.setState({ readFilter: "unread" });
 
     const { container } = render(<EmailList />);
-    expect(await screen.findByText("50 conversations")).toBeInTheDocument();
+    expect(await screen.findByText("50+ conversations")).toBeInTheDocument();
     expect(getThreadsForAccount).toHaveBeenCalledWith("acc1", "INBOX", 50, 0, "unread");
 
     // Scroll to bottom to load page 2 (total 75)

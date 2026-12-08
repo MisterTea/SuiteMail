@@ -1,4 +1,4 @@
-import { getActiveProvider } from "./providerManager";
+import { getActiveProvider, isAiAvailable } from "./providerManager";
 import { AiError } from "./errors";
 import { getAiCache, setAiCache, deleteAiCache } from "@/services/db/aiCache";
 import {
@@ -151,8 +151,7 @@ export async function regenerateAutoDraft(
  * Check if auto-draft is available (AI configured + setting enabled).
  */
 export async function isAutoDraftEnabled(accountId?: string | null): Promise<boolean> {
-  const aiEnabled = await getMailboxAiBoolean("ai_enabled", accountId);
-  if (!aiEnabled) return false;
+  if (!(await isAiAvailable(accountId))) return false;
   const enabled = await getMailboxAiBoolean("ai_auto_draft_enabled", accountId);
   if (!enabled) return false;
 

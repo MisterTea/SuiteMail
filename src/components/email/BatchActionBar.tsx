@@ -77,7 +77,7 @@ export const BatchActionBar = memo(function BatchActionBar({
     <div
       role="toolbar"
       aria-label="Bulk actions toolbar"
-      className="flex items-center gap-1 sm:gap-1.5 p-1.5 pl-2 sm:pl-2.5 rounded-full bg-bg-primary/90 dark:bg-bg-secondary/95 backdrop-blur-xl border border-border-primary/80 shadow-2xl shadow-black/20 dark:shadow-black/50 ring-1 ring-white/10 dark:ring-white/5 max-w-[calc(100vw-1rem)] select-none pointer-events-auto"
+      className="flex items-center gap-1 sm:gap-1.5 p-1.5 pl-2 sm:pl-2.5 rounded-full bg-bg-primary dark:bg-bg-secondary border border-border-primary shadow-2xl shadow-black/20 dark:shadow-black/50 max-w-[calc(100vw-1.5rem)] select-none pointer-events-auto"
     >
       {/* Selected count pill badge */}
       <div className="flex items-center gap-1 sm:gap-1.5 pr-0.5 sm:pr-1 shrink-0">

@@ -133,6 +133,7 @@ vi.mock("@/services/gmail/syncManager", () => ({
 
 vi.mock("@/services/ai/providerManager", () => ({
   getActiveProviderName: vi.fn(async () => "claude"),
+  isAiAvailable: vi.fn(async () => true),
   clearProviderClients: vi.fn(),
 }));
 

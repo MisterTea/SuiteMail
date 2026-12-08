@@ -16,19 +16,24 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
   const [summary, setSummary] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
 
   useEffect(() => {
-    if (messages.length < 2) return;
     let active = true;
     const availability = Capacitor.getPlatform() === "android"
       ? getMailboxAiBoolean("ai_enabled", accountId)
       : isAiAvailable(accountId);
-    availability.then((avail) => {
-      if (active) setAvailable(avail);
+    Promise.all([
+      availability,
+      getMailboxAiBoolean("ai_enabled", accountId),
+    ]).then(([avail, enabled]) => {
+      if (!active) return;
+      setAvailable(avail);
+      setAiEnabled(enabled);
     });
     return () => { active = false; };
-  }, [accountId, messages.length]);
+  }, [accountId]);
 
   const loadingRef = useRef(false);
   const loadSummary = useCallback(async (refresh = false) => {
@@ -51,6 +56,14 @@ export function ThreadSummary({ threadId, accountId, messages }: ThreadSummaryPr
     if (!available || messages.length < 2 || summary !== null || loadingRef.current) return;
     loadSummary();
   }, [available, messages.length, summary, loadSummary]);
+
+  if (available === false && aiEnabled) {
+    return (
+      <p role="status" className="text-xs text-text-secondary px-1">
+        AI features are off until a local model is detected or an API key is saved in Settings.
+      </p>
+    );
+  }
 
   if (!available || messages.length < 2) return null;
 

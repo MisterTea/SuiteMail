@@ -189,10 +189,10 @@ describe("AttachmentList", () => {
 
     // Wait for preview to load, then click download
     await waitFor(() => {
-      expect(screen.getByText("Download")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Download"));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
 
     await waitFor(() => {
       expect(platformSaveFile).toHaveBeenCalled();
@@ -326,6 +326,35 @@ describe("AttachmentList", () => {
 
     expect(await screen.findByRole("button", { name: "Add appointment.ics to calendar" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download appointment.ics" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview appointment.ics" })).toBeVisible();
+  });
+
+  it("previews an .ics file as an event instead of calendar source", async () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "UID:appt-1",
+      "SUMMARY:Dental",
+      "DTSTART:20261215T170000Z",
+      "DTEND:20261215T180000Z",
+      "LOCATION:Clinic",
+      "ORGANIZER:mailto:dr@example.com",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    mockFetchAttachment.mockResolvedValue({ data: btoa(ics), size: ics.length });
+    render(
+      <AttachmentList
+        accountId="acc-1"
+        messageId="msg-1"
+        attachments={[makeAttachment({ filename: "appointment.ics", mime_type: "text/calendar" })]}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Preview appointment.ics" }));
+    expect(await screen.findByRole("heading", { name: "Dental" })).toBeInTheDocument();
+    expect(screen.getByText(/Clinic/)).toBeInTheDocument();
+    expect(screen.getByText(/dr@example.com/)).toBeInTheDocument();
+    expect(screen.queryByText(/BEGIN:VCALENDAR/)).not.toBeInTheDocument();
   });
 
   it("shows Add to calendar for a text/calendar attachment without an .ics name", async () => {
@@ -364,6 +393,7 @@ describe("AttachmentList", () => {
     );
 
     const button = await screen.findByRole("button", { name: /Add to calendar unavailable/i });
+    expect(screen.getByText(/doesn’t have a calendar connected/i)).toBeVisible();
     fireEvent.click(button);
     expect(useToastStore.getState().currentToast?.message).toMatch(/doesn’t have a calendar/);
     expect(addIcsEventsToAccount).not.toHaveBeenCalled();

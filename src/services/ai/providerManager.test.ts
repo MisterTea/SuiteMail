@@ -83,8 +83,8 @@ describe("providerManager", () => {
     );
 
     it("ignores a saved Apple provider when the desktop does not support it", async () => {
-      mockGetSetting.mockResolvedValue("apple");
-      expect(await getActiveProviderName()).toBe("claude");
+      mockGetSetting.mockImplementation(async (key: string) => key === "ai_provider" ? "apple" : null);
+      expect(await getActiveProviderName()).toBe("ollama");
     });
 
     it.each([[null, "aicore"], ["claude", "claude"], ["openai", "openai"]])("resolves Android provider %s to %s", async (saved, expected) => {
@@ -112,8 +112,13 @@ describe("providerManager", () => {
       } finally { emulator.mockRestore(); vi.unstubAllGlobals(); }
     });
 
-    it("defaults to claude when ai_provider is not set", async () => {
+    it("defaults to local AI when ai_provider is not set", async () => {
       mockGetSetting.mockResolvedValue(null);
+      expect(await getActiveProviderName()).toBe("ollama");
+    });
+
+    it("keeps an existing cloud key when no provider was saved", async () => {
+      mockGetSetting.mockImplementation(async (key: string) => key === "claude_api_key" ? "sk-ant-test" : null);
       expect(await getActiveProviderName()).toBe("claude");
     });
 
@@ -142,9 +147,9 @@ describe("providerManager", () => {
       expect(await getActiveProviderName()).toBe("pi");
     });
 
-    it("defaults to claude for unknown provider value", async () => {
-      mockGetSetting.mockResolvedValue("unknown_provider");
-      expect(await getActiveProviderName()).toBe("claude");
+    it("defaults to local AI for an unknown provider value", async () => {
+      mockGetSetting.mockImplementation(async (key: string) => key === "ai_provider" ? "unknown_provider" : null);
+      expect(await getActiveProviderName()).toBe("ollama");
     });
   });
 
@@ -382,23 +387,26 @@ describe("providerManager", () => {
       expect(await isAiAvailable()).toBe(true);
     });
 
-    it("returns true for ollama when server url is configured", async () => {
+    it("returns true for ollama when a local server answers", async () => {
       mockGetSetting.mockImplementation(async (key: string) => {
         if (key === "ai_enabled") return "true";
         if (key === "ai_provider") return "ollama";
         if (key === "ollama_server_url") return "http://localhost:11434";
         return null;
       });
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: String(url).includes("/api/tags") })));
 
       expect(await isAiAvailable()).toBe(true);
     });
 
-    it("returns false for ollama when server url is not configured", async () => {
+    it("returns false for ollama when no local server is detected", async () => {
       mockGetSetting.mockImplementation(async (key: string) => {
         if (key === "ai_enabled") return "true";
         if (key === "ai_provider") return "ollama";
+        if (key === "ollama_server_url") return "http://localhost:11434";
         return null;
       });
+      vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
 
       expect(await isAiAvailable()).toBe(false);
     });

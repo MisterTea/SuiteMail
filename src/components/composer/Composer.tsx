@@ -9,7 +9,7 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import Image from "@tiptap/extension-image";
-import { Maximize2, Minimize2, ExternalLink, Reply, ReplyAll, Forward, Users, Send, X, Paperclip, ChevronDown, ChevronUp, Check, Loader2, FileEdit, Trash2 } from "lucide-react";
+import { Maximize2, Minimize2, ExternalLink, Reply, ReplyAll, Forward, Users, Send, X, Paperclip, ChevronDown, ChevronUp, Check, Loader2, Trash2 } from "lucide-react";
 import { formatScheduledTime } from "@/utils/date";
 
 import { Button } from "@/components/ui/Button";
@@ -69,6 +69,7 @@ export function Composer() {
   const lastSavedAt = useComposerStore((s) => s.lastSavedAt);
   const draftId = useComposerStore((s) => s.draftId);
   const [showQuote, setShowQuote] = useState(false);
+  const [hasBody, setHasBody] = useState(false);
   // Note: bodyHtml intentionally NOT subscribed — TipTap manages its own editor state.
   // Subscribing would cause full re-renders on every keystroke.
   const closeComposer = useComposerStore((s) => s.closeComposer);
@@ -107,6 +108,9 @@ export function Composer() {
   }
 
   const displayMode = isOpen ? mode : cachedDisplayRef.current.mode;
+  const hasDraftContent = Boolean(
+    draftId || subject.trim() || to.length || cc.length || bcc.length || attachments.length || hasBody || quotedHtml,
+  );
   const displayTo = isOpen ? to : cachedDisplayRef.current.to;
   const displayCc = isOpen ? cc : cachedDisplayRef.current.cc;
   const displayBcc = isOpen ? bcc : cachedDisplayRef.current.bcc;
@@ -177,7 +181,7 @@ export function Composer() {
         link: { openOnClick: false },
       }),
       Placeholder.configure({
-        placeholder: androidMobile ? "Write your message…" : "Write your message... (type ;shortcut to expand snippets)",
+        placeholder: "Write your message…",
       }),
       Image.configure({
         inline: true,
@@ -187,6 +191,8 @@ export function Composer() {
     content: useComposerStore.getState().bodyHtml,
     onUpdate: ({ editor: ed }) => {
       useComposerStore.getState().setBodyHtml(ed.getHTML());
+      const nextHasBody = ed.getText().trim().length > 0;
+      setHasBody((current) => current === nextHasBody ? current : nextHasBody);
 
       // Check for snippet shortcut triggers
       const templates = templateShortcutsRef.current;
@@ -333,6 +339,7 @@ export function Composer() {
       if (editor.getHTML() !== initialBody) {
         editor.commands.setContent(initialBody);
       }
+      setHasBody(editor.getText().trim().length > 0);
     }
   }, [isOpen, editor]);
 
@@ -839,17 +846,7 @@ export function Composer() {
                 <span className="text-sm font-semibold text-text-primary tracking-tight">
                   New Message
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[0.6875rem] font-bold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 shadow-2xs">
-                  <FileEdit size={10} className="shrink-0 stroke-[2.2]" />
-                  Draft
-                </span>
               </div>
-            )}
-            {draftId && mode !== "new" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[0.6875rem] font-bold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 shadow-2xs">
-                <FileEdit size={10} className="shrink-0 stroke-[2.2]" />
-                Draft
-              </span>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -1007,7 +1004,7 @@ export function Composer() {
               aria-label="Subject"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="Subject"
+              placeholder="Add a subject"
               className="flex-1 bg-transparent text-base sm:text-sm font-medium text-text-primary outline-none placeholder:text-text-tertiary/70 py-0.5"
             />
           </div>
@@ -1192,13 +1189,16 @@ export function Composer() {
                   <Check size={12} className="text-emerald-600 dark:text-emerald-400 stroke-[2.5] shrink-0" />
                   <span className="text-emerald-700 dark:text-emerald-300 font-medium">Saved as draft</span>
                 </>
-              ) : (
+              ) : hasDraftContent ? (
                 <>
                   <span className="w-1.5 h-1.5 rounded-full bg-text-tertiary/60 shrink-0" />
                   <span className="text-text-tertiary italic">Draft</span>
                 </>
+              ) : (
+                <span className="text-text-tertiary">New message</span>
               )}
             </div>
+            <span className="hidden lg:inline text-[11px] text-text-tertiary">Type ;name to insert a snippet</span>
             <SignatureSelector />
             <TemplatePicker editor={editor} />
           </div>
