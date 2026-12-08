@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from "react";
+import { Capacitor } from "@capacitor/core";
 import { MessageItem, type MessageTranslation } from "./MessageItem";
 import { ActionBar } from "./ActionBar";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
@@ -474,7 +475,10 @@ export function ThreadView({ thread }: ThreadViewProps) {
         {/* Thread subject */}
         <div className="px-3.5 sm:px-6 py-2.5 sm:py-3.5 @md:px-8 border-b border-border-primary/60 bg-bg-primary/40 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex-1">
-            <h1 className="text-base sm:text-xl font-bold tracking-tight text-text-primary flex items-center gap-2 break-words leading-snug select-text">
+            <h1
+              data-native-context-menu={Capacitor.getPlatform() === "android" ? true : undefined}
+              className="text-base sm:text-xl font-bold tracking-tight text-text-primary flex items-center gap-2 break-words leading-snug select-text"
+            >
               {thread.subject ?? "(No subject)"}
               {thread.isMuted && (
                 <span className="text-warning shrink-0" title="Muted">

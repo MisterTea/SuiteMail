@@ -37,7 +37,7 @@ import { insertScheduledEmail } from "@/services/db/scheduledEmails";
 import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
 import { resolveFromAddress } from "@/utils/resolveFromAddress";
-import { startAutoSave, stopAutoSave, flushAutoSave, waitForPendingAutoSave } from "@/services/composer/draftAutoSave";
+import { hasDraftContent, startAutoSave, stopAutoSave, flushAutoSave, waitForPendingAutoSave } from "@/services/composer/draftAutoSave";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { readFileAsBase64 } from "@/utils/fileUtils";
 import { interpolateVariables } from "@/utils/templateVariables";
@@ -93,6 +93,7 @@ export function Composer() {
       ?? accounts.find((account) => account.provider !== "caldav");
   const activeAccountId = activeAccount?.id;
   const sendingRef = useRef(false);
+  const exitingRef = useRef(false);
 
   // Cache display values during exit animation to prevent 1-frame visual flash on close
   const cachedDisplayRef = useRef({
@@ -316,7 +317,7 @@ export function Composer() {
     if (!isOpen || !activeAccountId) return;
     startAutoSave(activeAccountId);
     const saveWhenHidden = () => {
-      if (document.hidden) void flushAutoSave().catch(() => {});
+      if (document.hidden && !exitingRef.current) void flushAutoSave().catch(() => {});
     };
     if (isIOS()) document.addEventListener("visibilitychange", saveWhenHidden);
     return () => {
@@ -363,8 +364,53 @@ export function Composer() {
     return true;
   }, []);
 
+  const handleDiscard = useCallback(async (notify = true) => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    setDiscarding(true);
+    setSaveError("");
+    try {
+      await waitForPendingAutoSave();
+      stopAutoSave();
+      const { draftId, draftMessageId, threadId, accountId } = useComposerStore.getState();
+      const draftAccountId = accountId ?? activeAccountId;
+      if (draftId && draftAccountId) {
+        const result = await deleteDraftAction(draftAccountId, draftId);
+        if (!result.success) throw new Error(result.error || "Could not delete draft");
+      }
+      if (draftMessageId && threadId && draftAccountId) {
+        await deleteStoredDraft(draftAccountId, threadId, draftMessageId);
+      }
+
+      dismissKeyboard();
+      closeComposer();
+      if (notify) {
+        useToastStore.getState().showToast({
+          message: "Draft discarded",
+          icon: <Trash2 size={15} className="text-red-500 shrink-0" aria-hidden="true" />,
+        });
+      }
+      if (draftId || draftMessageId) {
+        window.dispatchEvent(new CustomEvent("suitemail-sync-done"));
+        window.dispatchEvent(new CustomEvent("draft-count-changed"));
+      }
+    } catch {
+      setSaveError("Couldn't discard draft. Your changes are still here.");
+      if (activeAccountId) startAutoSave(activeAccountId);
+    } finally {
+      exitingRef.current = false;
+      setDiscarding(false);
+      setConfirmDiscard(false);
+    }
+  }, [activeAccountId, closeComposer, dismissKeyboard]);
+
   const handleSaveClose = useCallback(async () => {
-    if (closing || !commitRecipientInputs()) return;
+    if (exitingRef.current || !commitRecipientInputs()) return;
+    if (!hasDraftContent(useComposerStore.getState())) {
+      await handleDiscard(false);
+      return;
+    }
+    exitingRef.current = true;
     setClosing(true);
     setSaveError("");
     try {
@@ -374,9 +420,10 @@ export function Composer() {
     } catch {
       setSaveError("Couldn't save draft. Please retry Save & close.");
     } finally {
+      exitingRef.current = false;
       setClosing(false);
     }
-  }, [closing, commitRecipientInputs, dismissKeyboard, closeComposer]);
+  }, [commitRecipientInputs, dismissKeyboard, closeComposer, handleDiscard]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -666,44 +713,6 @@ export function Composer() {
     closeComposer();
   }, [activeAccountId, activeAccount, closeComposer, getFullHtml, getOutgoingHtml, commitRecipientInputs, dismissKeyboard, approveSend, editor]);
 
-  const handleDiscard = useCallback(async () => {
-    if (discarding) return;
-    setDiscarding(true);
-    await waitForPendingAutoSave();
-    stopAutoSave();
-    const state = useComposerStore.getState();
-    const currentDraftId = state.draftId;
-    try {
-      if (currentDraftId && activeAccountId) {
-        const result = await deleteDraftAction(activeAccountId, currentDraftId);
-        if (!result.success) throw new Error(result.error || "Could not delete draft");
-      }
-      const draftAccountId = state.accountId ?? activeAccountId;
-      if (state.draftMessageId && state.threadId && draftAccountId) {
-        await deleteStoredDraft(draftAccountId, state.threadId, state.draftMessageId);
-      }
-    } catch {
-      setSaveError("Couldn't discard draft. Your changes are still here.");
-      setDiscarding(false);
-      setConfirmDiscard(false);
-      if (activeAccountId) startAutoSave(activeAccountId);
-      return;
-    }
-    setDiscarding(false);
-    setConfirmDiscard(false);
-    dismissKeyboard();
-
-    closeComposer();
-
-    useToastStore.getState().showToast({
-      message: "Draft discarded",
-      icon: <Trash2 size={15} className="text-red-500 shrink-0" aria-hidden="true" />,
-    });
-
-    window.dispatchEvent(new CustomEvent("suitemail-sync-done"));
-    window.dispatchEvent(new CustomEvent("draft-count-changed"));
-  }, [activeAccountId, closeComposer, dismissKeyboard, discarding]);
-
   const handlePopOutComposer = useCallback(async () => {
     try {
       const state = useComposerStore.getState();
@@ -715,6 +724,7 @@ export function Composer() {
       if (state.cc.length > 0) params.set("cc", state.cc.join(","));
       if (state.bcc.length > 0) params.set("bcc", state.bcc.join(","));
       if (state.subject) params.set("subject", state.subject);
+      if (state.replyHeaders) params.set("replyHeaders", JSON.stringify(state.replyHeaders));
       if (state.threadId) params.set("threadId", state.threadId);
       if (state.inReplyToMessageId) params.set("inReplyToMessageId", state.inReplyToMessageId);
       if (state.draftId) params.set("draftId", state.draftId);
@@ -868,11 +878,11 @@ export function Composer() {
               onClick={() => void handleSaveClose()}
               className="text-text-tertiary hover:text-danger hover:bg-danger/10 min-h-[48px] min-w-[48px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1.5 flex items-center justify-center rounded-full sm:rounded-md transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer"
               data-testid="composer-save-close"
-              disabled={closing}
+              disabled={closing || discarding}
               title="Save & close"
               aria-label="Save & close"
             >
-              {androidMobile ? <span className="text-xs font-semibold">{closing ? "Saving…" : "Save & close"}</span> : <X size={18} className="sm:w-[15px] sm:h-[15px]" />}
+              {androidMobile ? <span className="text-xs font-semibold">{closing ? "Saving…" : discarding ? "Discarding…" : "Save & close"}</span> : <X size={18} className="sm:w-[15px] sm:h-[15px]" />}
             </button>
           </div>
         </div>

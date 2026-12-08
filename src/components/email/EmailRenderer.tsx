@@ -295,6 +295,10 @@ export function EmailRenderer({
         --suitemail-email-min-width: 0px;
         overflow-wrap: anywhere;
       }
+      table {
+        /* Keep whole words in the minimum width of auto-sized columns. */
+        overflow-wrap: break-word;
+      }
       [style*="--suitemail-email-width-limit"] {
         box-sizing: border-box !important;
       }

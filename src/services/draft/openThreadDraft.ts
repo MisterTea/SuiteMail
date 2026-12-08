@@ -14,13 +14,15 @@ export async function openThreadDraft(thread: Thread): Promise<void> {
     const draft = messages[messages.length - 1];
     if (!draft) return;
 
-    let draftId: string | null = null;
-    try {
-      const client = await getGmailClient(thread.accountId);
-      const drafts = await client.listDrafts();
-      draftId = drafts.find((item) => item.message.id === draft.id)?.id ?? null;
-    } catch {
-      // Without a provider draft ID, auto-save creates a draft.
+    let draftId = draft.id.startsWith(`imap-${thread.accountId}-`) ? draft.id : null;
+    if (!draftId) {
+      try {
+        const client = await getGmailClient(thread.accountId);
+        const drafts = await client.listDrafts();
+        draftId = drafts.find((item) => item.message.id === draft.id)?.id ?? null;
+      } catch {
+        // Without a provider draft ID, auto-save creates a draft.
+      }
     }
 
     const contract = peelDraftContract(draft.body_html ?? draft.body_text ?? "");

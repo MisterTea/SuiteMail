@@ -101,8 +101,8 @@ export function EditorToolbar({
 
   return (
     <div className="relative shrink-0 border-b border-border-secondary/60 bg-bg-secondary/40 backdrop-blur-xs">
-      <div role="toolbar" aria-label="Message formatting" className={androidMobile ? "flex flex-wrap items-center gap-1 px-3 py-1.5" : "flex items-center gap-1 sm:gap-0.5 px-3 py-1.5 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap overscroll-x-contain touch-pan-x scroll-smooth"}>
-      <div className={androidMobile ? "flex w-full items-center gap-1 overflow-x-auto overscroll-x-contain touch-pan-x" : "contents"}>
+      <div role="toolbar" aria-label="Message formatting" className={androidMobile ? "flex flex-wrap items-center gap-1 px-3 py-1.5" : "flex items-center gap-1 sm:gap-0.5 px-3 py-1.5 overflow-x-auto scrollbar-none flex-nowrap sm:flex-wrap overscroll-x-contain touch-pan-x scroll-smooth"}>
+      <div className={androidMobile ? "flex w-full items-center gap-1 overflow-x-auto scrollbar-none overscroll-x-contain touch-pan-x" : "contents"}>
       {/* Inline styles */}
       {toolbarBtn(<Bold size={14} />, editor.isActive("bold"), () => editor.chain().focus().toggleBold().run(), "Bold (Ctrl+B)")}
       {toolbarBtn(<Italic size={14} />, editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run(), "Italic (Ctrl+I)")}
@@ -154,7 +154,7 @@ export function EditorToolbar({
       <div className={androidMobile ? "hidden" : "flex-1 min-w-[8px]"} />
 
       {/* Productivity Tools */}
-      <div className={androidMobile ? "flex w-full items-center gap-1 min-w-0 overflow-x-auto" : "flex flex-wrap items-center gap-1 min-w-0"}>
+      <div className={androidMobile ? "flex w-full items-center gap-1 min-w-0 overflow-x-auto scrollbar-none" : "flex flex-wrap items-center gap-1 min-w-0"}>
         <button
           type="button"
           onClick={() => setShowAvailabilityModal(true)}

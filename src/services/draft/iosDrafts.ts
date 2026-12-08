@@ -24,6 +24,7 @@ export async function saveIOSDraft(accountId: string, state: ComposerState): Pro
     attachments: JSON.stringify({
       attachments: state.attachments.map(({ id, filename, mimeType, size, content }) => ({ id, filename, mimeType, size, content })),
       mode: state.mode,
+      replyHeaders: state.replyHeaders,
       quotedHtml: state.quotedHtml,
       signatureHtml: state.signatureHtml,
       contractActive: state.contractActive,

@@ -159,6 +159,27 @@ test('Fixed-width newsletters reflow at phone widths', async ({ page }) => {
   expect(layout.rightmostText).toBeLessThanOrEqual(layout.viewportWidth + 1);
 });
 
+test('Narrow email table columns keep header words together', async ({ page }) => {
+  server.reset();
+  const html = `<table width="100%" cellpadding="8">
+    <tr><th style="width:1%">Status</th><th>Job</th><th>Annotations</th></tr>
+    <tr><td>×</td><td>Vercel preview / Vercel production deploy</td><td>2</td></tr>
+  </table>`;
+  server.db.prepare('UPDATE messages SET body_html = ? WHERE id = ?').run(html, 'm-welcome-1');
+  await page.addInitScript(getElectronBridgeScript(3334));
+  await page.goto('http://localhost:1420/#/mail/inbox');
+  await page.getByRole('button', { name: /Team Welcome & Onboarding Guide/ }).first().tap();
+
+  const header = page.frameLocator('iframe[title="Email content"]').getByRole('columnheader', { name: 'Status' });
+  await expect(header).toBeVisible();
+  const lineCount = await header.evaluate((element) => {
+    const range = element.ownerDocument.createRange();
+    range.selectNodeContents(element);
+    return range.getClientRects().length;
+  });
+  expect(lineCount).toBe(1);
+});
+
 for (const wide of [true, false]) {
   test(`Android email uses one scrollbar for ${wide ? 'wide' : 'responsive'} content`, async ({ page }) => {
     test.skip(process.env.SUITEMAIL_ANDROID !== '1', 'Requires the installed Android WebView');

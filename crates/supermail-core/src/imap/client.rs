@@ -610,6 +610,28 @@ pub async fn append_message(
         .map_err(|e| format!("APPEND failed: {e}"))
 }
 
+/// Look up a newly appended draft by its generated Message-ID.
+pub async fn find_draft_uid(session: &mut ImapSession, folder: &str, raw_message: &[u8]) -> Option<u32> {
+    let message = MessageParser::default().parse(raw_message)?;
+    let id = message.message_id()?;
+    if id.chars().any(|c| c.is_control() || matches!(c, '"' | '\\')) {
+        return None;
+    }
+    tokio::time::timeout(IMAP_CMD_TIMEOUT, session.examine(folder))
+        .await
+        .ok()?
+        .ok()?;
+    let query = format!("HEADER Message-ID \"<{id}>\"");
+    let uids = tokio::time::timeout(IMAP_CMD_TIMEOUT, session.uid_search(query))
+        .await
+        .ok()?
+        .ok()?;
+    if uids.len() != 1 {
+        return None;
+    }
+    uids.into_iter().next()
+}
+
 /// Get folder status (UIDVALIDITY, UIDNEXT, MESSAGES, UNSEEN).
 pub async fn get_folder_status(
     session: &mut ImapSession,

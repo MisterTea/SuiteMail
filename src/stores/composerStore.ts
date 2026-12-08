@@ -3,6 +3,8 @@ import { create } from "zustand";
 export type ComposerMode = "new" | "reply" | "replyAll" | "forward";
 export type ComposerViewMode = "modal" | "fullpage";
 
+type ReplyHeaders = Pick<ComposerState, "to" | "cc" | "bcc" | "subject">;
+
 export interface ComposerAttachment {
   id: string;
   file?: File;
@@ -40,6 +42,7 @@ export interface ComposerState {
   cc: string[];
   bcc: string[];
   subject: string;
+  replyHeaders: ReplyHeaders | null;
   bodyHtml: string;
   threadId: string | null;
   inReplyToMessageId: string | null;
@@ -69,6 +72,7 @@ export interface ComposerState {
     cc?: string[];
     bcc?: string[];
     subject?: string;
+    replyHeaders?: ReplyHeaders | null;
     bodyHtml?: string;
     threadId?: string | null;
     inReplyToMessageId?: string | null;
@@ -113,6 +117,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
   cc: [],
   bcc: [],
   subject: "",
+  replyHeaders: null,
   bodyHtml: "",
   threadId: null,
   inReplyToMessageId: null,
@@ -143,6 +148,14 @@ export const useComposerStore = create<ComposerState>((set) => ({
       cc: opts?.cc ?? [],
       bcc: opts?.bcc ?? [],
       subject: opts?.subject ?? "",
+      replyHeaders: opts?.mode === "reply" || opts?.mode === "replyAll"
+        ? opts.replyHeaders ?? {
+            to: opts.to ?? [],
+            cc: opts.cc ?? [],
+            bcc: opts.bcc ?? [],
+            subject: opts.subject ?? "",
+          }
+        : null,
       bodyHtml: opts?.bodyHtml ?? "",
       threadId: opts?.threadId ?? null,
       inReplyToMessageId: opts?.inReplyToMessageId ?? null,
@@ -169,6 +182,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       cc: [],
       bcc: [],
       subject: "",
+      replyHeaders: null,
       bodyHtml: "",
       threadId: null,
       inReplyToMessageId: null,

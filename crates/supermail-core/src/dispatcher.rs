@@ -177,8 +177,8 @@ pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let raw_message_val = args.get("raw_message").or_else(|| args.get("rawMessage")).cloned().unwrap_or(Value::Null);
             let raw_message: String = serde_json::from_value(raw_message_val)
                 .map_err(|e| format!("Invalid raw_message: {e}"))?;
-            commands::imap_append_message(config, folder, flags, raw_message).await?;
-            Ok(Value::Null)
+            let uid = commands::imap_append_message(config, folder, flags, raw_message).await?;
+            Ok(serde_json::json!(uid))
         }
         "imap_search_folder" => {
             let config = serde_json::from_value(args["config"].clone())

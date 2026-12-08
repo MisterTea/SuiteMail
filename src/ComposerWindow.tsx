@@ -10,7 +10,7 @@ import { getSetting } from "./services/db/settings";
 import { initializeClients } from "./services/gmail/tokenManager";
 import { getThemeById, COLOR_THEMES, DEFAULT_COLOR_THEME } from "./constants/themes";
 import type { ColorThemeId } from "./constants/themes";
-import type { ComposerMode } from "./stores/composerStore";
+import type { ComposerMode, ComposerState } from "./stores/composerStore";
 
 export default function ComposerWindow() {
   const { setTheme, setFontScale, setColorTheme } = useUIStore();
@@ -68,6 +68,15 @@ export default function ComposerWindow() {
         const inReplyToMessageId = params.get("inReplyToMessageId") ?? null;
         const draftId = params.get("draftId") ?? null;
         const fromEmail = params.get("fromEmail");
+        let replyHeaders: ComposerState["replyHeaders"] = null;
+        try {
+          const headers = JSON.parse(params.get("replyHeaders") ?? "null");
+          if (headers && typeof headers.subject === "string" && [headers.to, headers.cc, headers.bcc].every(Array.isArray)) {
+            replyHeaders = headers;
+          }
+        } catch {
+          // A composer link can omit the original reply headers.
+        }
 
         // Decode base64 body
         let bodyHtml = "";
@@ -88,6 +97,7 @@ export default function ComposerWindow() {
           cc,
           bcc,
           subject,
+          replyHeaders,
           bodyHtml,
           threadId,
           inReplyToMessageId,

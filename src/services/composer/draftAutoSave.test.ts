@@ -28,29 +28,10 @@ describe("draftAutoSave", () => {
     vi.clearAllMocks();
     vi.mocked(createDraft).mockResolvedValue({ success: true, data: { draftId: "draft-1" } });
     vi.mocked(updateDraft).mockResolvedValue({ success: true });
-    useComposerStore.setState({
-      isOpen: true,
-      mode: "new",
+    useComposerStore.getState().openComposer({
       to: ["recipient@example.com"],
-      cc: [],
-      bcc: [],
       subject: "Test",
       bodyHtml: "<p>Hello</p>",
-      threadId: null,
-      inReplyToMessageId: null,
-      showCcBcc: false,
-      draftId: null,
-      undoSendTimer: null,
-      undoSendVisible: false,
-      attachments: [],
-      lastSavedAt: null,
-      isSaving: false,
-      signatureHtml: "",
-      signatureId: null,
-      fromEmail: null,
-      quotedHtml: null,
-      contractText: "",
-      contractActive: false,
     });
   });
 
@@ -92,6 +73,34 @@ describe("draftAutoSave", () => {
 
     expect(useComposerStore.getState().draftId).toBeNull();
   });
+
+  it("ignores blank markup and prefilled reply details until the user makes an edit", async () => {
+    const composer = useComposerStore.getState();
+    composer.openComposer({
+      mode: "replyAll",
+      to: ["recipient@example.com"],
+      cc: ["copy@example.com"],
+      subject: "Re: Test",
+      quotedHtml: "<blockquote>Original message</blockquote>",
+      bodyHtml: "<p>&nbsp;</p><p><br></p>",
+    });
+    startAutoSave("account-1");
+    composer.setSignatureHtml("<p>Default signature</p>");
+    await vi.advanceTimersByTimeAsync(3500);
+    await flushAutoSave();
+    expect(createDraft).not.toHaveBeenCalled();
+
+    composer.setSubject("Re: Updated subject");
+    await flushAutoSave();
+    expect(createDraft).toHaveBeenCalledOnce();
+  });
+
+  it("saves a reply that contains only an inline image", async () => {
+    useComposerStore.getState().openComposer({ mode: "reply", bodyHtml: '<p><img src="cid:image"></p>' });
+    startAutoSave("account-1");
+    await flushAutoSave();
+    expect(createDraft).toHaveBeenCalledOnce();
+  });
   it("flushes immediate edits without waiting for the debounce and preserves audience", async () => {
     startAutoSave("account-1");
     useComposerStore.setState({ subject: "Final sentence", cc: ["copy@example.com"], bcc: ["private@example.com"], fromEmail: "alias@example.com", inReplyToMessageId: "message-1" });
@@ -117,6 +126,14 @@ describe("draftAutoSave", () => {
     await flush;
     expect(updateDraft).toHaveBeenCalledWith("account-1", "saved-identity", "raw", undefined);
     expect(buildRawEmail).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "Last version" }));
+  });
+
+  it("keeps the replacement draft ID returned by an update", async () => {
+    vi.mocked(updateDraft).mockResolvedValueOnce({ success: true, data: { draftId: "replacement" } });
+    useComposerStore.getState().setDraftId("previous");
+    startAutoSave("account-1");
+    await flushAutoSave();
+    expect(useComposerStore.getState().draftId).toBe("replacement");
   });
 
   it("rejects a failed action result so Save & close can retain the draft", async () => {

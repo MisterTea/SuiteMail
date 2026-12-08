@@ -1,6 +1,7 @@
 import { isIOS } from "@/platform/ios";
+import { decodeHTML } from "entities/decode";
 import { saveIOSDraft } from "@/services/draft/iosDrafts";
-import { useComposerStore } from "@/stores/composerStore";
+import { useComposerStore, type ComposerState } from "@/stores/composerStore";
 import { createDraft as createDraftAction, updateDraft as updateDraftAction } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { useAccountStore } from "@/stores/accountStore";
@@ -14,6 +15,23 @@ const DEBOUNCE_MS = 3000;
 let pendingSave: Promise<void> = Promise.resolve();
 let session = 0;
 
+export function hasDraftContent(state: ComposerState): boolean {
+  const { bodyHtml, replyHeaders } = state;
+  if (
+    decodeHTML(bodyHtml.replace(/<[^>]*>/g, "")).replace(/[\u200B\uFEFF]/g, "").trim() ||
+    /<(?:img|hr)\b/i.test(bodyHtml) ||
+    state.attachments.length > 0 ||
+    state.contractText.trim()
+  ) return true;
+
+  return state.subject.trim() !== (replyHeaders?.subject.trim() ?? "") ||
+    (["to", "cc", "bcc"] as const).some((field) => {
+      const original = replyHeaders?.[field] ?? [];
+      return state[field].length !== original.length ||
+        state[field].some((address, index) => address !== original[index]);
+    });
+}
+
 async function saveDraft(expectedSession: number): Promise<void> {
   if (expectedSession !== session) return;
   const state = useComposerStore.getState();
@@ -25,8 +43,7 @@ async function saveDraft(expectedSession: number): Promise<void> {
   const account = accounts.find((a) => a.id === accountId);
   if (!account) return;
 
-  // Don't save empty drafts
-  if (!state.bodyHtml.replace(/<[^>]*>/g, "").trim() && !state.subject && state.to.length === 0 && state.cc.length === 0 && state.bcc.length === 0 && state.attachments.length === 0 && !state.contractText.trim()) return;
+  if (!hasDraftContent(state)) return;
 
   state.setIsSaving(true);
 
@@ -56,16 +73,13 @@ async function saveDraft(expectedSession: number): Promise<void> {
           : undefined,
       });
 
-      if (state.draftId) {
-        const result = await updateDraftAction(accountId, state.draftId, raw, state.threadId ?? undefined);
-        if (!result.success) throw new Error("Could not update draft");
-      } else {
-        const result = await createDraftAction(accountId, raw, state.threadId ?? undefined);
-        if (!result.success) throw new Error("Could not create draft");
-        if (expectedSession !== session) return;
-        if (result.data && typeof result.data === "object" && "draftId" in result.data) {
-          state.setDraftId((result.data as { draftId: string }).draftId);
-        }
+      const result = state.draftId
+        ? await updateDraftAction(accountId, state.draftId, raw, state.threadId ?? undefined)
+        : await createDraftAction(accountId, raw, state.threadId ?? undefined);
+      if (!result.success) throw new Error(state.draftId ? "Could not update draft" : "Could not create draft");
+      if (expectedSession !== session) return;
+      if (result.data && typeof result.data === "object" && "draftId" in result.data && typeof result.data.draftId === "string") {
+        state.setDraftId(result.data.draftId);
       }
     }
 

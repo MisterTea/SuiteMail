@@ -311,7 +311,9 @@ async function executeAction(actionId: string): Promise<void> {
       break;
     case "nav.escape": {
       if (useComposerStore.getState().isOpen) {
-        useComposerStore.getState().closeComposer();
+        if (document.querySelectorAll('[role="dialog"]').length <= 1) {
+          document.querySelector<HTMLButtonElement>('[data-testid="composer-save-close"]')?.click();
+        }
       } else if (useThreadStore.getState().selectedThreadIds.size > 0) {
         useThreadStore.getState().clearMultiSelect();
       } else if (selectedId) {

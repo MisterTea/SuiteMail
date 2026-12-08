@@ -2,6 +2,60 @@ import { test, expect } from "@playwright/test";
 import { FakeServer } from "./fakeServer";
 import { getElectronBridgeScript } from "./electronBridge";
 
+test("Android closes an empty reply and deletes a reply cleared after auto-save", async ({ page }) => {
+  const server = new FakeServer(3334);
+  await server.start();
+  try {
+    await page.addInitScript(`${getElectronBridgeScript(3334)}
+      window.CapacitorCustomPlatform = { name: "android" };
+      const bridge = window.supermail;
+      const invoke = bridge.invoke;
+      bridge.invoke = async (command, args) => {
+        if (command === "imap_append_message" && args.folder === "Drafts") {
+          const count = Number(sessionStorage.getItem("draftSaves") ?? 0);
+          sessionStorage.setItem("draftSaves", String(count + 1));
+          return 42;
+        }
+        if (command === "imap_delete_messages") {
+          sessionStorage.setItem("draftDelete", JSON.stringify({ folder: args.folder, uids: args.uids }));
+          return;
+        }
+        return invoke(command, args);
+      };
+      Object.defineProperty(window, "supermail", {
+        configurable: true, get: () => bridge, set: () => {},
+      });
+    `);
+    await page.goto("/#/mail/inbox");
+    await page.getByRole("button", { name: /Team Welcome & Onboarding Guide/ }).tap();
+
+    const openReply = async () => {
+      await page.getByRole("button", { name: "More message actions" }).tap();
+      await page.getByRole("dialog", { name: "Message actions" })
+        .getByRole("button", { name: "Reply all", exact: true }).tap();
+    };
+    const composer = page.getByRole("dialog", { name: "Reply all", exact: true });
+    const close = composer.getByRole("button", { name: "Save & close" });
+    await openReply();
+    await close.tap();
+    await expect(composer).toBeHidden();
+    expect(await page.evaluate(() => sessionStorage.getItem("draftSaves"))).toBeNull();
+
+    await openReply();
+    const body = composer.getByRole("textbox", { name: "Message body" });
+    await body.fill("A reply that will be cleared");
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("draftSaves"))).toBe("1");
+    await body.fill("");
+    await page.keyboard.press("Escape");
+    await expect(composer).toBeHidden();
+    expect(await page.evaluate(() => sessionStorage.getItem("draftSaves"))).toBe("1");
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draftDelete") ?? "null")))
+      .toEqual({ folder: "Drafts", uids: [42] });
+  } finally {
+    await server.stop();
+  }
+});
+
 test("Android reply uses the available space and inserts a formatted AI reply", async ({ page }) => {
   const server = new FakeServer(3334);
   await server.start();
@@ -50,6 +104,18 @@ test("Android reply uses the available space and inserts a formatted AI reply", 
     await expect.poll(toolbarBottom).toBe(975);
     await page.evaluate(() => document.documentElement.style.removeProperty("--safe-area-inset-bottom"));
 
+    const toolbar = composer.getByRole("toolbar", { name: "Message formatting" });
+    for (const name of ["Bold (Ctrl+B)", "Slots"]) {
+      const row = toolbar.getByRole("button", { name, exact: true }).locator("..");
+      await expect(row).toHaveCSS("scrollbar-width", "none");
+      expect(await row.evaluate((element) => {
+        element.scrollLeft = 10;
+        const didScroll = element.scrollLeft > 0;
+        element.scrollLeft = 0;
+        return didScroll;
+      })).toBe(true);
+    }
+
     await composer.getByRole("button", { name: "Slots", exact: true }).tap();
     const slots = page.getByRole("dialog", { name: "Share Calendar Availability" });
     await slots.getByRole("button", { name: "Insert Availability" }).tap();
@@ -57,8 +123,7 @@ test("Android reply uses the available space and inserts a formatted AI reply", 
 
     const suggestMeetingTimes = { name: "Suggest meeting times", exact: true };
     await expect(composer.getByRole("button", suggestMeetingTimes)).toHaveCount(1);
-    await composer.getByRole("toolbar", { name: "Message formatting" })
-      .getByRole("button", suggestMeetingTimes).tap();
+    await toolbar.getByRole("button", suggestMeetingTimes).tap();
     const meetingTimes = page.getByRole("dialog", suggestMeetingTimes);
     await meetingTimes.getByRole("button", { name: /^Add / }).nth(16).press("Enter");
     await meetingTimes.getByRole("button", { name: "Insert meeting times" }).tap();
