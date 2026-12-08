@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.24 (2026-12-08)
+
+* Sync `.settings/*` (filters, rules, general settings, and trusted image senders) across all time for Gmail API, Microsoft 365 Graph, Exchange EWS, and IMAP/ProtonMail before downloading mail, and apply the mailbox retention policy to `.metadata` sidecars.
+* Fix Gmail full resync stalling when the saved initial-sync checkpoint was cleared.
+* Add a visual query builder for smart folders and filters, plus left/right swipe actions in the unified All Accounts inbox.
+* Refine iPhone/mobile compose, toast alignment, safe-area handling, and iOS folders drawer spacing, with always-visible trashcan draft discard across all platforms.
+* Fix IMAP draft UID lookup, permitted remote image loading over HTTPS, and sender header layout.
+
 ## 0.1.23 (2026-12-04)
 
 * Request read-only access to the Google Calendar list while retaining event editing on calendars where the user has write access.
