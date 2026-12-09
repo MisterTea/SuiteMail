@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.26 (2026-12-09)
+
+* Execute notification actions (Mark as Read, Archive, Reply) natively in the background on Android and iOS across Gmail, IMAP/Proton Bridge, Microsoft Graph, and Exchange EWS, preventing delayed toast bursts on app open.
+* Harden foreground/background SQLite concurrency and lifecycle handoffs on Android and iOS, with release-safe invariant diagnostic logging.
+* Fix mailbox reconnection in Settings to route through each account's configured provider (Gmail, IMAP, Proton, Microsoft Graph, and Exchange EWS).
+
 ## 0.1.24 (2026-12-08)
 
 * Sync `.settings/*` (filters, rules, general settings, and trusted image senders) across all time for Gmail API, Microsoft 365 Graph, Exchange EWS, and IMAP/ProtonMail before downloading mail, and apply the mailbox retention policy to `.metadata` sidecars.
