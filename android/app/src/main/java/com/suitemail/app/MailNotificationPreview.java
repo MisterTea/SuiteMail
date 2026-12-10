@@ -1,8 +1,15 @@
 package com.suitemail.app;
 
-import android.text.Html;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.TextNode;
+import org.jsoup.parser.Parser;
+import org.jsoup.select.NodeTraversor;
+import org.jsoup.select.NodeVisitor;
 import java.nio.charset.StandardCharsets;
 import java.text.BreakIterator;
 import java.util.Base64;
@@ -13,7 +20,22 @@ import java.util.regex.Pattern;
 
 final class MailNotificationPreview {
     private static final int MAX_BODY_LENGTH = 12_000;
+    private static final int MAX_HTML_LENGTH = 150_000;
     private static final int MAX_PREVIEW_LENGTH = 160;
+    private static final String NON_CONTENT_SELECTOR =
+        "head, style, script, noscript, template, title, svg, iframe, object, embed, "
+            + "blockquote, .quoted-message, .gmail_quote, .gmail_attr, .yahoo_quoted, "
+            + ".protonmail_quote, .moz-cite-prefix, #divRplyFwdMsg, "
+            + "[hidden], [aria-hidden=true]";
+    private static final Pattern HIDDEN_STYLE = Pattern.compile(
+        "(?i)(?:^|;)\\s*(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden)\\b");
+    private static final Pattern INVISIBLE_CHARS = Pattern.compile(
+        "[\\u00AD\\u034F\\u200B-\\u200D\\u2060\\uFEFF\\uFFFC]");
+    private static final Pattern HORIZONTAL_WHITESPACE = Pattern.compile("[\\t\\u00A0\\r\\n\\f ]+");
+    private static final Set<String> BLOCK_TAGS = Set.of(
+        "address", "article", "aside", "dd", "div", "dl", "dt", "fieldset", "figcaption",
+        "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr",
+        "li", "main", "nav", "ol", "p", "pre", "section", "table", "tr", "ul");
     private static final Pattern QUOTED_HISTORY = Pattern.compile(
         "(?i)^(?:On .+ wrote:|-----\\s*(?:Original|Forwarded) Message\\s*-----|Begin forwarded message:|--)$");
     private static final Pattern BOILERPLATE = Pattern.compile(
@@ -82,18 +104,19 @@ final class MailNotificationPreview {
     }
 
     static String gmailBody(JSONObject payload) {
-        String plain = gmailPart(payload, "text/plain");
-        return plain.trim().isEmpty() ? htmlBody(gmailPart(payload, "text/html")) : plain;
+        String plain = gmailPart(payload, "text/plain", MAX_BODY_LENGTH);
+        return plain.trim().isEmpty() ? htmlBody(gmailPart(payload, "text/html", MAX_HTML_LENGTH)) : plain;
     }
 
-    private static String gmailPart(JSONObject part, String mimeType) {
+    private static String gmailPart(JSONObject part, String mimeType, int maxDecodedBytes) {
         if (part == null || !part.optString("filename", "").isEmpty()) return "";
         String type = part.optString("mimeType", "");
         if (mimeType.equalsIgnoreCase(type)) {
             JSONObject body = part.optJSONObject("body");
             String data = body == null ? "" : body.optString("data", "");
             // Decode only the prefix needed for a notification, on a complete base64 block.
-            int limit = Math.min(data.length(), MAX_BODY_LENGTH * 4 / 3);
+            int limit = Math.min(data.length(), maxDecodedBytes * 4 / 3);
+            if (limit < data.length()) limit &= ~3;
             try {
                 return new String(Base64.getUrlDecoder().decode(data.substring(0, limit)), StandardCharsets.UTF_8);
             } catch (IllegalArgumentException malformed) {
@@ -104,22 +127,77 @@ final class MailNotificationPreview {
         JSONArray parts = part.optJSONArray("parts");
         if (parts == null) return "";
         for (int i = 0; i < parts.length(); i++) {
-            String text = gmailPart(parts.optJSONObject(i), mimeType);
+            String text = gmailPart(parts.optJSONObject(i), mimeType, maxDecodedBytes);
             if (!text.trim().isEmpty()) return text;
         }
         return "";
     }
 
     static String htmlBody(String html) {
-        if (html.isEmpty()) return "";
-        String prefix = html.substring(0, Math.min(MAX_BODY_LENGTH, html.length()));
-        String content = prefix.replaceAll("(?is)<(head|style|script|blockquote)\\b[^>]*>.*?(?:</\\1\\s*>|\\z)", "");
-        return Html.fromHtml(content, Html.FROM_HTML_MODE_LEGACY).toString();
+        if (html == null || html.isEmpty()) return "";
+        String prefix = limitPrefix(html, MAX_HTML_LENGTH);
+        Document doc = Jsoup.parse(prefix);
+        doc.select(NON_CONTENT_SELECTOR).remove();
+        for (Element element : doc.select("[style]")) {
+            if (element.hasParent() && HIDDEN_STYLE.matcher(element.attr("style")).find()) {
+                element.remove();
+            }
+        }
+        Element body = doc.body();
+        StringBuilder out = new StringBuilder();
+        NodeTraversor.traverse(new NodeVisitor() {
+            @Override
+            public void head(Node node, int depth) {
+                if (node instanceof TextNode textNode) {
+                    String text = INVISIBLE_CHARS.matcher(textNode.getWholeText()).replaceAll("");
+                    text = HORIZONTAL_WHITESPACE.matcher(text).replaceAll(" ");
+                    if (text.isEmpty()) return;
+                    if (text.equals(" ")) {
+                        if (out.length() > 0) {
+                            char last = out.charAt(out.length() - 1);
+                            if (last != ' ' && last != '\n') out.append(' ');
+                        }
+                        return;
+                    }
+                    if (text.charAt(0) == ' ' && (out.length() == 0
+                            || out.charAt(out.length() - 1) == ' ' || out.charAt(out.length() - 1) == '\n')) {
+                        text = text.substring(1);
+                    }
+                    out.append(text);
+                } else if (node instanceof Element el && "br".equals(el.normalName())) {
+                    appendNewline(out);
+                }
+            }
+
+            @Override
+            public void tail(Node node, int depth) {
+                if (!(node instanceof Element el)) return;
+                String tag = el.normalName();
+                if (BLOCK_TAGS.contains(tag)) {
+                    appendNewline(out);
+                } else if ("td".equals(tag) || "th".equals(tag)) {
+                    if (out.length() > 0) {
+                        char last = out.charAt(out.length() - 1);
+                        if (last != ' ' && last != '\n') out.append(' ');
+                    }
+                }
+            }
+        }, body);
+        return limitPrefix(out.toString().trim(), MAX_BODY_LENGTH);
+    }
+
+    private static void appendNewline(StringBuilder out) {
+        while (out.length() > 0 && out.charAt(out.length() - 1) == ' ') {
+            out.setLength(out.length() - 1);
+        }
+        if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') {
+            out.append('\n');
+        }
     }
 
     static String gmailSnippet(String snippet) {
+        if (snippet == null) return "";
         if (!snippet.contains("&")) return snippet;
-        return Html.fromHtml(snippet.replace("<", "&lt;").replace(">", "&gt;"), Html.FROM_HTML_MODE_LEGACY)
-            .toString().replaceAll("\\s+", " ").trim();
+        return Parser.unescapeEntities(snippet, false).replaceAll("\\s+", " ").trim();
     }
 }

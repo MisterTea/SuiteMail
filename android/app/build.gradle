@@ -82,6 +82,7 @@ repositories {
 dependencies {
     implementation 'com.google.mediapipe:tasks-text:1.2.3'
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.17.0-alpha1'
+    implementation "org.jsoup:jsoup:1.24.1"
     implementation "com.google.mlkit:genai-prompt:1.0.0-beta4"
     // ML Kit beta4 requires coroutines 1.11+ to finish or cancel a model download.
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
