@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.notification.StatusBarNotification;
@@ -21,6 +22,8 @@ import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -33,6 +36,9 @@ final class MailNotifications {
     static final String EXTRA_NOTIFICATION_CONTEXT = "suitemail.notification.context";
     static final String EXTRA_NOTIFICATION_ID = "suitemail.notification.id";
     static final String EXTRA_NOTIFICATION_GROUP = "suitemail.notification.group";
+    static final String EXTRA_ACCOUNT_ID = "suitemail.notification.account_id";
+    static final String EXTRA_THREAD_ID = "suitemail.notification.thread_id";
+    static final String EXTRA_MESSAGE_ID = "suitemail.notification.message_id";
 
     static final String ACTION_ARCHIVE = "com.suitemail.app.action.NOTIFICATION_ARCHIVE";
     static final String ACTION_MARK_READ = "com.suitemail.app.action.NOTIFICATION_MARK_READ";
@@ -262,6 +268,17 @@ final class MailNotifications {
         if (largeBody != null && !largeBody.isEmpty()) {
             builder.setStyle(new NotificationCompat.BigTextStyle().bigText(largeBody));
         }
+        Bundle notifExtras = new Bundle();
+        notifExtras.putString(EXTRA_NOTIFICATION_CONTEXT, extraJson);
+        if (extra != null) {
+            String accountId = extra.optString("accountId", "").trim();
+            String threadId = extra.optString("threadId", "").trim();
+            String messageId = extra.optString("messageId", "").trim();
+            if (!accountId.isEmpty()) notifExtras.putString(EXTRA_ACCOUNT_ID, accountId);
+            if (!threadId.isEmpty()) notifExtras.putString(EXTRA_THREAD_ID, threadId);
+            if (!messageId.isEmpty()) notifExtras.putString(EXTRA_MESSAGE_ID, messageId);
+        }
+        builder.addExtras(notifExtras);
         boolean grouped = group != null && !group.isEmpty();
         // Android otherwise automatically groups four or more notifications from the app.
         builder.setGroup(grouped ? group : "mail:" + id);
@@ -401,6 +418,127 @@ final class MailNotifications {
         }
         if (remainingChildren == 0) {
             compat.cancel(group, 0);
+        }
+    }
+
+    static boolean matchesThreadNotification(
+        String notifAccountId,
+        String notifThreadId,
+        String notifMessageId,
+        String targetAccountId,
+        String targetThreadId,
+        Set<String> targetMessageIds
+    ) {
+        String cleanTargetAccount = targetAccountId == null ? "" : targetAccountId.trim();
+        String cleanTargetThread = targetThreadId == null ? "" : targetThreadId.trim();
+        if (cleanTargetAccount.isEmpty()) return false;
+
+        String cleanNotifAccount = notifAccountId == null ? "" : notifAccountId.trim();
+        if (!cleanTargetAccount.equals(cleanNotifAccount)) return false;
+
+        String cleanNotifThread = notifThreadId == null ? "" : notifThreadId.trim();
+        String cleanNotifMessage = notifMessageId == null ? "" : notifMessageId.trim();
+        if (!cleanTargetThread.isEmpty() && cleanTargetThread.equals(cleanNotifThread)) {
+            return true;
+        }
+        if (targetMessageIds != null && !targetMessageIds.isEmpty()) {
+            if (!cleanNotifMessage.isEmpty() && targetMessageIds.contains(cleanNotifMessage)) {
+                return true;
+            }
+            if (!cleanNotifThread.isEmpty() && targetMessageIds.contains(cleanNotifThread)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesThreadNotificationExtras(
+        Bundle extras,
+        String targetAccountId,
+        String targetThreadId,
+        Set<String> targetMessageIds
+    ) {
+        if (extras == null) return false;
+        String notifAccountId = extras.getString(EXTRA_ACCOUNT_ID, "");
+        String notifThreadId = extras.getString(EXTRA_THREAD_ID, "");
+        String notifMessageId = extras.getString(EXTRA_MESSAGE_ID, "");
+        if (notifAccountId.isEmpty() || (notifThreadId.isEmpty() && notifMessageId.isEmpty())) {
+            String rawContext = extras.getString(EXTRA_NOTIFICATION_CONTEXT, "");
+            if (!rawContext.isEmpty()) {
+                try {
+                    JSONObject parsed = new JSONObject(rawContext);
+                    if (notifAccountId.isEmpty()) notifAccountId = parsed.optString("accountId", "");
+                    if (notifThreadId.isEmpty()) notifThreadId = parsed.optString("threadId", "");
+                    if (notifMessageId.isEmpty()) notifMessageId = parsed.optString("messageId", "");
+                } catch (Exception ignored) {}
+            }
+        }
+        return matchesThreadNotification(
+            notifAccountId,
+            notifThreadId,
+            notifMessageId,
+            targetAccountId,
+            targetThreadId,
+            targetMessageIds
+        );
+    }
+
+    static void cancelThreadNotifications(
+        Context context,
+        String accountId,
+        String threadId,
+        Collection<String> messageIds
+    ) {
+        if (context == null || accountId == null || accountId.trim().isEmpty()) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return;
+
+        Set<String> messageIdSet = new HashSet<>();
+        if (messageIds != null) {
+            for (String messageId : messageIds) {
+                if (messageId == null) continue;
+                String trimmed = messageId.trim();
+                if (!trimmed.isEmpty()) messageIdSet.add(trimmed);
+            }
+        }
+
+        StatusBarNotification[] activeList = manager.getActiveNotifications();
+        if (activeList == null || activeList.length == 0) return;
+
+        NotificationManagerCompat compat = NotificationManagerCompat.from(context);
+        Set<String> cancelledKeys = new HashSet<>();
+        Set<String> affectedGroups = new HashSet<>();
+
+        for (StatusBarNotification active : activeList) {
+            Notification notification = active.getNotification();
+            if (notification == null) continue;
+            if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            if (!matchesThreadNotificationExtras(notification.extras, accountId, threadId, messageIdSet)) continue;
+
+            compat.cancel(active.getTag(), active.getId());
+            if (active.getKey() != null) {
+                cancelledKeys.add(active.getKey());
+            }
+            String group = notification.getGroup();
+            if (group != null && !group.isEmpty()) {
+                affectedGroups.add(group);
+            }
+        }
+
+        for (String group : affectedGroups) {
+            int remainingChildren = 0;
+            for (StatusBarNotification active : activeList) {
+                if (active.getKey() != null && cancelledKeys.contains(active.getKey())) continue;
+                Notification notification = active.getNotification();
+                if (notification == null) continue;
+                if (!group.equals(notification.getGroup())) continue;
+                if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) == 0) {
+                    remainingChildren++;
+                }
+            }
+            if (remainingChildren == 0) {
+                compat.cancel(group, 0);
+            }
         }
     }
 

@@ -71,6 +71,11 @@ interface MailNotificationsPlugin {
     action: MailNotificationActionType;
     outcome: NotificationActionToastOutcome;
   }): Promise<void>;
+  clearThreadNotifications?(options: {
+    accountId: string;
+    threadId: string;
+    messageIds?: string[];
+  }): Promise<void>;
   addListener(
     eventName: "mailNotificationOpened",
     listenerFunc: (context: NotificationContext) => void,
@@ -277,7 +282,11 @@ async function notifyPlatform(
         ? { body, timestamp: when }
         : { body };
       const notification = new Notification(title, options);
-      notification.onclick = () => openNotification(context);
+      trackWebNotification(notification, context);
+      notification.onclick = () => {
+        untrackWebNotification(notification, context);
+        void openNotification(context);
+      };
     }
   } catch (error) {
     console.warn("Could not show a mail notification", error);
@@ -295,6 +304,126 @@ interface NotificationContext {
 
 let lastNotificationContext: NotificationContext | null = null;
 const recentContexts = new Map<string, NotificationContext>();
+const activeWebNotifications = new Map<string, Set<Notification>>();
+
+function webNotificationKey(accountId: string, threadId: string): string {
+  return `${accountId}\0${threadId}`;
+}
+
+function trackWebNotification(notification: Notification, context?: NotificationContext): void {
+  if (!context?.accountId || !context.threadId) return;
+  const key = webNotificationKey(context.accountId, context.threadId);
+  let set = activeWebNotifications.get(key);
+  if (!set) {
+    set = new Set();
+    activeWebNotifications.set(key, set);
+  }
+  set.add(notification);
+  const cleanup = () => untrackWebNotification(notification, context);
+  notification.onclose = cleanup;
+}
+
+function untrackWebNotification(notification: Notification, context?: NotificationContext): void {
+  if (!context?.accountId || !context.threadId) return;
+  const key = webNotificationKey(context.accountId, context.threadId);
+  const set = activeWebNotifications.get(key);
+  if (!set) return;
+  set.delete(notification);
+  if (set.size === 0) activeWebNotifications.delete(key);
+}
+
+export interface ThreadNotificationMessageRef {
+  id: string;
+  imap_folder?: string | null;
+  imap_uid?: number | null;
+}
+
+function collectNotificationMessageIds(
+  accountId: string,
+  messages?: ThreadNotificationMessageRef[],
+): string[] {
+  if (!messages || messages.length === 0) return [];
+  const ids = new Set<string>();
+  for (const message of messages) {
+    const id = message.id?.trim();
+    if (id) ids.add(id);
+    const folder = message.imap_folder?.trim();
+    if (folder && message.imap_uid != null && Number.isFinite(message.imap_uid)) {
+      ids.add(`imap:${folder}:${message.imap_uid}`);
+      ids.add(`imap-${accountId}-${folder}-${message.imap_uid}`);
+    }
+  }
+  return [...ids];
+}
+
+function prunePendingBatchForThread(accountId: string, threadId: string): void {
+  const batch = pendingMailBatches.get(accountId);
+  if (!batch || batch.notifications.length === 0) return;
+  const before = batch.notifications.length;
+  batch.notifications = batch.notifications.filter((item) => item.ctx.threadId !== threadId);
+  const removed = before - batch.notifications.length;
+  if (removed <= 0) return;
+  batch.count = Math.max(0, batch.count - removed);
+  if (batch.count === 0) {
+    if (batch.timer) clearTimeout(batch.timer);
+    pendingMailBatches.delete(accountId);
+  }
+}
+
+/**
+ * Clears any active notification for a thread the user has just opened, across
+ * mobile (Android/iOS native notifications) and desktop (Electron + Web Notifications),
+ * as well as any not-yet-flushed notification in the batching window.
+ */
+export async function clearThreadNotifications(
+  accountId: string,
+  threadId: string,
+  messages?: ThreadNotificationMessageRef[],
+): Promise<void> {
+  const cleanAccountId = accountId.trim();
+  const cleanThreadId = threadId.trim();
+  if (!cleanAccountId || !cleanThreadId) return;
+
+  prunePendingBatchForThread(cleanAccountId, cleanThreadId);
+
+  const platform = Capacitor.getPlatform();
+  if (platform === "android" || platform === "ios") {
+    const { plugin: nativeNotifications } = await getNativeMailNotifications();
+    if (!nativeNotifications?.clearThreadNotifications) return;
+    const messageIds = collectNotificationMessageIds(cleanAccountId, messages);
+    await nativeNotifications
+      .clearThreadNotifications({
+        accountId: cleanAccountId,
+        threadId: cleanThreadId,
+        ...(messageIds.length > 0 ? { messageIds } : {}),
+      })
+      .catch(() => {});
+    return;
+  }
+
+  const key = webNotificationKey(cleanAccountId, cleanThreadId);
+  const webNotifications = activeWebNotifications.get(key);
+  if (webNotifications) {
+    activeWebNotifications.delete(key);
+    for (const notification of webNotifications) {
+      try {
+        notification.close();
+      } catch {
+        // Ignore notifications that are already closed.
+      }
+    }
+  }
+
+  const desktop = typeof window !== "undefined" ? window.supermail : undefined;
+  if (desktop?.isElectron && desktop.invoke) {
+    await desktop
+      .invoke("clear_thread_notifications", {
+        accountId: cleanAccountId,
+        threadId: cleanThreadId,
+      })
+      .catch(() => {});
+  }
+}
 
 export async function showAndFocusMainWindow(): Promise<void> {
   if (typeof window !== "undefined" && window.supermail?.isElectron && window.supermail.invoke) {

@@ -185,6 +185,12 @@ check(localReply?.references == "<m1@example.com> <m2@example.com>", "local DB r
 let ctxWithMsg = R.context(from: ["cap_extra": ["accountId": "a1", "threadId": "t1", "messageId": "m1"]])
 check(ctxWithMsg?.messageId == "m1", "notification context preserves messageId")
 
+check(R.matchesThreadNotification(userInfo: ["cap_extra": ["accountId": "a1", "threadId": "t1"]], accountId: "a1", threadId: "t1"), "matches delivered notification by threadId")
+check(R.matchesThreadNotification(userInfo: ["accountId": "a1", "threadId": "imap-a1-INBOX-42", "messageId": "imap-a1-INBOX-42"], accountId: "a1", threadId: "conv-1", messageIds: ["imap-a1-INBOX-42"]), "matches IMAP notification by messageId")
+check(!R.matchesThreadNotification(userInfo: ["cap_extra": ["accountId": "a2", "threadId": "t1"]], accountId: "a1", threadId: "t1"), "does not match different accountId")
+check(!R.matchesThreadNotification(userInfo: ["cap_extra": ["accountId": "a1", "threadId": "t2"]], accountId: "a1", threadId: "t1", messageIds: ["m1"]), "does not match different threadId or messageId")
+check(!R.matchesThreadNotification(userInfo: ["accountId": "a1"], accountId: "a1", threadId: "t1"), "does not match batch notification without threadId")
+
 check(R.isSidecarFolder(".metadata"), "matches root .metadata folder")
 check(R.isSidecarFolder("Folders/.metadata"), "matches Proton Folders/.metadata folder")
 check(!R.isSidecarFolder("INBOX"), "does not match INBOX as sidecar")

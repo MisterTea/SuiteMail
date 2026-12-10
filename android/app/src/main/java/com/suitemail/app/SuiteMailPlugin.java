@@ -10,6 +10,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -129,6 +130,28 @@ public class SuiteMailPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("Cannot show mail notification", e);
+        }
+    }
+
+    @PluginMethod public void clearThreadNotifications(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String threadId = call.getString("threadId", "");
+        JSArray rawMessageIds = call.getArray("messageIds");
+        List<String> messageIds = new ArrayList<>();
+        if (rawMessageIds != null) {
+            for (int i = 0; i < rawMessageIds.length(); i++) {
+                Object item = rawMessageIds.opt(i);
+                if (item instanceof String) {
+                    String trimmed = ((String) item).trim();
+                    if (!trimmed.isEmpty()) messageIds.add(trimmed);
+                }
+            }
+        }
+        try {
+            MailNotifications.cancelThreadNotifications(getContext(), accountId, threadId, messageIds);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Cannot clear mail notifications", e);
         }
     }
 

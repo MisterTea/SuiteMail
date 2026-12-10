@@ -313,4 +313,22 @@ enum NotificationActionRules {
               let accountId = extra["accountId"], let threadId = extra["threadId"] else { return nil }
         return (accountId, threadId, extra["messageId"], extra["fromAddress"], extra["subject"])
     }
+
+    static func matchesThreadNotification(
+        userInfo: [AnyHashable: Any],
+        accountId: String,
+        threadId: String,
+        messageIds: Set<String> = []
+    ) -> Bool {
+        let targetAccount = accountId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetThread = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetAccount.isEmpty, let extra = openContext(from: userInfo) else { return false }
+        guard extra["accountId"]?.trimmingCharacters(in: .whitespacesAndNewlines) == targetAccount else { return false }
+        let notifThread = extra["threadId"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let notifMessage = extra["messageId"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !targetThread.isEmpty, notifThread == targetThread { return true }
+        if !notifMessage.isEmpty, messageIds.contains(notifMessage) { return true }
+        if !notifThread.isEmpty, messageIds.contains(notifThread) { return true }
+        return false
+    }
 }

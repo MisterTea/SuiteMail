@@ -14,6 +14,9 @@ import { invokeAppleModel } from './appleModel.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
 if (process.platform === 'linux') app.setDesktopName(DESKTOP_NAME);
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.suitemail.app');
+}
 
 // Avoid VPN / corporate proxy interception on local development ports
 app.commandLine.appendSwitch('no-proxy-server');
@@ -52,7 +55,7 @@ const firstStartup = !fs.existsSync(startupMarker);
 let startHidden = process.argv.includes('--hidden');
 let pendingCompose = false;
 let shortcutPortalSupport;
-const activeMailNotifications = new Set();
+const activeMailNotifications = new Map();
 const appFile = path.join(__dirname, '..', 'dist', 'index.html');
 const preload = path.join(__dirname, 'preload.cjs');
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:1420';
@@ -494,14 +497,15 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
       const notification = new Notification({
         title,
         body,
+        icon: process.platform === 'win32' ? appIconPath : undefined,
         groupId: group ?? `mail:${randomUUID()}`,
         groupTitle,
         subtitle: groupTitle !== title ? groupTitle : undefined,
       });
       // Keep click handlers alive after the banner moves into the notification center.
-      activeMailNotifications.add(notification);
+      activeMailNotifications.set(notification, { accountId, threadId });
       if (activeMailNotifications.size > 200) {
-        activeMailNotifications.delete(activeMailNotifications.values().next().value);
+        activeMailNotifications.delete(activeMailNotifications.keys().next().value);
       }
       notification.once('click', () => {
         activeMailNotifications.delete(notification);
@@ -519,6 +523,25 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
       notification.once('show', () => resolve(true));
       notification.show();
     });
+  }
+
+  if (cmd === 'clear_thread_notifications') {
+    const accountId = typeof args?.accountId === 'string' ? args.accountId.trim() : '';
+    const threadId = typeof args?.threadId === 'string' ? args.threadId.trim() : '';
+    if (!accountId || !threadId) return 0;
+    let cleared = 0;
+    for (const [notification, meta] of [...activeMailNotifications.entries()]) {
+      if (meta?.accountId === accountId && meta?.threadId === threadId) {
+        activeMailNotifications.delete(notification);
+        try {
+          notification.close();
+        } catch {
+          // Ignore notifications that are already closed.
+        }
+        cleared += 1;
+      }
+    }
+    return cleared;
   }
 
   if (cmd === 'set_tray_tooltip') {

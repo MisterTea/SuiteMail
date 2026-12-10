@@ -183,6 +183,7 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "backgroundMail", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "getPendingNotificationActions", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "acknowledgeNotificationAction", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "clearThreadNotifications", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise)!,
     ]
 
@@ -503,6 +504,20 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             guard let id = call.getString("id") else { call.reject("Missing action ID."); return }
             let outcome = MailActionOutcome(rawValue: call.getString("outcome") ?? "") ?? .failed
             await NotificationActions.shared.acknowledge(id: id, outcome: outcome)
+            call.resolve()
+        }
+    }
+
+    @objc func clearThreadNotifications(_ call: CAPPluginCall) {
+        let accountId = call.getString("accountId") ?? ""
+        let threadId = call.getString("threadId") ?? ""
+        let messageIds = (call.getArray("messageIds") ?? []).compactMap { $0 as? String }
+        Task { @MainActor in
+            await NotificationActions.shared.clearDeliveredNotifications(
+                accountId: accountId,
+                threadId: threadId,
+                messageIds: messageIds
+            )
             call.resolve()
         }
     }

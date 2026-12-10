@@ -82,4 +82,17 @@ public class MailNotificationsTest {
         assertNull(MailNotifications.toastMessageName(null, "success"));
         assertNull(MailNotifications.toastMessageName("archive", null));
     }
+
+    @Test public void matchesThreadNotificationsByThreadOrMessageId() {
+        Set<String> messageIds = new HashSet<>(Arrays.asList("msg-1", "imap:INBOX:42"));
+
+        assertTrue(MailNotifications.matchesThreadNotification("acc-1", "thread-1", null, "acc-1", "thread-1", Collections.emptySet()));
+        assertTrue(MailNotifications.matchesThreadNotification("acc-1", "other-thread", "msg-1", "acc-1", "thread-1", messageIds));
+        assertTrue(MailNotifications.matchesThreadNotification("acc-1", "imap:INBOX:42", "imap:INBOX:42", "acc-1", "thread-1", messageIds));
+
+        assertFalse(MailNotifications.matchesThreadNotification("acc-2", "thread-1", "msg-1", "acc-1", "thread-1", messageIds));
+        assertFalse(MailNotifications.matchesThreadNotification("acc-1", "thread-2", "msg-2", "acc-1", "thread-1", messageIds));
+        assertFalse(MailNotifications.matchesThreadNotification("acc-1", null, null, "acc-1", "thread-1", messageIds));
+        assertFalse(MailNotifications.matchesThreadNotification("acc-1", "thread-1", null, "", "thread-1", messageIds));
+    }
 }

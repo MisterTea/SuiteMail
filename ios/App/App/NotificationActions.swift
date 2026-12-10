@@ -327,6 +327,27 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         _ = await complete(item, outcome, viaJS: true)
     }
 
+    func clearDeliveredNotifications(accountId: String, threadId: String, messageIds: [String]) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let messageIdSet = Set(
+            messageIds
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let ids = delivered.compactMap { notification -> String? in
+            NotificationActionRules.matchesThreadNotification(
+                userInfo: notification.request.content.userInfo,
+                accountId: accountId,
+                threadId: threadId,
+                messageIds: messageIdSet
+            ) ? notification.request.identifier : nil
+        }
+        if !ids.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
     // MARK: Outcome and feedback
 
     /// Records the result. iOS has no toasts, so feedback is a quiet replacement of the notification itself.

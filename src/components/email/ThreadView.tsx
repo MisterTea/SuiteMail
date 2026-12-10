@@ -10,6 +10,7 @@ import { useComposerStore } from "@/stores/composerStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useToastStore } from "@/stores/toastStore";
 import { markThreadRead } from "@/services/emailActions";
+import { clearThreadNotifications } from "@/services/notifications/notificationManager";
 import { getSetting } from "@/services/db/settings";
 import { getMailboxComposingSetting, getMailboxReplyMode } from "@/services/db/mailboxComposingSettings";
 import { addImageAllowlistChangeListener, getAllowlistedSenders } from "@/services/db/imageAllowlist";
@@ -82,6 +83,13 @@ export function ThreadView({ thread }: ThreadViewProps) {
     getMessagesForThread(activeAccountId, thread.id)
       .then(async (loaded) => {
         if (cancelled) return;
+        const platform = Capacitor.getPlatform();
+        if (
+          (platform === "android" || platform === "ios") &&
+          loaded.some((m) => m.id !== thread.id || m.imap_uid != null)
+        ) {
+          void clearThreadNotifications(activeAccountId, thread.id, loaded);
+        }
         // Gmail initial sync stores headers first; fetch this thread's bodies now if they're missing.
         if (!loaded.some((m) => !m.body_cached)) { setMessages(loaded); return; }
         const { hydrateGmailThreadBodies } = await import("@/services/gmail/bodyHydration");
@@ -121,6 +129,12 @@ export function ThreadView({ thread }: ThreadViewProps) {
       unsubscribe();
     };
   }, [activeAccountId, messages]);
+
+  // Clear any active notification for this thread now that the user is viewing it
+  useEffect(() => {
+    if (!activeAccountId || !thread.id) return;
+    void clearThreadNotifications(activeAccountId, thread.id);
+  }, [activeAccountId, thread.id]);
 
   // Auto-mark unread threads as read when opened (respects mark-as-read setting)
   useEffect(() => {
