@@ -10,6 +10,10 @@ on:
         description: Build only Android for signing and updater validation
         type: boolean
         default: false
+      ios_only:
+        description: Build and upload only iOS to TestFlight
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +21,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.platform }}
-    if: github.event_name != 'workflow_dispatch' || inputs.android_only != true
+    if: github.event_name != 'workflow_dispatch' || (inputs.android_only != true && inputs.ios_only != true)
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +184,7 @@ jobs:
 
   android:
     name: Build Android
+    if: github.event_name != 'workflow_dispatch' || inputs.ios_only != true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -256,6 +261,118 @@ jobs:
             dist-android/*-android-arm64-v8a.apk
             dist-android/*-android-x86_64.apk
             dist-android/*-android-source.tar.gz
+
+  ios:
+    name: Build and upload iOS to TestFlight
+    if: github.event_name != 'workflow_dispatch' || inputs.android_only != true
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        shell: bash
+        run: |
+          if [ -d /Applications/Xcode_26.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app
+          fi
+          xcodebuild -version
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios-release
+      - name: Install dependencies
+        shell: bash
+        run: bash .github/scripts/retry.sh npm ci --ignore-scripts
+      - name: Build, sign, and upload iOS build to TestFlight
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          IOS_DISTRIBUTION_CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_BASE64 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          SUITEMAIL_GOOGLE_IOS_CLIENT_ID: ${{ secrets.SUITEMAIL_GOOGLE_IOS_CLIENT_ID }}
+          SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME: ${{ secrets.SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID secret}"
+          : "${ASC_API_KEY:?Set the ASC_API_KEY secret}"
+          : "${ASC_ISSUER_ID:?Set the ASC_ISSUER_ID secret}"
+          : "${ASC_PRIVATE_KEY_BASE64:?Set the ASC_PRIVATE_KEY_BASE64 secret}"
+          : "${IOS_DISTRIBUTION_CERT_BASE64:?Set the IOS_DISTRIBUTION_CERT_BASE64 secret}"
+          : "${IOS_DISTRIBUTION_CERT_PASSWORD:?Set the IOS_DISTRIBUTION_CERT_PASSWORD secret}"
+          : "${SUITEMAIL_GOOGLE_IOS_CLIENT_ID:?Set the SUITEMAIL_GOOGLE_IOS_CLIENT_ID secret}"
+          : "${SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME:?Set the SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME secret}"
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/suitemail-ios-release.XXXXXX")"
+          keychain_path="$work_dir/ios-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          cert_path="$work_dir/ios-distribution.p12"
+          asc_key_path="$work_dir/AuthKey_${ASC_API_KEY}.p8"
+          export_options_plist="$work_dir/ExportOptions.plist"
+          ipa_manifest="$work_dir/ipa-path.txt"
+
+          prev_keychains=()
+          while IFS= read -r kc; do
+            kc="${kc#"${kc%%[![:space:]]*}"}"
+            kc="${kc%\"}"
+            kc="${kc#\"}"
+            if [[ -n "$kc" ]]; then
+              prev_keychains+=("$kc")
+            fi
+          done < <(security list-keychains -d user)
+
+          cleanup() {
+            if [[ ${#prev_keychains[@]} -gt 0 ]]; then
+              security list-keychains -d user -s "${prev_keychains[@]}" || true
+            fi
+            security delete-keychain "$keychain_path" 2>/dev/null || true
+            rm -rf "$work_dir"
+          }
+          trap cleanup EXIT
+
+          umask 077
+          printf '%s' "$IOS_DISTRIBUTION_CERT_BASE64" | base64 --decode > "$cert_path"
+          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$asc_key_path"
+
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" "${prev_keychains[@]}"
+          security import "$cert_path" \
+            -P "$IOS_DISTRIBUTION_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$keychain_path"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain_path"
+
+          cp ios/ExportOptions.plist "$export_options_plist"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_TEAM_ID" "$export_options_plist"
+
+          export IOS_BUILD_NUMBER="${IOS_BUILD_NUMBER:-$(date -u +%s)}"
+          export ASC_KEY_PATH="$asc_key_path"
+          export IOS_EXPORT_OPTIONS_PLIST="$export_options_plist"
+          export IOS_IPA_MANIFEST_PATH="$ipa_manifest"
+
+          npm run package:ios
+
+          ipa_path="$(cat "$ipa_manifest")"
+          test -f "$ipa_path"
+
+          xcrun altool --upload-app \
+            -f "$ipa_path" \
+            -t ios \
+            --apiKey "$ASC_API_KEY" \
+            --apiIssuer "$ASC_ISSUER_ID" \
+            --p8-file-path "$asc_key_path"
 
   publish:
     name: Publish release
