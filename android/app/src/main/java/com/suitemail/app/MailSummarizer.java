@@ -48,11 +48,23 @@ final class MailSummarizer {
 
     static String cleanBody(String body) {
         StringBuilder content = new StringBuilder();
-        for (String line : MailNotificationPreview.limitPrefix(body, MAX_BODY_CHARS).split("\\R")) {
-            String trimmed = line.trim();
+        boolean blankPending = false;
+        String[] lines = MailNotificationPreview.limitPrefix(body, MAX_BODY_CHARS).split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String trimmed = lines[i].trim();
             if (MailNotificationPreview.isQuotedHistory(trimmed)) break;
-            if (trimmed.isEmpty() || trimmed.startsWith(">") || BOILERPLATE.matcher(trimmed).matches()) continue;
-            if (content.length() > 0) content.append('\n');
+            if (trimmed.regionMatches(true, 0, "On ", 0, 3)
+                    && i + 1 < lines.length
+                    && MailNotificationPreview.isQuotedHistory(trimmed + " " + lines[i + 1].trim())) {
+                break;
+            }
+            if (trimmed.isEmpty()) {
+                if (content.length() > 0) blankPending = true;
+                continue;
+            }
+            if (trimmed.startsWith(">") || BOILERPLATE.matcher(trimmed).matches()) continue;
+            if (content.length() > 0) content.append(blankPending ? "\n\n" : "\n");
+            blankPending = false;
             content.append(trimmed);
         }
         return content.toString();

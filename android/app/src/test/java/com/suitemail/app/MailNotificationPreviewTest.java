@@ -54,6 +54,26 @@ public class MailNotificationPreviewTest {
     }
 
     @Test
+    public void preservesParagraphBreaksAndStripsWrappedQuoteAttribution() {
+        String body = "From: David Collins\n"
+            + "Hello Jason,\n\n"
+            + "Would you be open to a brief discussion this week or next?\n\n"
+            + "Just wanted to follow up. Want to hear more?\n\n"
+            + "On Mon, Nov 30, 2026 2:34:36 PM David Collins\n"
+            + "<dcollins@vortexcapcd.com> wrote:\n"
+            + "> Earlier message";
+
+        String cleaned = MailSummarizer.cleanBody(body);
+        assertEquals(
+            "From: David Collins\n"
+                + "Hello Jason,\n\n"
+                + "Would you be open to a brief discussion this week or next?\n\n"
+                + "Just wanted to follow up. Want to hear more?",
+            cleaned
+        );
+    }
+
+    @Test
     public void unescapesHtmlEntitiesInGmailSnippet() {
         assertEquals("Tom & Jerry's <update>", MailNotificationPreview.gmailSnippet("Tom &amp; Jerry&#39;s &lt;update&gt;"));
         assertEquals("Plain snippet", MailNotificationPreview.gmailSnippet("Plain snippet"));

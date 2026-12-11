@@ -82,6 +82,73 @@ describe("Android email summaries", () => {
       platform.mockRestore();
     }
   });
+
+  it("merges consecutive follow-ups from the same sender and strips Re: and wrapped quote headers", async () => {
+    const platform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    try {
+      vi.mocked(getMailboxAiBoolean).mockResolvedValue(true);
+      vi.mocked(platformInvoke).mockResolvedValue({
+        text: "David Collins followed up to ask if Jason wants to hear more.",
+        generated: true,
+      });
+      const followUpThread = [
+        {
+          subject: "Re: Jason, quick question on webAI",
+          from_name: "David Collins",
+          from_address: "dcollins@vortexcapcd.com",
+          body_text: [
+            "Hello Jason ,",
+            "",
+            "Just wanted to bring my previous email back to the top of your inbox. Would you be open to a brief discussion this week or next?",
+            "",
+            "On Fri, Nov 13, 2026 2:12:44 PM David Collins",
+            "<dcollins@vortexcapcd.com> wrote:",
+            "> Good day Jason,",
+          ].join("\n"),
+        },
+        {
+          subject: "Re: Jason, quick question on webAI",
+          from_name: "David Collins",
+          from_address: "dcollins@vortexcapcd.com",
+          body_text: [
+            "Hi Jason,",
+            "",
+            "Just wanted to follow up. Want to hear more?",
+            "",
+            "On Mon, Nov 30, 2026 2:34:36 PM David Collins",
+            "<dcollins@vortexcapcd.com> wrote:",
+            "> Hello Jason ,",
+          ].join("\n"),
+        },
+      ] as DbMessage[];
+
+      vi.mocked(getMessagesForThread).mockResolvedValue(followUpThread);
+      await summarizeInboxThread(
+        { accountId: "mailbox", id: "david-thread", subject: "Re: Jason, quick question on webAI", lastMessageAt: 2, messageCount: 2 },
+        new AbortController().signal,
+      );
+
+      expect(platformInvoke).toHaveBeenLastCalledWith("summarize_mail", {
+        subject: "Jason, quick question on webAI",
+        body: [
+          "Hello Jason ,\n\nJust wanted to bring my previous email back to the top of your inbox. Would you be open to a brief discussion this week or next?",
+          "Hi Jason,\n\nJust wanted to follow up. Want to hear more?",
+        ].join("\n\n"),
+        modelBody: [
+          "From: David Collins",
+          "Hello Jason ,",
+          "",
+          "Just wanted to bring my previous email back to the top of your inbox. Would you be open to a brief discussion this week or next?",
+          "",
+          "Just wanted to follow up. Want to hear more?",
+        ].join("\n"),
+        useModel: true,
+        preview: true,
+      });
+    } finally {
+      platform.mockRestore();
+    }
+  });
 });
 
 describe("classifyMessageBySmartLabel", () => {

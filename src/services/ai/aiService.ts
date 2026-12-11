@@ -70,7 +70,8 @@ function formatMessage(msg: DbMessage, body = (msg.body_text ?? msg.snippet ?? "
 function stripQuotedLines(text: string): string {
   const lines = text.split(/\r\n?|\n/);
   const authored: string[] = [];
-  for (const [index, line] of lines.entries()) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
     if (/^\s*>/.test(line)) continue;
     if (line.trim() === "--") break;
     if (/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line) ||
@@ -81,9 +82,15 @@ function stripQuotedLines(text: string): string {
         /^\s*(?:Sent|Date):/i.test(lines[index + 1] ?? "") &&
         lines.slice(index + 2, index + 6).some((header) => /^\s*Subject:/i.test(header))) break;
 
-    if (/^\s*On .+ wrote:\s*$/i.test(line)) {
-      const nextLine = lines.slice(index + 1).find((next) => next.trim());
+    const isSingleLineAttribution = /^\s*On .+ wrote:\s*$/i.test(line);
+    const isWrappedAttribution = !isSingleLineAttribution
+      && /^\s*On\s+\S/i.test(line)
+      && /\bwrote:\s*$/i.test(lines[index + 1] ?? "");
+    if (isSingleLineAttribution || isWrappedAttribution) {
+      const afterIndex = isWrappedAttribution ? index + 2 : index + 1;
+      const nextLine = lines.slice(afterIndex).find((next) => next.trim());
       if (nextLine && !/^\s*>/.test(nextLine)) break;
+      if (isWrappedAttribution) index++;
       continue;
     }
     authored.push(line);
@@ -118,28 +125,61 @@ function summaryMessageText(message: DbMessage): string {
   return stripQuotedLines(plainText || message.snippet || "");
 }
 
-const THREAD_SUMMARY_CACHE_TYPE = "summary_v3";
+const THREAD_SUMMARY_CACHE_TYPE = "summary_v4";
+
+function stripLeadingGreeting(text: string): string {
+  const lineGreeting = /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^\n]{0,60}[!,.:]?\s*(?:\r?\n)+/i;
+  const inlineGreeting = /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^.!?\n]{0,40}[,!]\s+/i;
+  const stripped = (lineGreeting.test(text)
+    ? text.replace(lineGreeting, "")
+    : text.replace(inlineGreeting, "")
+  ).trim();
+  return stripped || text;
+}
+
+interface SummaryTurn {
+  from: string | null;
+  senderKey: string;
+  body: string;
+}
 
 function summarizeAndroidMail(
   subject: string,
-  messages: ReturnType<typeof recentSummaryMessages>,
+  messages: SummaryTurn[],
   useModel: boolean,
   preview: boolean,
 ) {
   const authored = messages.filter(({ body }) => body);
   const body = authored.map((message) => message.body).join("\n\n");
+
+  const mergedTurns: SummaryTurn[] = [];
+  for (const message of authored) {
+    const previous = mergedTurns[mergedTurns.length - 1];
+    if (previous && message.senderKey && previous.senderKey === message.senderKey) {
+      previous.body = `${previous.body}\n\n${stripLeadingGreeting(message.body)}`;
+    } else {
+      mergedTurns.push({ ...message });
+    }
+  }
+
+  const distinctSenders = new Set(mergedTurns.map((turn) => turn.senderKey).filter(Boolean));
+  const summarySubject = distinctSenders.size === 1
+    ? subject.replace(/^(?:re:\s*)+/i, "").trim() || subject
+    : subject;
+
   const modelBody = useModel
-    ? authored.map(({ from, body }) => `From: ${from || "Unknown"}\n${body}`).join("\n\n")
+    ? mergedTurns.map(({ from, body }) => `From: ${from || "Unknown"}\n${body}`).join("\n\n")
     : undefined;
   return platformInvoke<{ text: string; generated: boolean }>("summarize_mail", {
-    subject, body, useModel, preview, ...(modelBody && { modelBody }),
+    subject: summarySubject, body, useModel, preview, ...(modelBody && { modelBody }),
   });
 }
 
-function recentSummaryMessages(messages: DbMessage[]) {
+function recentSummaryMessages(messages: DbMessage[]): SummaryTurn[] {
   const recent = messages.slice(-4);
   return recent.map((message, index) => ({
     from: message.from_name || message.from_address,
+    senderKey: (message.from_address || message.from_name || "").trim().toLowerCase(),
     body: summaryMessageText(message).slice(0, index === recent.length - 1 ? 3200 : 900),
   }));
 }
@@ -178,7 +218,7 @@ export async function summarizeThread(
   return summary;
 }
 
-const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v3";
+const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v4";
 let inboxSummaryQueue: Promise<void> = Promise.resolve();
 
 export async function summarizeInboxThread(
@@ -216,7 +256,10 @@ export async function summarizeInboxThread(
       }
       return summary.text || null;
     }
-    const content = JSON.stringify({ subject, messages: recent });
+    const content = JSON.stringify({
+      subject,
+      messages: recent.map(({ from, body }) => ({ from, body })),
+    });
     const summary = (await callAi(INBOX_SUMMARY_PROMPT, content)).replace(/\s+/g, " ").trim();
     if (summary) await setAiCache(accountId, id, cacheType, revision + summary);
     return summary || null;
