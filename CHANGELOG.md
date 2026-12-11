@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.27 (2026-12-11)
+
+* Automate iOS TestFlight uploads in the GitHub release workflow and declare exempt encryption export compliance in `Info.plist`.
+* Group Android and iOS mail notifications per inbox and clear active notifications when opening an email.
+* Improve AI summaries and calendar suggestions by deduplicating concurrent calendar requests, merging same-sender follow-ups, fixing quote stripping, and extracting HTML email text with Jsoup on Android.
+* Add an HTML source modal for emails, fix table wrapping and mailbox sync error prefixes, and keep single-pane layout on landscape phones.
+
 ## 0.1.26 (2026-12-09)
 
 * Execute notification actions (Mark as Read, Archive, Reply) natively in the background on Android and iOS across Gmail, IMAP/Proton Bridge, Microsoft Graph, and Exchange EWS, preventing delayed toast bursts on app open.
