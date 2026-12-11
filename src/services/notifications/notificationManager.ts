@@ -226,7 +226,8 @@ async function notifyPlatform(
 ): Promise<void> {
   const when = normalizeNotificationTimestamp(timestamp);
   const accountId = context?.accountId;
-  const group = accountId && !individual ? `mailbox:${accountId}` : undefined;
+  const mailboxGroup = accountId ? `mailbox:${accountId}` : undefined;
+  const desktopGroup = accountId && !individual ? mailboxGroup : undefined;
   const groupTitle = accountId
     ? useAccountStore.getState().accounts.find((account) => account.id === accountId)?.email
     : undefined;
@@ -249,7 +250,7 @@ async function notifyPlatform(
             body: formattedBody,
             ...(largeBody ? { largeBody } : {}),
             ...(when !== undefined ? { timestamp: when } : {}),
-            group,
+            group: mailboxGroup,
             groupTitle,
             extra: context ?? {},
             ...(smartReplies.length > 0 ? { smartReplies } : {}),
@@ -266,8 +267,8 @@ async function notifyPlatform(
           ...(largeBody ? { largeBody } : {}),
           ...(platform === "android" ? { smallIcon: "ic_launcher_foreground", isExactNotification: false } : {}),
           ...(platform === "ios" && context?.threadId && context.accountId ? { actionTypeId: IOS_MAIL_NOTIFICATION_CATEGORY } : {}),
-          ...(platform === "ios" && individual ? { threadIdentifier: `mail:${id}` } : {}),
-          group,
+          ...(platform === "ios" && mailboxGroup ? { threadIdentifier: mailboxGroup } : {}),
+          group: mailboxGroup,
           extra: context ?? {},
         },
       ] });
@@ -275,7 +276,7 @@ async function notifyPlatform(
       const desktop = typeof window !== "undefined" ? window.supermail : undefined;
       if (accountId && desktop?.isElectron && desktop.invoke && desktop.on
         && await desktop.invoke<boolean>("show_grouped_mail_notification", {
-          title, body, group, groupTitle, accountId, threadId: context?.threadId,
+          title, body, group: desktopGroup, groupTitle, accountId, threadId: context?.threadId,
         })) return;
 
       const options: NotificationOptions & { timestamp?: number } = when !== undefined

@@ -146,7 +146,7 @@ describe("Android new mail notifications", () => {
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       body: "Enabled mailbox",
-      group: undefined,
+      group: "mailbox:account-2",
     }));
   });
 
@@ -188,7 +188,7 @@ describe("Android new mail notifications", () => {
 
     expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       title: "Christian",
-      group: undefined,
+      group: "mailbox:account-1",
       body: "Quick question — Christian asks to meet on Tuesday.",
       largeBody: "Quick question\nChristian asks to meet on Tuesday.",
       timestamp: emailTime,
@@ -234,7 +234,7 @@ describe("Android new mail notifications", () => {
       title: "Carol",
       body: "Work mail",
       timestamp: 1704068400000,
-      group: undefined,
+      group: "mailbox:account-2",
       groupTitle: "work@example.com",
       extra: expect.objectContaining({ accountId: "account-2", threadId: "thread-1" }),
     }));
@@ -247,7 +247,8 @@ describe("Android new mail notifications", () => {
         title: "Alice",
         body: `Mail ${index}`,
         timestamp: 1704067200000 + index,
-        group: undefined,
+        group: "mailbox:account-1",
+        groupTitle: "personal@example.com",
         extra: expect.objectContaining({ accountId: "account-1", threadId: `personal-${index}` }),
       }));
     }
@@ -278,23 +279,22 @@ describe("Android new mail notifications", () => {
     }));
   });
 
-  it("schedules two iOS emails with separate grouping keys and thread actions", async () => {
+  it("schedules iOS emails grouped per inbox with thread actions", async () => {
     mocks.getPlatform.mockReturnValue("ios");
     const { queueNewEmailNotification } = await import("./notificationManager");
 
     queueNewEmailNotification("Alice", "First", "thread-1", "account-1");
     queueNewEmailNotification("Bob", "Second", "thread-2", "account-1");
+    queueNewEmailNotification("Carol", "Work", "thread-3", "account-2");
     await vi.advanceTimersByTimeAsync(2000);
 
     const notifications = mocks.schedule.mock.calls.map(([request]) => request.notifications[0]);
-    expect(notifications).toEqual([
-      expect.objectContaining({ title: "Alice", body: "First", group: undefined, actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-1" }) }),
-      expect.objectContaining({ title: "Bob", body: "Second", group: undefined, actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-2" }) }),
-    ]);
-    expect(notifications.map(({ threadIdentifier }) => threadIdentifier)).toEqual(
-      notifications.map(({ id }) => `mail:${id}`),
-    );
-    expect(new Set(notifications.map(({ threadIdentifier }) => threadIdentifier)).size).toBe(2);
+    expect(notifications).toHaveLength(3);
+    expect(notifications).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: "Alice", body: "First", group: "mailbox:account-1", threadIdentifier: "mailbox:account-1", actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-1" }) }),
+      expect.objectContaining({ title: "Bob", body: "Second", group: "mailbox:account-1", threadIdentifier: "mailbox:account-1", actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-2" }) }),
+      expect.objectContaining({ title: "Carol", body: "Work", group: "mailbox:account-2", threadIdentifier: "mailbox:account-2", actionTypeId: expect.any(String), extra: expect.objectContaining({ threadId: "thread-3" }) }),
+    ]));
   });
 
   it("keeps the email timestamp when desktop native delivery is unavailable", async () => {

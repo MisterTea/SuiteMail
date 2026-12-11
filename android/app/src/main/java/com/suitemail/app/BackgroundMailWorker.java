@@ -316,7 +316,7 @@ public class BackgroundMailWorker extends Worker {
                 if(!item.fromAddress.isEmpty())extra.put("fromAddress",item.fromAddress);
                 extra.put("subject",item.subject);
                 int notifId=Math.abs((accountId+":"+item.messageId).hashCode()&0x1fffffff);
-                MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,null,null,extra,null);
+                MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,"mailbox:"+accountId,accountEmail,extra,null);
             }
         }else{
             long newest=-1L;

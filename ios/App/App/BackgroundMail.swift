@@ -543,7 +543,7 @@ final class BackgroundMail {
                 content.title = name.isEmpty ? (address.isEmpty ? "New mail" : address) : name
                 content.subtitle = subject.isEmpty ? "(No subject)" : subject
                 content.body = content.subtitle
-                content.threadIdentifier = identifier
+                content.threadIdentifier = "mailbox:\(id)"
                 content.categoryIdentifier = NotificationActionRules.categoryIdentifier
                 var extra: [String: String] = [
                     "accountId": id,
@@ -826,7 +826,7 @@ final class BackgroundMail {
             content.subtitle = item.subject
             content.body = item.snippet.isEmpty ? item.subject : item.snippet
             content.sound = .default
-            content.threadIdentifier = identifier
+            content.threadIdentifier = "mailbox:\(accountId)"
             content.categoryIdentifier = NotificationActionRules.categoryIdentifier
             let extra: [String: String] = [
                 "accountId": accountId,
