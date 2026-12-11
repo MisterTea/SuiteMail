@@ -65,7 +65,7 @@ export function EditorToolbar({
       title={title}
       aria-label={ariaLabel ?? title}
       aria-pressed={isActive}
-      className={`${androidMobile ? "h-12 min-w-12" : "h-10 min-w-10 sm:h-7 sm:min-w-7"} px-2 sm:px-1.5 flex items-center justify-center rounded-lg sm:rounded-md text-xs shrink-0 transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer select-none ${
+      className={`${androidMobile ? "h-9 min-w-11" : "h-8 min-w-8 sm:h-7 sm:min-w-7"} px-2 sm:px-1.5 flex items-center justify-center rounded-lg sm:rounded-md text-xs shrink-0 transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer select-none ${
         isActive
           ? "bg-accent/15 text-accent font-semibold shadow-2xs ring-1 ring-accent/30 dark:bg-accent/25 dark:text-accent-light"
           : "text-text-secondary hover:text-text-primary hover:bg-bg-hover/80 active:bg-bg-hover"
@@ -87,7 +87,7 @@ export function EditorToolbar({
       title={title}
       aria-label={title}
       aria-pressed={isActive}
-      className={`${androidMobile ? "h-12 min-w-12" : "h-10 min-w-10 sm:h-7 sm:min-w-7"} px-2 sm:px-1.5 flex items-center justify-center rounded-lg sm:rounded-md text-[11px] font-bold tracking-tight shrink-0 transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer select-none ${
+      className={`${androidMobile ? "h-9 min-w-11" : "h-8 min-w-8 sm:h-7 sm:min-w-7"} px-2 sm:px-1.5 flex items-center justify-center rounded-lg sm:rounded-md text-[11px] font-bold tracking-tight shrink-0 transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer select-none ${
         isActive
           ? "bg-accent/15 text-accent shadow-2xs ring-1 ring-accent/30 dark:bg-accent/25 dark:text-accent-light"
           : "text-text-secondary hover:text-text-primary hover:bg-bg-hover/80 active:bg-bg-hover"
@@ -101,7 +101,7 @@ export function EditorToolbar({
 
   return (
     <div className="relative shrink-0 border-b border-border-secondary/60 bg-bg-secondary/40 backdrop-blur-xs">
-      <div role="toolbar" aria-label="Message formatting" className={androidMobile ? "flex flex-wrap items-center gap-1 px-3 py-1.5" : "flex items-center gap-1 sm:gap-0.5 px-3 py-1.5 overflow-x-auto scrollbar-none flex-nowrap sm:flex-wrap overscroll-x-contain touch-pan-x scroll-smooth"}>
+      <div role="toolbar" aria-label="Message formatting" className={androidMobile ? "flex flex-wrap items-center gap-0.5 px-2.5 py-1" : "flex items-center gap-1 sm:gap-0.5 px-2.5 py-1 sm:px-3 sm:py-1.5 overflow-x-auto scrollbar-none flex-nowrap sm:flex-wrap overscroll-x-contain touch-pan-x scroll-smooth"}>
       <div className={androidMobile ? "flex w-full items-center gap-1 overflow-x-auto scrollbar-none overscroll-x-contain touch-pan-x" : "contents"}>
       {/* Inline styles */}
       {toolbarBtn(<Bold size={14} />, editor.isActive("bold"), () => editor.chain().focus().toggleBold().run(), "Bold (Ctrl+B)")}
@@ -159,7 +159,7 @@ export function EditorToolbar({
           type="button"
           onClick={() => setShowAvailabilityModal(true)}
           title="Share Availability (Calendar Slots)"
-          className={`${androidMobile ? "h-12" : "h-10 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
+          className={`${androidMobile ? "h-9" : "h-8 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
         >
           <Calendar size={14} className="text-text-tertiary sm:w-3.5 sm:h-3.5" />
           <span>Slots</span>
@@ -173,7 +173,7 @@ export function EditorToolbar({
             aria-label="Suggest meeting times"
             aria-haspopup="dialog"
             aria-expanded={meetingTimesOpen}
-            className={`${androidMobile ? "h-12" : "h-10 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
+            className={`${androidMobile ? "h-9" : "h-8 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md hover:bg-bg-hover/80 active:bg-bg-hover text-text-secondary hover:text-text-primary transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0`}
           >
             <CalendarPlus size={14} className="text-text-tertiary sm:w-3.5 sm:h-3.5" />
             <span>Meeting times</span>
@@ -185,7 +185,7 @@ export function EditorToolbar({
             type="button"
             onClick={onToggleAiAssist}
             title="AI Assist"
-            className={`${androidMobile ? "h-12" : "h-10 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0 ${
+            className={`${androidMobile ? "h-9" : "h-8 sm:h-7"} px-3 sm:px-2 text-xs font-medium rounded-lg sm:rounded-md transition-all duration-150 flex items-center gap-1.5 active:scale-90 touch-manipulation cursor-pointer shrink-0 ${
               aiAssistOpen
                 ? "bg-accent/15 text-accent shadow-2xs ring-1 ring-accent/30 dark:bg-accent/25 dark:text-accent-light"
                 : "text-text-secondary hover:text-accent hover:bg-accent/10 active:bg-accent/15"

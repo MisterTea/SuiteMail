@@ -139,7 +139,7 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
       <button
         onClick={handleToggle}
         aria-expanded={expanded}
-        className="w-full text-left px-3.5 sm:px-5 py-3 sm:py-3.5 min-h-[52px] hover:bg-bg-hover/50 active:bg-bg-hover/70 transition-colors cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="w-full text-left px-3 sm:px-5 py-2 sm:py-3.5 min-h-[44px] sm:min-h-[52px] hover:bg-bg-hover/50 active:bg-bg-hover/70 transition-colors cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
@@ -200,7 +200,7 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
 
       {/* Body — shown when expanded and image setting resolved */}
       {expanded && (
-        <div data-message-body className="min-w-0 px-3.5 sm:px-5 pb-4 sm:pb-5 pt-2 border-t border-border-secondary/40">
+        <div data-message-body className="min-w-0 px-3 sm:px-5 pb-3 sm:pb-5 pt-1.5 sm:pt-2 border-t border-border-secondary/40">
           {!authBannerDismissed && (
             <AuthWarningBanner
               authResults={message.auth_results}

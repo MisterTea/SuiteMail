@@ -204,7 +204,7 @@ export function AddressInput({
       onClick={() => inputRef.current?.focus()}
       className={`flex gap-2 group min-w-0 cursor-text ${singleLine ? "items-center" : "items-start"}`}
     >
-      <div className={`flex items-center gap-1 w-12 shrink-0 select-none ${singleLine ? "" : "pt-1.5"}`}>
+      <div className={`flex items-center gap-1 w-12 shrink-0 select-none ${singleLine ? "" : "pt-1"}`}>
         <span className="text-xs font-medium text-text-tertiary transition-colors group-focus-within:text-accent">
           {label}
         </span>
@@ -217,17 +217,17 @@ export function AddressInput({
           </span>
         )}
       </div>
-      <div className="relative flex min-w-0 flex-1 flex-wrap items-center gap-1.5 min-h-[36px] sm:min-h-[32px]">
+      <div className="relative flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:gap-1.5 min-h-[28px] sm:min-h-[32px]">
         {addresses.map((addr) => {
           const parsed = parseEmail(addr);
           const colorClass = getAvatarColor(addr);
           return (
             <span
               key={addr}
-              className="inline-flex items-center gap-1.5 bg-bg-secondary hover:bg-bg-tertiary text-text-primary text-xs pl-1.5 pr-1 py-1 sm:py-0.5 min-h-[32px] sm:min-h-[26px] rounded-full border border-border-primary/80 hover:border-accent/40 shadow-2xs transition-all duration-150 group/chip max-w-[min(100%,280px)] select-none active:scale-[0.98]"
+              className="inline-flex items-center gap-1 sm:gap-1.5 bg-bg-secondary hover:bg-bg-tertiary text-text-primary text-xs pl-1 pr-0.5 sm:pl-1.5 sm:pr-1 py-0.5 min-h-[26px] rounded-full border border-border-primary/80 hover:border-accent/40 shadow-2xs transition-all duration-150 group/chip max-w-[min(100%,280px)] select-none active:scale-[0.98]"
             >
               <span
-                className={`w-5 h-5 sm:w-4 sm:h-4 rounded-full ${colorClass} text-[10px] sm:text-[9px] font-semibold flex items-center justify-center shrink-0 uppercase border`}
+                className={`w-4 h-4 rounded-full ${colorClass} text-[9px] font-semibold flex items-center justify-center shrink-0 uppercase border`}
                 aria-hidden="true"
               >
                 {parsed.initial}
@@ -242,7 +242,7 @@ export function AddressInput({
                   e.stopPropagation();
                   onChange(addresses.filter((a) => a !== addr));
                 }}
-                className={`${androidMobile ? "min-w-[32px] min-h-[32px]" : "min-w-[28px] min-h-[28px]"} ${androidMobile ? "" : "sm:min-w-[20px] sm:min-h-[20px]"} rounded-full flex items-center justify-center text-text-tertiary hover:text-danger hover:bg-danger/15 active:bg-danger/25 active:scale-90 transition-all shrink-0 cursor-pointer touch-manipulation`}
+                className={`${androidMobile ? "min-w-[24px] min-h-[24px]" : "min-w-[24px] min-h-[24px] sm:min-w-[20px] sm:min-h-[20px]"} rounded-full flex items-center justify-center text-text-tertiary hover:text-danger hover:bg-danger/15 active:bg-danger/25 active:scale-90 transition-all shrink-0 cursor-pointer touch-manipulation`}
                 title={`Remove ${addr}`}
                 aria-label={`Remove ${addr}`}
               >
@@ -277,7 +277,7 @@ export function AddressInput({
           aria-expanded={showSuggestions}
           aria-controls={showSuggestions ? listId : undefined}
           aria-activedescendant={selectedIdx >= 0 ? `${listId}-option-${selectedIdx}` : undefined}
-          className={`flex-1 min-w-[min(80px,100%)] bg-transparent text-base sm:text-sm ${addresses.length > 0 ? "min-h-[32px]" : "min-h-[40px]"} sm:min-h-[28px] text-text-primary outline-none placeholder:text-text-tertiary/70 py-0.5`}
+          className={`flex-1 min-w-[min(80px,100%)] bg-transparent text-base sm:text-sm ${addresses.length > 0 ? "min-h-[26px]" : "min-h-[30px]"} sm:min-h-[28px] text-text-primary outline-none placeholder:text-text-tertiary/70 py-0 sm:py-0.5`}
         />
 
         {error && <span role="alert" className="w-full text-xs text-danger">{error}</span>}

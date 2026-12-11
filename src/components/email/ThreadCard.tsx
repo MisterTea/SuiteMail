@@ -257,7 +257,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         className={`w-full text-left select-none [-webkit-touch-callout:none] group hover-lift press-scale border-l-2 transition-colors ${
           isMultiSelected || !thread.isRead || thread.isPinned ? "border-l-accent" : "border-l-transparent"
         } ${
-          emailDensity === "compact" ? "px-3 py-1.5" : emailDensity === "spacious" ? "px-4 py-4" : "px-3.5 sm:px-4 py-3.5 sm:py-3"
+          emailDensity === "compact" ? "px-3 py-1.5" : emailDensity === "spacious" ? "px-4 py-3 sm:py-4" : "px-3 sm:px-4 py-2 sm:py-3"
         } ${
           isDragging
             ? "opacity-50"

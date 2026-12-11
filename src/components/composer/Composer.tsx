@@ -228,7 +228,7 @@ export function Composer() {
         "aria-label": "Message body",
         "aria-multiline": "true",
         class:
-          `prose prose-sm max-w-none px-4 py-3 ${androidMobile ? "min-h-[160px] pb-8" : "min-h-[220px] pb-32 sm:pb-8"} focus:outline-none text-text-primary text-base sm:text-sm leading-relaxed`,
+          `prose prose-sm max-w-none px-3 py-2 sm:px-4 sm:py-3 ${androidMobile ? "min-h-[160px] pb-6" : "min-h-[220px] pb-32 sm:pb-8"} focus:outline-none text-text-primary text-base sm:text-sm leading-relaxed`,
       },
       handleKeyDown: (_view, event) => {
         const suggestions = snippetSuggestionsRef.current;
@@ -751,8 +751,7 @@ export function Composer() {
       disabled={to.length === 0 || closing}
       aria-label="Send"
       title="Send"
-      style={androidMobile ? { minHeight: 48 } : undefined}
-      className={`min-h-[48px] sm:min-h-0 flex items-center justify-center gap-2 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation ${
+      className={`min-h-[40px] sm:min-h-0 flex items-center justify-center gap-2 text-sm sm:text-xs font-semibold text-white bg-accent hover:bg-accent-hover active:brightness-95 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 touch-manipulation ${
         androidMobile ? "ml-auto shrink-0 rounded-xl px-3" : "px-5 py-2 sm:px-3.5 sm:py-1.5"
       }`}
     >
@@ -773,6 +772,7 @@ export function Composer() {
       {/* Composer window */}
       <div
         role="dialog"
+        data-composer-dialog
         aria-modal="true"
         aria-label={displayMode === "new" ? "New message" : displayMode === "replyAll" ? "Reply all" : displayMode === "forward" ? "Forward email" : "Reply"}
         style={androidMobile ? { height: "100%", maxHeight: "100%", paddingTop: "var(--safe-area-inset-top, env(safe-area-inset-top, 0px))" } : undefined}
@@ -797,8 +797,8 @@ export function Composer() {
         )}
 
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md">
-          <div className="flex items-center gap-2">
+        <div data-composer-header className="shrink-0 flex items-center justify-between px-3 py-1.5 sm:px-4 sm:py-3 border-b border-border-primary/60 bg-bg-secondary/70 dark:bg-bg-secondary/80 backdrop-blur-md">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0">
             {displayMode === "replyAll" ? (
               <div className="flex items-center gap-2">
                 <span className="flex items-center gap-1.5 text-sm font-semibold text-text-primary">
@@ -858,8 +858,13 @@ export function Composer() {
                 </span>
               </div>
             )}
+            {androidMobile && (
+              <div role="status" aria-live="polite" className="text-[11px] leading-tight text-text-secondary truncate">
+                {saveError || (isSaving || closing ? "Saving…" : lastSavedAt ? "Saved to Drafts" : "Unsaved changes")}
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() => setViewMode(isFullpage ? "modal" : "fullpage")}
               className="hidden sm:flex text-text-tertiary hover:text-text-primary p-1.5 items-center justify-center rounded-md hover:bg-bg-hover/80 transition-all duration-150 active:scale-95 cursor-pointer"
@@ -876,7 +881,7 @@ export function Composer() {
             </button>
             <button
               onClick={() => void handleSaveClose()}
-              className="text-text-tertiary hover:text-danger hover:bg-danger/10 min-h-[48px] min-w-[48px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1.5 flex items-center justify-center rounded-full sm:rounded-md transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer"
+              className="text-text-tertiary hover:text-danger hover:bg-danger/10 min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 px-2 py-1 sm:p-1.5 flex items-center justify-center rounded-full sm:rounded-md transition-all duration-150 active:scale-90 touch-manipulation cursor-pointer"
               data-testid="composer-save-close"
               disabled={closing || discarding}
               title="Save & close"
@@ -887,11 +892,10 @@ export function Composer() {
           </div>
         </div>
 
-        {androidMobile && <div role="status" aria-live="polite" className="shrink-0 px-4 py-1 text-xs text-text-secondary">{saveError || (isSaving || closing ? "Saving…" : lastSavedAt ? "Saved to Drafts" : "Unsaved changes")}</div>}
         {/* Phone-width windows scroll the whole body like the native phone layout; otherwise long recipient lists squeeze the editor to nothing. */}
         <div className={androidMobile ? "min-h-0 flex-1 flex flex-col [&>*]:shrink-0 overflow-y-auto overscroll-contain" : "contents max-sm:flex max-sm:min-h-0 max-sm:flex-1 max-sm:flex-col max-sm:[&>*]:shrink-0 max-sm:overflow-y-auto max-sm:overscroll-contain"}>
         {/* Address fields */}
-        <div className="px-4 py-2 border-b border-border-secondary/60 bg-bg-primary/50 transition-all">
+        <div data-composer-addresses className="px-3 py-1 sm:px-4 sm:py-2 border-b border-border-secondary/60 bg-bg-primary/50 transition-all">
           <FromSelector
             aliases={aliases}
             selectedEmail={fromEmail ?? activeAccount?.email ?? ""}
@@ -900,23 +904,23 @@ export function Composer() {
 
           {/* Compact recipient summary row when collapsed on mobile */}
           {!isRecipientsExpanded && (to.length + cc.length + bcc.length > 1) ? (
-            <div className="flex items-center justify-between gap-2 py-1 min-h-[40px]">
+            <div className="flex items-center justify-between gap-2 py-0.5 min-h-[32px]">
               <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto scrollbar-none py-0.5">
                 <span className="text-xs font-semibold text-text-tertiary w-8 shrink-0 select-none">To</span>
                 {to[0] && (
-                  <span className="inline-flex items-center gap-1.5 bg-bg-secondary text-text-primary text-xs pl-1.5 pr-2.5 py-1 rounded-full border border-border-primary shrink-0 max-w-[200px]">
+                  <span className="inline-flex items-center gap-1.5 bg-bg-secondary text-text-primary text-xs pl-1.5 pr-2.5 py-0.5 rounded-full border border-border-primary shrink-0 max-w-[200px]">
                     <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
                     <span className="truncate">{to[0]}</span>
                   </span>
                 )}
                 {to.length > 1 && (
-                  <span className="text-[11px] font-medium text-text-secondary px-2 py-1 rounded-full bg-bg-secondary border border-border-secondary shrink-0">
+                  <span className="text-[11px] font-medium text-text-secondary px-2 py-0.5 rounded-full bg-bg-secondary border border-border-secondary shrink-0">
                     +{to.length - 1} more
                   </span>
                 )}
                 {bcc.length > 0 && <span className="text-xs shrink-0">Bcc: {bcc.length}</span>}
                 {cc.length > 0 && (
-                  <span className="text-[11px] font-medium text-accent px-2 py-1 rounded-full bg-accent/10 border border-accent/20 shrink-0 flex items-center gap-1">
+                  <span className="text-[11px] font-medium text-accent px-2 py-0.5 rounded-full bg-accent/10 border border-accent/20 shrink-0 flex items-center gap-1">
                     <span>Cc:</span>
                     <span className="truncate max-w-[120px]">{cc[0]}</span>
                     {cc.length > 1 ? ` (+${cc.length - 1})` : ""}
@@ -926,7 +930,7 @@ export function Composer() {
               <button
                 type="button"
                 onClick={() => setIsRecipientsExpanded(true)}
-                className="text-xs text-accent font-semibold px-2.5 py-1 rounded-lg bg-accent/10 hover:bg-accent/20 active:scale-95 shrink-0 transition-all cursor-pointer min-h-[36px] flex items-center gap-1 touch-manipulation"
+                className="text-xs text-accent font-semibold px-2 py-0.5 rounded-lg bg-accent/10 hover:bg-accent/20 active:scale-95 shrink-0 transition-all cursor-pointer min-h-[30px] flex items-center gap-1 touch-manipulation"
                 title="Expand full recipient list"
               >
                 <span>Edit</span>
@@ -934,7 +938,7 @@ export function Composer() {
               </button>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-1 sm:space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
                   <AddressInput
@@ -945,12 +949,12 @@ export function Composer() {
                     autoFocus={!isIOS() && (mode === "forward" || (mode === "new" && to.length === 0))}
                   />
                 </div>
-                <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                <div className="flex items-center gap-1 shrink-0">
                   {!showCcBcc && cc.length === 0 && bcc.length === 0 && (
                     <button
                       type="button"
                       onClick={() => setShowCcBcc(true)}
-                      className="text-xs text-accent hover:text-accent-hover font-medium px-2 py-1.5 rounded-md hover:bg-accent/10 transition-colors cursor-pointer min-h-[36px] sm:min-h-0 flex items-center touch-manipulation"
+                      className="text-xs text-accent hover:text-accent-hover font-medium px-2 py-1 rounded-md hover:bg-accent/10 transition-colors cursor-pointer min-h-[30px] sm:min-h-0 flex items-center touch-manipulation"
                     >
                       Cc / Bcc
                     </button>
@@ -959,7 +963,7 @@ export function Composer() {
                     <button
                       type="button"
                       onClick={() => setIsRecipientsExpanded(false)}
-                      className="text-xs text-text-tertiary hover:text-text-primary px-2 py-1.5 rounded-md hover:bg-bg-hover transition-colors cursor-pointer min-h-[36px] sm:min-h-0 flex items-center gap-0.5 touch-manipulation"
+                      className="text-xs text-text-tertiary hover:text-text-primary px-1.5 py-1 rounded-md hover:bg-bg-hover transition-colors cursor-pointer min-h-[30px] sm:min-h-0 flex items-center gap-0.5 touch-manipulation"
                       title="Collapse to compact view"
                       aria-label="Collapse recipient list"
                     >
@@ -970,7 +974,7 @@ export function Composer() {
                 </div>
               </div>
               {(showCcBcc || cc.length > 0 || bcc.length > 0) && (
-                <div className="pt-2 border-t border-border-secondary/60 bg-bg-secondary/35 -mx-4 px-4 py-2 space-y-2">
+                <div className="pt-1 border-t border-border-secondary/60 bg-bg-secondary/35 -mx-3 px-3 py-1 sm:-mx-4 sm:px-4 sm:pt-2 sm:py-2 space-y-1 sm:space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
                       <AddressInput label="Cc" addresses={cc} onChange={setCc} accountId={activeAccountId ?? null} />
@@ -979,7 +983,7 @@ export function Composer() {
                       <button
                         type="button"
                         onClick={() => setShowCcBcc(false)}
-                        className="text-[11px] text-text-tertiary hover:text-text-primary px-1.5 py-1 rounded hover:bg-bg-hover transition-colors shrink-0 cursor-pointer min-h-[36px] sm:min-h-0 flex items-center touch-manipulation"
+                        className="text-[11px] text-text-tertiary hover:text-text-primary px-1.5 py-0.5 rounded hover:bg-bg-hover transition-colors shrink-0 cursor-pointer min-h-[30px] sm:min-h-0 flex items-center touch-manipulation"
                         title="Hide Cc and Bcc"
                       >
                         Hide
@@ -994,7 +998,7 @@ export function Composer() {
         </div>
 
         {/* Subject */}
-        <div className="px-4 py-2 border-b border-border-secondary/60 bg-bg-primary/30">
+        <div className="px-3 py-1 sm:px-4 sm:py-2 border-b border-border-secondary/60 bg-bg-primary/30">
           <div className="flex items-center gap-2 group">
             <span className="text-xs font-medium text-text-tertiary w-12 shrink-0 select-none transition-colors group-focus-within:text-accent">
               Subject
@@ -1087,7 +1091,7 @@ export function Composer() {
                   <button
                     type="button"
                     onClick={() => setShowQuote(true)}
-                    className="flex-1 min-h-[48px] sm:min-h-[36px] px-4 py-2 flex items-center gap-2 hover:text-text-secondary active:bg-bg-secondary/60 transition-colors text-left group cursor-pointer touch-manipulation"
+                    className="flex-1 min-h-[38px] sm:min-h-[36px] px-3 sm:px-4 py-1.5 sm:py-2 flex items-center gap-2 hover:text-text-secondary active:bg-bg-secondary/60 transition-colors text-left group cursor-pointer touch-manipulation"
                     title={mode === "forward" ? "Show forwarded email details" : "Show quoted text"}
                     aria-expanded={false}
                   >
@@ -1102,7 +1106,7 @@ export function Composer() {
                   <button
                     type="button"
                     onClick={() => setQuotedHtml(null)}
-                    className="min-h-[48px] sm:min-h-[36px] px-4 text-[11px] sm:text-xs text-text-tertiary hover:text-danger active:bg-red-500/10 transition-colors cursor-pointer touch-manipulation flex items-center justify-center shrink-0"
+                    className="min-h-[38px] sm:min-h-[36px] px-3 sm:px-4 text-[11px] sm:text-xs text-text-tertiary hover:text-danger active:bg-red-500/10 transition-colors cursor-pointer touch-manipulation flex items-center justify-center shrink-0"
                     title="Remove quoted text"
                   >
                     Remove quote
@@ -1175,12 +1179,12 @@ export function Composer() {
             />
           </div>
         )}
-        {androidMobile ? <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-1 border-t border-border-secondary">
+        {androidMobile ? <div data-composer-accessories className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-0.5 border-t border-border-secondary">
           <SignatureSelector />
           <TemplatePicker editor={editor} />
           <button
             type="button"
-            className="min-h-[40px] px-2 text-sm text-accent inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="min-h-[38px] px-2 text-sm text-accent inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
             disabled={!to.length}
             aria-label="Send later"
             title="Send later"
@@ -1191,7 +1195,7 @@ export function Composer() {
           </button>
           <button
             type="button"
-            className="min-h-[40px] px-2 text-danger inline-flex items-center justify-center rounded-lg hover:bg-danger/10 active:bg-danger/15 transition-colors touch-manipulation"
+            className="min-h-[38px] px-2 text-danger inline-flex items-center justify-center rounded-lg hover:bg-danger/10 active:bg-danger/15 transition-colors touch-manipulation"
             onClick={() => setConfirmDiscard(true)}
             aria-label="Discard draft"
             title="Discard draft"

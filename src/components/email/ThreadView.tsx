@@ -487,7 +487,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
         />
 
         {/* Thread subject */}
-        <div className="px-3.5 sm:px-6 py-2.5 sm:py-3.5 @md:px-8 border-b border-border-primary/60 bg-bg-primary/40 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
+        <div className="px-3 sm:px-6 py-1.5 sm:py-3.5 @md:px-8 border-b border-border-primary/60 bg-bg-primary/40 backdrop-blur-xs flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex-1">
             <h1
               data-native-context-menu={Capacitor.getPlatform() === "android" ? true : undefined}
@@ -512,7 +512,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
         </div>
 
         {/* Messages */}
-        <div data-thread-messages className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-6 pt-2.5 sm:pt-4 pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+6rem)] md:pb-6 @md:px-8 space-y-3.5">
+        <div data-thread-messages className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-6 pt-1.5 sm:pt-4 pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+6rem)] md:pb-6 @md:px-8 space-y-2 sm:space-y-3.5">
           {activeAccountId && (
             <ThreadSummary threadId={thread.id} accountId={activeAccountId} messages={messages} />
           )}

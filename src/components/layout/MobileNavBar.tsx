@@ -41,12 +41,12 @@ export function MobileNavBar() {
     ];
     return <>
       {floatingFeedback}
-      <nav data-mobile-nav aria-label="Mobile navigation" className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t border-border-primary bg-bg-primary px-2 pt-1">
+      <nav data-mobile-nav aria-label="Mobile navigation" className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t border-border-primary bg-bg-primary px-2 pt-0.5">
         {destinations.map(({label,id,icon:Icon}) => <button key={id} data-testid={id === "folders" ? "mobile-nav-menu" : undefined}
           aria-label={id === "folders" ? "Open folders menu" : label} aria-current={activeLabel === id ? "page" : undefined}
           onClick={()=>{if(id === "folders") toggleMobileSidebar(); else {setMobileSidebarOpen(false);navigateToLabel(id);}}}
-          className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium ${activeLabel === id ? "text-accent bg-accent/10" : "text-text-secondary"}`}>
-          <Icon size={24} /><span>{label}</span>
+          className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium ${activeLabel === id ? "text-accent bg-accent/10" : "text-text-secondary"}`}>
+          <Icon size={20} /><span>{label}</span>
         </button>)}
       </nav>
       {showFloatingCompose && <button data-mobile-nav data-android-compose title="Compose Email" aria-label="Compose email" onClick={()=>{setMobileSidebarOpen(false);openComposer({mode:"new"});}}
@@ -61,7 +61,7 @@ export function MobileNavBar() {
     {floatingFeedback}
     <nav
       aria-label="Mobile navigation"
-      className={`md:hidden fixed bottom-0 left-0 right-0 z-30 grid items-center pt-1.5 pb-[max(0.375rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] border-t border-border-primary bg-bg-primary/95 backdrop-blur-md glass-panel shadow-lg select-none ${showCompose ? "grid-cols-6" : "grid-cols-5"}`}
+      className={`md:hidden fixed bottom-0 left-0 right-0 z-30 grid items-center pt-1 pb-[max(0.25rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] border-t border-border-primary bg-bg-primary/95 backdrop-blur-md glass-panel shadow-lg select-none ${showCompose ? "grid-cols-6" : "grid-cols-5"}`}
     >
       {/* Menu / Folders Drawer Trigger */}
       <button

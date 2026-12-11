@@ -736,7 +736,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       }
     >
       {/* Search + Mobile Menu Trigger */}
-      <div className="px-3 py-2 border-b border-border-secondary flex items-center gap-2 bg-bg-secondary/30">
+      <div className="px-2.5 py-1 sm:px-3 sm:py-2 border-b border-border-secondary flex items-center gap-2 bg-bg-secondary/30">
         <button
           onClick={() => useUIStore.getState().toggleMobileSidebar()}
           data-testid="mobile-menu-button"
@@ -752,7 +752,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       </div>
 
       {/* Header */}
-      <div className={`px-4 py-2.5 border-b border-border-primary/80 bg-bg-secondary/40 backdrop-blur-xs items-center justify-between gap-3 ${searchQuery.trim().length > 0 ? "hidden sm:flex" : "flex"}`}>
+      <div className={`px-3 py-1.5 sm:px-4 sm:py-2.5 border-b border-border-primary/80 bg-bg-secondary/40 backdrop-blur-xs items-center justify-between gap-3 ${searchQuery.trim().length > 0 ? "hidden sm:flex" : "flex"}`}>
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-text-primary capitalize flex items-center gap-1.5">
             {isSmartFolder && <FolderSearch size={14} className="text-accent shrink-0" />}

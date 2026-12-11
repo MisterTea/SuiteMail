@@ -413,19 +413,19 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const isAvailable = (id: MessageActionId) => actions[id].available !== false && !!actions[id].run;
   const topActions = androidMobile ? messageActionLayout.topBar.filter(isAvailable) : [];
   const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "metadata", "htmlSource"] as const).filter(isAvailable);
-  const phoneActionClass = "flex min-h-16 min-w-0! flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10 disabled:opacity-50";
+  const phoneActionClass = "flex min-h-12 min-w-0! flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10 disabled:opacity-50";
 
   return (
     <>
       {androidMobile && (
         <div
           data-testid="android-message-actions"
-          className="grid shrink-0 border-b border-border-primary bg-bg-primary px-1 py-1"
+          className="grid shrink-0 border-b border-border-primary bg-bg-primary px-1 py-0.5"
           style={{ gridTemplateColumns: `repeat(${topActions.length + 2}, minmax(0, 1fr))` }}
         >
           <button type="button" title="Back to list" aria-label="Back to list"
             onClick={() => navigateToLabel(activeLabel)} className={phoneActionClass}>
-            <ArrowLeft size={22} aria-hidden="true" />
+            <ArrowLeft size={19} aria-hidden="true" />
             <span>Back</span>
           </button>
           {topActions.map((id) => {
@@ -434,14 +434,14 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
             return (
               <button key={id} type="button" title={title} aria-label={label} aria-pressed={pressed}
                 disabled={disabled} onClick={run} className={phoneActionClass}>
-                <Icon size={22} className={pressed ? "fill-amber-400 text-amber-500" : ""} aria-hidden="true" />
+                <Icon size={19} className={pressed ? "fill-amber-400 text-amber-500" : ""} aria-hidden="true" />
                 <span className="max-w-full truncate px-0.5">{label}</span>
               </button>
             );
           })}
           <button type="button" title="More message actions" aria-label="More message actions"
             aria-expanded={showMore} aria-haspopup="dialog" onClick={() => setShowMore(true)} className={phoneActionClass}>
-              <MoreHorizontal size={22} aria-hidden="true" />
+              <MoreHorizontal size={19} aria-hidden="true" />
               <span>More</span>
           </button>
         </div>

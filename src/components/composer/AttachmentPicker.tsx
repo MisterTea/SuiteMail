@@ -41,7 +41,7 @@ export function AttachmentPicker({ leading }: { leading?: ReactNode } = {}) {
   };
 
   return (
-    <div className="px-4">
+    <div className="px-3 sm:px-4">
       <input
         ref={inputRef}
         type="file"
@@ -52,7 +52,7 @@ export function AttachmentPicker({ leading }: { leading?: ReactNode } = {}) {
         }}
       />
 
-      <div className="flex items-center gap-2 flex-wrap py-1.5">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap py-1 sm:py-1.5">
         {leading}
         <button
           type="button"

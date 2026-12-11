@@ -26,7 +26,7 @@ export function FromSelector({ aliases, selectedEmail, onChange }: FromSelectorP
           const alias = aliases.find((a) => a.email === e.target.value);
           if (alias) onChange(alias);
         }}
-        className="flex-1 min-w-0 max-w-full truncate bg-transparent text-base sm:text-sm text-text-primary outline-none cursor-pointer hover:bg-bg-hover rounded-md px-1.5 py-1.5 sm:py-1 -ml-1 border border-transparent hover:border-border-primary/50 transition-colors"
+        className="flex-1 min-w-0 max-w-full truncate bg-transparent text-base sm:text-sm text-text-primary outline-none cursor-pointer hover:bg-bg-hover rounded-md px-1.5 py-0.5 sm:py-1 -ml-1 border border-transparent hover:border-border-primary/50 transition-colors"
       >
         {!aliases.some((alias) => alias.email === selectedEmail) && <option value={selectedEmail}>{selectedEmail}</option>}
         {aliases.map((alias) => (
