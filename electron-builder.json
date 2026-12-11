@@ -1,7 +1,7 @@
 {
   "appId": "com.suitemail.app",
   "productName": "SuiteMail",
-  "afterPack": "scripts/build-macos-apple-model.mjs",
+  "afterPack": "scripts/after-pack.mjs",
   "protocols": [{ "name": "Email", "schemes": ["mailto"] }],
   "publish": [
     {

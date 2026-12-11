@@ -58,10 +58,16 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.7'
+          cache-dependency-path: submodules/proton-bridge/go.sum
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install desktop test dependencies
@@ -74,13 +80,18 @@ jobs:
       - shell: bash
         run: bash .github/scripts/retry.sh node node_modules/electron/install.js
       - run: npm run build:rust:release
+      - run: npm run build:proton-bridge
       - run: npm run build
       - name: Verify startup recovery and first-run grace
         run: xvfb-run -a dbus-run-session -- node scripts/test-desktop-startup.mjs
       - name: Build current packages
         run: npx electron-builder --linux --x64 --publish never
+        env:
+          PROTON_BRIDGE_PREBUILT: '1'
       - name: Build a newer release for upgrade testing
         shell: bash
+        env:
+          PROTON_BRIDGE_PREBUILT: '1'
         run: |
           NEXT_VERSION=$(node -p 'const v = require("./package.json").version.split("."); v[2] = Number(v[2]) + 1; v.join(".")')
           npx electron-builder --linux --x64 --publish never --config.extraMetadata.version="$NEXT_VERSION" --config.directories.output=dist-electron-update
@@ -217,6 +228,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       # The runner's default Xcode 16.4 predates the app's iOS 26.0 deployment target.
       - name: Select Xcode 26
@@ -229,6 +242,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.7'
+          cache-dependency-path: submodules/proton-bridge/go.sum
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable

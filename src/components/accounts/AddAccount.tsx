@@ -13,7 +13,6 @@ import { Modal } from "@/components/ui/Modal";
 import { SetupClientId } from "./SetupClientId";
 import { AddImapAccount } from "./AddImapAccount";
 import { AddCalDavAccount } from "./AddCalDavAccount";
-import { AddProtonAccount } from "./AddProtonAccount";
 import { AddAndroidProtonAccount } from "./AddAndroidProtonAccount";
 import { AddMicrosoftAccount } from "./AddMicrosoftAccount";
 import { AddEwsAccount } from "./AddEwsAccount";
@@ -29,18 +28,17 @@ type View = "select-provider" | "gmail" | "imap" | "caldav" | "proton" | "micros
 export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
   const ios = isIOS();
   const androidPreview = Capacitor.getPlatform() === "android";
-  const [androidProton, setAndroidProton] = useState<boolean | null>(null);
+  const [embeddedProton, setEmbeddedProton] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!androidPreview) return;
     let active = true;
     void platformInvoke<boolean>("proton_available").then((available) => {
-      if (active) setAndroidProton(available);
+      if (active) setEmbeddedProton(Boolean(available));
     }).catch(() => {
-      if (active) setAndroidProton(false);
+      if (active) setEmbeddedProton(false);
     });
     return () => { active = false; };
-  }, [androidPreview]);
+  }, []);
   const [view, setView] = useState<View>("select-provider");
   const [status, setStatus] = useState<
     "idle" | "checking" | "authenticating" | "error"
@@ -145,9 +143,8 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
   }
 
   if (view === "proton") {
-    const ProtonAccount = androidPreview ? AddAndroidProtonAccount : AddProtonAccount;
     return (
-      <ProtonAccount
+      <AddAndroidProtonAccount
         onClose={onClose}
         onSuccess={onSuccess}
         onBack={() => setView("select-provider")}
@@ -315,9 +312,9 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
             </div>
           </button>}
 
-          {!ios && <button
+          <button
             onClick={() => setView("proton")}
-            disabled={androidPreview && androidProton !== true}
+            disabled={embeddedProton !== true}
             className="w-full flex items-center gap-4 p-4 rounded-lg border border-border-primary bg-bg-secondary enabled:hover:bg-bg-hover transition-colors text-left group disabled:opacity-60"
           >
             <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-purple-600/15 text-purple-400 flex items-center justify-center">
@@ -328,14 +325,14 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
                 Proton Mail
               </div>
               <div className="text-xs text-text-tertiary mt-0.5">
-                {androidPreview
-                  ? androidProton === false ? "Built-in Proton Bridge is unavailable in this build"
-                    : androidProton === null ? "Checking for built-in Proton Bridge…"
-                      : "Sign in with the built-in Proton Bridge"
-                  : "Connect via Proton Mail Bridge with end-to-end encryption"}
+                {embeddedProton === false
+                  ? "Built-in Proton Bridge is unavailable in this build"
+                  : embeddedProton === null
+                    ? "Checking for built-in Proton Bridge…"
+                    : "Sign in with the built-in Proton Bridge"}
               </div>
             </div>
-          </button>}
+          </button>
 
           <button
             onClick={() => setView("imap")}

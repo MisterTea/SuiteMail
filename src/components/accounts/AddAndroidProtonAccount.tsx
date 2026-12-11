@@ -1,8 +1,13 @@
 import { useState, type FormEvent } from "react";
+import { Capacitor } from "@capacitor/core";
 import { Modal } from "@/components/ui/Modal";
 import { platformInvoke } from "@/platform";
 import { getAccountByEmail, insertImapAccount } from "@/services/db/accounts";
-import { ANDROID_PROTON_HOST } from "@/services/proton/androidProtonBridge";
+import {
+  ANDROID_PROTON_HOST,
+  EMBEDDED_PROTON_HOST,
+  isEmbeddedProtonHost,
+} from "@/services/proton/androidProtonBridge";
 import { useAccountStore } from "@/stores/accountStore";
 
 interface Props {
@@ -12,8 +17,14 @@ interface Props {
   reconnectEmail?: string;
 }
 
-export function AddAndroidProtonAccount({ onClose, onSuccess, onBack, reconnectEmail }: Props) {
+export function AddAndroidProtonAccount({
+  onClose,
+  onSuccess,
+  onBack,
+  reconnectEmail,
+}: Props) {
   const addAccount = useAccountStore((state) => state.addAccount);
+  const embeddedHost = Capacitor.getPlatform() === "android" ? ANDROID_PROTON_HOST : EMBEDDED_PROTON_HOST;
   const [email, setEmail] = useState(reconnectEmail ?? "");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
@@ -35,10 +46,13 @@ export function AddAndroidProtonAccount({ onClose, onSuccess, onBack, reconnectE
         throw new Error(`Sign in to the Proton account for ${reconnectEmail}.`);
       }
       const existing = reconnectEmail ? null : await getAccountByEmail(result.email);
-      if (existing && existing.imap_host !== ANDROID_PROTON_HOST) {
+      if (existing && !isEmbeddedProtonHost(existing.imap_host)) {
         throw new Error("This email address is already connected to another account.");
       }
-      const config = { host: ANDROID_PROTON_HOST, username: reconnectEmail ?? result.email };
+      const accountHost = existing?.imap_host && isEmbeddedProtonHost(existing.imap_host)
+        ? existing.imap_host
+        : embeddedHost;
+      const config = { host: accountHost, username: reconnectEmail ?? result.email };
       await platformInvoke("imap_test_connection", { config });
       const smtp = await platformInvoke<{ success: boolean; message: string }>("smtp_test_connection", { config });
       if (!smtp.success) throw new Error(smtp.message || "Proton SMTP verification failed.");
@@ -48,8 +62,8 @@ export function AddAndroidProtonAccount({ onClose, onSuccess, onBack, reconnectE
         const displayName = result.email.split("@")[0] || result.email;
         await insertImapAccount({
           id, email: result.email, displayName, avatarUrl: null,
-          imapHost: ANDROID_PROTON_HOST, imapPort: 0, imapSecurity: "ssl",
-          smtpHost: ANDROID_PROTON_HOST, smtpPort: 0, smtpSecurity: "ssl",
+          imapHost: accountHost, imapPort: 0, imapSecurity: "ssl",
+          smtpHost: accountHost, smtpPort: 0, smtpSecurity: "ssl",
           authMethod: "password", password: "", imapUsername: result.email,
         });
         addAccount({ id, email: result.email, displayName, avatarUrl: null, isActive: true, provider: "imap" });

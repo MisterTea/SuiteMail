@@ -2,7 +2,7 @@ import { iosNative } from "@/platform/ios";
 import { getDb, selectFirstBy } from "./connection";
 import { Capacitor } from "@capacitor/core";
 import { platformInvoke } from "@/platform";
-import { ANDROID_PROTON_HOST } from "@/services/proton/androidProtonBridge";
+import { isEmbeddedProtonHost } from "@/services/proton/androidProtonBridge";
 import { encryptValue, decryptValue, isEncrypted } from "@/utils/crypto";
 
 export interface DbAccount {
@@ -254,18 +254,15 @@ export async function updateAccountAllTokens(
 }
 
 export async function deleteAccount(id: string): Promise<void> {
+  const account = await getAccount(id);
   if (Capacitor.getPlatform() === "ios") {
-    const account = await getAccount(id);
     if (account?.provider === "gmail_api") {
       await iosNative.googleToken({ email: account.email, remove: true });
       await iosNative.backgroundMail({ action: "discard", account: id });
     }
   }
-  if (Capacitor.getPlatform() === "android") {
-    const account = await getAccount(id);
-    if (account?.imap_host === ANDROID_PROTON_HOST) {
-      await platformInvoke("proton_remove", { email: account.email });
-    }
+  if (isEmbeddedProtonHost(account?.imap_host)) {
+    await platformInvoke("proton_remove", { email: account!.email });
   }
   const db = await getDb();
   await db.execute("DELETE FROM accounts WHERE id = $1", [id]);

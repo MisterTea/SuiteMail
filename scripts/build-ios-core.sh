@@ -20,3 +20,5 @@ xcodebuild -create-xcframework \
   -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libsupermail_ios.a" -headers crates/supermail-ios/include \
   -library "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libsupermail_ios.a" -headers crates/supermail-ios/include \
   -output "$framework"
+
+node scripts/proton-embedded/build.mjs --target ios

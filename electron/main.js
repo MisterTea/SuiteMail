@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage, globalShortcut, Notification, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage, globalShortcut, Notification, powerMonitor, safeStorage } from 'electron';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -11,6 +11,7 @@ import { createStartupTelemetry } from './telemetry.js';
 import { createCrashReporter } from './crashReporter.js';
 import { createRendererSecurity, isExternalUrl } from './rendererSecurity.js';
 import { invokeAppleModel } from './appleModel.js';
+import { createProtonBridge, isEmbeddedProtonHost } from './protonBridge.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
 if (process.platform === 'linux') app.setDesktopName(DESKTOP_NAME);
@@ -23,12 +24,28 @@ app.commandLine.appendSwitch('no-proxy-server');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const isPackagedApp = app.isPackaged && !isDevMode();
 const appleModelExecutable = process.platform === 'darwin' && process.arch === 'arm64' &&
     Number.parseInt(process.getSystemVersion(), 10) >= 26
-  ? (app.isPackaged
+  ? (isPackagedApp
     ? path.join(process.resourcesPath, '..', 'Helpers', 'suitemail-apple-model')
     : path.join(__dirname, '..', 'build', 'macos', 'suitemail-apple-model'))
   : null;
+
+const protonBridgeBinaryName = process.platform === 'win32'
+  ? 'suitemail-proton-bridge.exe'
+  : 'suitemail-proton-bridge';
+const protonBridgeExecutable = isPackagedApp
+  ? (process.platform === 'darwin'
+    ? path.join(process.resourcesPath, '..', 'Helpers', protonBridgeBinaryName)
+    : path.join(process.resourcesPath, 'proton-bridge', protonBridgeBinaryName))
+  : path.join(__dirname, '..', 'build', 'proton-bridge', protonBridgeBinaryName);
+
+const protonBridge = createProtonBridge({
+  executable: protonBridgeExecutable,
+  userDataDir: app.getPath('userData'),
+  safeStorage,
+});
 
 // Configure application name
 app.name = 'SuiteMail';
@@ -399,6 +416,7 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
   clearTimeout(startupTimer);
   isQuitting = true;
+  void protonBridge.stop();
 });
 
 app.on('window-all-closed', () => {
@@ -493,6 +511,16 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
   if (cmd === 'show_grouped_mail_notification') {
     if ((process.platform !== 'darwin' && process.platform !== 'win32') || !Notification.isSupported()) return false;
     const { title, body, group, groupTitle, accountId, threadId } = args;
+    // When posting a grouped account summary (no threadId), replace any earlier
+    // summary notification for the same account so summaries never stack.
+    if (accountId && !threadId) {
+      for (const [existing, meta] of [...activeMailNotifications.entries()]) {
+        if (meta?.accountId === accountId && !meta?.threadId) {
+          activeMailNotifications.delete(existing);
+          try { existing.close(); } catch { /* ignore */ }
+        }
+      }
+    }
     return new Promise((resolve) => {
       const notification = new Notification({
         title,
@@ -544,6 +572,24 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
     return cleared;
   }
 
+  if (cmd === 'clear_account_notifications') {
+    const accountId = typeof args?.accountId === 'string' ? args.accountId.trim() : '';
+    if (!accountId) return 0;
+    let cleared = 0;
+    for (const [notification, meta] of [...activeMailNotifications.entries()]) {
+      if (meta?.accountId === accountId) {
+        activeMailNotifications.delete(notification);
+        try {
+          notification.close();
+        } catch {
+          // Ignore notifications that are already closed.
+        }
+        cleared += 1;
+      }
+    }
+    return cleared;
+  }
+
   if (cmd === 'set_tray_tooltip') {
     if (tray && args.tooltip) tray.setToolTip(args.tooltip);
     return undefined;
@@ -563,8 +609,25 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
     return undefined;
   }
 
+  if (cmd === 'proton_available') {
+    return protonBridge.isAvailable();
+  }
+  if (cmd === 'proton_login' || cmd === 'proton_remove' || cmd === 'proton_status' || cmd === 'proton_repair') {
+    return await protonBridge.invoke(cmd.slice('proton_'.length), args ?? {});
+  }
+
+  let forwardedArgs = args ?? {};
+  if (
+    (cmd.startsWith('imap_') || cmd.startsWith('smtp_')) &&
+    forwardedArgs?.config &&
+    isEmbeddedProtonHost(forwardedArgs.config.host)
+  ) {
+    const resolvedConfig = await protonBridge.configure(forwardedArgs.config, cmd.startsWith('smtp_'));
+    forwardedArgs = { ...forwardedArgs, config: resolvedConfig };
+  }
+
   if (!rustCore) throw new Error('Rust core not loaded');
-  const res = await rustCore.invoke(cmd, JSON.stringify(args ?? {}));
+  const res = await rustCore.invoke(cmd, JSON.stringify(forwardedArgs));
   return JSON.parse(res);
 });
 

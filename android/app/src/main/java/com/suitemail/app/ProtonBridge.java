@@ -21,9 +21,14 @@ import org.json.JSONObject;
 
 final class ProtonBridge {
     static final String ACCOUNT_HOST = "supermail-proton-android";
+    static final String EMBEDDED_HOST = "supermail-proton-bridge";
     private static final String KEY_ALIAS = "suitemail.proton.vault";
     private static final boolean AVAILABLE = loadLibrary();
     private static boolean started;
+
+    static boolean isEmbeddedHost(String host) {
+        return ACCOUNT_HOST.equals(host) || EMBEDDED_HOST.equals(host);
+    }
 
     private static boolean loadLibrary() {
         try {

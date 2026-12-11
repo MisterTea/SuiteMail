@@ -56,7 +56,7 @@ public class SuiteMailPlugin extends Plugin {
     static String coreCall(android.content.Context context, String command, org.json.JSONObject args) throws Exception {
         if (command.startsWith("imap_") || command.startsWith("smtp_")) {
             org.json.JSONObject config = args.optJSONObject("config");
-            if (config != null && ProtonBridge.ACCOUNT_HOST.equals(config.optString("host"))) {
+            if (config != null && ProtonBridge.isEmbeddedHost(config.optString("host"))) {
                 JSObject jsConfig = JSObject.fromJSONObject(config);
                 ProtonBridge.configure(context, jsConfig, command.startsWith("smtp_"));
                 args.put("config", jsConfig);
@@ -130,6 +130,16 @@ public class SuiteMailPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("Cannot show mail notification", e);
+        }
+    }
+
+    @PluginMethod public void clearAccountNotifications(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        try {
+            MailNotifications.cancelAccountNotifications(getContext(), accountId);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Cannot clear account notifications", e);
         }
     }
 
@@ -347,7 +357,7 @@ public class SuiteMailPlugin extends Plugin {
                 }
                 if (command.startsWith("imap_") || command.startsWith("smtp_")) {
                     JSObject config = args.getJSObject("config");
-                    if (config != null && ProtonBridge.ACCOUNT_HOST.equals(config.optString("host"))) {
+                    if (config != null && ProtonBridge.isEmbeddedHost(config.optString("host"))) {
                         isProtonImap = true;
                         ProtonBridge.configure(getContext(), config, command.startsWith("smtp_"));
                         args.put("config", config);

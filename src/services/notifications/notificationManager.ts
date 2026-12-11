@@ -76,6 +76,9 @@ interface MailNotificationsPlugin {
     threadId: string;
     messageIds?: string[];
   }): Promise<void>;
+  clearAccountNotifications?(options: {
+    accountId: string;
+  }): Promise<void>;
   addListener(
     eventName: "mailNotificationOpened",
     listenerFunc: (context: NotificationContext) => void,
@@ -312,8 +315,8 @@ function webNotificationKey(accountId: string, threadId: string): string {
 }
 
 function trackWebNotification(notification: Notification, context?: NotificationContext): void {
-  if (!context?.accountId || !context.threadId) return;
-  const key = webNotificationKey(context.accountId, context.threadId);
+  if (!context?.accountId) return;
+  const key = webNotificationKey(context.accountId, context.threadId ?? "__summary__");
   let set = activeWebNotifications.get(key);
   if (!set) {
     set = new Set();
@@ -325,8 +328,8 @@ function trackWebNotification(notification: Notification, context?: Notification
 }
 
 function untrackWebNotification(notification: Notification, context?: NotificationContext): void {
-  if (!context?.accountId || !context.threadId) return;
-  const key = webNotificationKey(context.accountId, context.threadId);
+  if (!context?.accountId) return;
+  const key = webNotificationKey(context.accountId, context.threadId ?? "__summary__");
   const set = activeWebNotifications.get(key);
   if (!set) return;
   set.delete(notification);
@@ -386,6 +389,11 @@ export async function clearThreadNotifications(
   if (!cleanAccountId || !cleanThreadId) return;
 
   prunePendingBatchForThread(cleanAccountId, cleanThreadId);
+  const recent = recentAccountNotifications.get(cleanAccountId);
+  if (recent) {
+    recent.count = Math.max(0, recent.count - 1);
+    if (recent.count === 0) recentAccountNotifications.delete(cleanAccountId);
+  }
 
   const platform = Capacitor.getPlatform();
   if (platform === "android" || platform === "ios") {
@@ -421,6 +429,56 @@ export async function clearThreadNotifications(
       .invoke("clear_thread_notifications", {
         accountId: cleanAccountId,
         threadId: cleanThreadId,
+      })
+      .catch(() => {});
+  }
+}
+
+/**
+ * Clears all active notifications for an account across desktop (Electron + Web)
+ * and mobile (Android/iOS), e.g. when collapsing individual notifications into a
+ * single grouped summary notification.
+ */
+export async function clearAccountNotifications(
+  accountId: string,
+  { resetRecent = true }: { resetRecent?: boolean } = {},
+): Promise<void> {
+  const cleanAccountId = accountId.trim();
+  if (!cleanAccountId) return;
+
+  if (resetRecent) {
+    recentAccountNotifications.delete(cleanAccountId);
+  }
+
+  const platform = Capacitor.getPlatform();
+  if (platform === "android" || platform === "ios") {
+    const { plugin: nativeNotifications } = await getNativeMailNotifications();
+    if (nativeNotifications?.clearAccountNotifications) {
+      await nativeNotifications
+        .clearAccountNotifications({ accountId: cleanAccountId })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  const prefix = `${cleanAccountId}\0`;
+  for (const [key, webNotifications] of [...activeWebNotifications.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    activeWebNotifications.delete(key);
+    for (const notification of webNotifications) {
+      try {
+        notification.close();
+      } catch {
+        // Ignore notifications that are already closed.
+      }
+    }
+  }
+
+  const desktop = typeof window !== "undefined" ? window.supermail : undefined;
+  if (desktop?.isElectron && desktop.invoke) {
+    await desktop
+      .invoke("clear_account_notifications", {
+        accountId: cleanAccountId,
       })
       .catch(() => {});
   }
@@ -545,8 +603,15 @@ interface PendingMailBatch {
 const MAIL_BATCH_IDLE_MS = 2_000;
 const MAIL_BATCH_MAX_MS = 30_000;
 const MAIL_BATCH_GROUP_THRESHOLD = 8;
+const MAIL_ROLLING_WINDOW_MS = 2 * 60 * 1000;
+
+interface RecentAccountNotificationState {
+  count: number;
+  lastAt: number;
+}
 
 const pendingMailBatches = new Map<string | undefined, PendingMailBatch>();
+const recentAccountNotifications = new Map<string | undefined, RecentAccountNotificationState>();
 const notifyChains = new Map<string | undefined, Promise<void>>();
 
 function accountEmailLabel(accountId?: string): string {
@@ -554,24 +619,37 @@ function accountEmailLabel(accountId?: string): string {
   return useAccountStore.getState().accounts.find((account) => account.id === accountId)?.email ?? "SuiteMail";
 }
 
-function flushMailBatch(accountId: string | undefined): void {
+async function flushMailBatch(accountId: string | undefined): Promise<void> {
   const batch = pendingMailBatches.get(accountId);
   if (!batch) return;
   pendingMailBatches.delete(accountId);
   if (batch.timer) clearTimeout(batch.timer);
 
+  const now = Date.now();
+  const prev = recentAccountNotifications.get(accountId);
+  const recentCount = prev && now - prev.lastAt <= MAIL_ROLLING_WINDOW_MS ? prev.count : 0;
   const { count, timestamp: when, notifications } = batch;
-  if (count < MAIL_BATCH_GROUP_THRESHOLD) {
+  const totalCount = recentCount + count;
+
+  recentAccountNotifications.set(accountId, { count: totalCount, lastAt: now });
+
+  if (totalCount < MAIL_BATCH_GROUP_THRESHOLD) {
     for (const { from, subject, snippet, ctx, timestamp } of notifications) {
       void notifyPlatform(from, subject || "(No subject)", ctx, snippet, timestamp, true);
     }
     return;
   }
 
+  // Collapse any previously posted individual notifications or earlier summary for this
+  // account into one grouped summary notification so rapid waves never flood the user.
+  if (recentCount > 0 && accountId) {
+    await clearAccountNotifications(accountId, { resetRecent: false });
+  }
+
   const accountEmail = accountEmailLabel(accountId);
   void notifyPlatform(
     accountEmail,
-    `You have ${count} new emails in account ${accountEmail}`,
+    `You have ${totalCount} new emails in account ${accountEmail}`,
     { accountId },
     undefined,
     when,

@@ -26,6 +26,7 @@ import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "..
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
 import { classifyError } from "@/utils/networkErrors";
 import { platformInvoke } from "@/platform";
+import { isEmbeddedProtonHost } from "@/services/proton/androidProtonBridge";
 import { getMailboxSyncPeriod } from "../sync/mailboxSyncPeriod";
 import { accountsChangingProvider } from "../sync/accountsChangingProvider";
 
@@ -190,7 +191,7 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
 /**
  * Run a sync for a single IMAP account (initial or delta).
  */
-async function syncImapAccount(accountId: string): Promise<boolean> {
+async function syncImapAccount(accountId: string): Promise<{ complete: boolean; ranInitialSync: boolean }> {
   const account = await getAccount(accountId);
 
   if (!account) {
@@ -203,6 +204,7 @@ async function syncImapAccount(accountId: string): Promise<boolean> {
   }
 
   const syncDays = await getMailboxSyncPeriod(accountId);
+  const embeddedProton = isEmbeddedProtonHost(account.imap_host);
 
   if (account.history_id) {
     // Delta sync — IMAP uses folder-level UID tracking
@@ -211,10 +213,19 @@ async function syncImapAccount(accountId: string): Promise<boolean> {
     // Recovery: if delta sync found nothing new but the DB has no threads,
     // the previous initial sync likely failed or stored data incorrectly.
     // Force a full re-sync to recover.
-    if (result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) return true;
+    if (result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) {
+      return { complete: true, ranInitialSync: false };
+    }
     console.warn(`[syncManager] IMAP delta sync returned 0 new messages and DB has 0 threads for ${accountId} — forcing full re-sync`);
     await clearAccountHistoryId(accountId);
     await clearAllFolderSyncStates(accountId);
+  }
+
+  // On a fresh embedded Proton Mail account, Bridge downloads and decrypts the mailbox
+  // into its local IMAP cache asynchronously after login. Wait for it (reporting progress)
+  // so initial sync doesn't complete early with 0 conversations.
+  if (embeddedProton) {
+    await waitForEmbeddedProtonBridgeSync(accountId, account.email);
   }
 
   await imapInitialSync(accountId, syncDays, (progress) => {
@@ -229,7 +240,81 @@ async function syncImapAccount(accountId: string): Promise<boolean> {
       statusCallback?.(accountId, "syncing", { phase, current: progress.current, total: progress.total });
     }
   });
-  return Boolean((await getAccount(accountId))?.history_id);
+
+  // If Bridge is still syncing after the first pass and the DB still has 0 threads,
+  // wait for Bridge to finish and run one more pass before leaving the syncing state.
+  if (embeddedProton && (await getThreadCountForAccount(accountId)) === 0) {
+    const stillSyncing = await waitForEmbeddedProtonBridgeSync(accountId, account.email, 120_000);
+    if (stillSyncing) {
+      await clearAccountHistoryId(accountId);
+      await clearAllFolderSyncStates(accountId);
+      await imapInitialSync(accountId, syncDays, (progress) => {
+        const phase = progress.phase === "folders" ? "labels"
+          : progress.phase === "threading" || progress.phase === "storing_threads" ? "organizing"
+          : progress.phase;
+        if (phase !== "done") {
+          statusCallback?.(accountId, "syncing", { phase, current: progress.current, total: progress.total });
+        }
+      });
+    }
+  }
+
+  return { complete: Boolean((await getAccount(accountId))?.history_id), ranInitialSync: true };
+}
+
+interface ProtonBridgeSyncStatus {
+  syncing?: boolean;
+  syncProgress?: number;
+  syncFinished?: boolean;
+}
+
+async function isEmbeddedProtonBridgeSyncing(account: { imap_host?: string | null; email: string }): Promise<boolean> {
+  if (!isEmbeddedProtonHost(account.imap_host)) return false;
+  try {
+    const status = await platformInvoke<ProtonBridgeSyncStatus>("proton_status", { email: account.email });
+    return Boolean(status?.syncing);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Poll the embedded Proton Bridge until its initial mailbox sync finishes (or maxWaitMs elapses),
+ * forwarding sync progress to the UI so the user sees live progress instead of an empty inbox.
+ * Returns true if Bridge was actively syncing during the wait.
+ */
+async function waitForEmbeddedProtonBridgeSync(
+  accountId: string,
+  email: string,
+  maxWaitMs = 45_000,
+): Promise<boolean> {
+  const pollIntervalMs = 1_200;
+  const deadline = Date.now() + maxWaitMs;
+  let sawSyncing = false;
+
+  while (Date.now() < deadline) {
+    let status: ProtonBridgeSyncStatus | null = null;
+    try {
+      status = await platformInvoke<ProtonBridgeSyncStatus>("proton_status", { email });
+    } catch {
+      return sawSyncing;
+    }
+    if (!status?.syncing) {
+      return sawSyncing;
+    }
+    sawSyncing = true;
+    const raw = typeof status.syncProgress === "number" && Number.isFinite(status.syncProgress)
+      ? Math.max(0, Math.min(1, status.syncProgress))
+      : 0;
+    const pct = Math.round(raw * 100);
+    statusCallback?.(accountId, "syncing", {
+      phase: pct > 0 ? "messages" : "labels",
+      current: pct,
+      total: 100,
+    });
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+  return sawSyncing;
 }
 
 /**
@@ -347,6 +432,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     }
 
     let complete = true;
+    let ranInitialSync = !account.history_id;
     if (account.provider === "ews") {
       complete = await syncEwsAccount(accountId, (phase, current, total) => {
         statusCallback?.(accountId, "syncing", {
@@ -368,14 +454,23 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       });
       complete = result?.complete ?? true;
     } else if (account.provider === "imap") {
-      complete = await syncImapAccount(accountId);
+      const imapResult = await syncImapAccount(accountId);
+      complete = imapResult.complete;
+      ranInitialSync = ranInitialSync || imapResult.ranInitialSync;
     } else {
       gmailCycle = await syncGmailAccount(accountId);
       complete = gmailCycle.hasCursor;
     }
 
     if (account.provider === "imap" || account.provider === "ews" || account.provider === "msgraph") {
-      await notifyNewlySyncedMail(accountId, account.last_sync_at, Boolean(account.history_id)).catch((error) => {
+      // Never send notifications during initial sync (including forced re-syncs,
+      // incomplete multi-cycle initial syncs, or while embedded Proton Bridge is still syncing).
+      const shouldNotify =
+        Boolean(account.history_id) &&
+        complete &&
+        !ranInitialSync &&
+        !(await isEmbeddedProtonBridgeSyncing(account));
+      await notifyNewlySyncedMail(accountId, account.last_sync_at, shouldNotify).catch((error) => {
         console.warn("Could not process new mail notifications", error);
       });
     }
@@ -462,7 +557,8 @@ async function drainMailboxChanges(): Promise<void> {
       fastRetryAt.delete(id);
       if (!changed) continue;
       if (account.provider === "imap" || account.provider === "msgraph") {
-        await notifyNewlySyncedMail(id, account.last_sync_at, true);
+        const shouldNotify = complete && !(await isEmbeddedProtonBridgeSyncing(account));
+        await notifyNewlySyncedMail(id, account.last_sync_at, shouldNotify);
       }
       statusCallback?.(id, complete ? "done" : "waiting");
     } catch (err) {
@@ -622,7 +718,7 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
     try {
       await withAccountSyncPaused(id, async () => {
         const account = await getAccount(id);
-        if (!repairedProton && account?.imap_host === "supermail-proton-android") {
+        if (!repairedProton && isEmbeddedProtonHost(account?.imap_host)) {
           repairedProton = true;
           try {
             await platformInvoke("proton_repair");
@@ -648,7 +744,7 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
 export async function resyncAccount(accountId: string): Promise<void> {
   await withAccountSyncPaused(accountId, async () => {
     const account = await getAccount(accountId);
-    if (account?.imap_host === "supermail-proton-android") {
+    if (isEmbeddedProtonHost(account?.imap_host)) {
       try {
         await platformInvoke("proton_repair");
       } catch (err) {

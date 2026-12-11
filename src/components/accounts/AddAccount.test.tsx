@@ -120,9 +120,16 @@ describe("Android Gmail entry", () => {
   });
 });
 
-describe("Android Proton Mail entry", () => {
-  it.each([true, false])("lists Proton Mail when Bridge availability is %s", async (available) => {
-    const getPlatform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+describe("Embedded Proton Mail entry", () => {
+  it.each([
+    ["android", true],
+    ["android", false],
+    ["web", true],
+    ["web", false],
+    ["ios", true],
+    ["ios", false],
+  ] as const)("lists Proton Mail on %s when Bridge availability is %s", async (plat, available) => {
+    const getPlatform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue(plat);
     const invoke = vi.spyOn(platform, "platformInvoke").mockResolvedValue(available);
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
       matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),

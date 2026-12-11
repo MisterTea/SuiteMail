@@ -1,45 +1,78 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const rootDir = path.resolve(__dirname, '..');
+const defaultRootDir = path.resolve(__dirname, '..');
 
-function brandElectronMac() {
-  if (process.platform !== 'darwin') return;
+function getElectronVersion(rootDir) {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'node_modules', 'electron', 'package.json'), 'utf8'),
+    );
+    return pkg.version || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
+function getStockMacApp(rootDir) {
   const electronDist = path.join(rootDir, 'node_modules', 'electron', 'dist');
-  if (!fs.existsSync(electronDist)) return;
+  const stock = path.join(electronDist, 'Electron.app');
+  if (fs.existsSync(stock)) return stock;
+  // Backward compatibility if an older postinstall already renamed Electron.app in-place.
+  const legacy = path.join(electronDist, 'SuiteMail.app');
+  if (fs.existsSync(legacy)) return legacy;
+  return null;
+}
 
-  const oldAppPath = path.join(electronDist, 'Electron.app');
-  const appPath = path.join(electronDist, 'SuiteMail.app');
+/**
+ * Create/update a branded dev copy of Electron.app at build/dev/SuiteMail.app on macOS
+ * without mutating node_modules/electron/dist.
+ *
+ * Keeps CFBundleExecutable and Contents/MacOS/Electron named "Electron" so Electron
+ * preserves app.isPackaged === false and process.defaultApp === true in dev mode,
+ * while macOS displays "SuiteMail" in the menu bar, Dock, Notifications, and Keychain.
+ */
+export function ensureBrandedDevElectronMac(rootDir = defaultRootDir) {
+  if (process.platform !== 'darwin') return null;
+
+  const sourceApp = getStockMacApp(rootDir);
+  if (!sourceApp) return null;
+
+  const devDir = path.join(rootDir, 'build', 'dev');
+  const appPath = path.join(devDir, 'SuiteMail.app');
+  const execPath = path.join(appPath, 'Contents', 'MacOS', 'Electron');
+  const markerPath = path.join(devDir, '.electron-brand-version');
+  const expectedMarker = `${getElectronVersion(rootDir)}:v2`;
+
   let changed = false;
 
-  // 1. Rename bundle directory to SuiteMail.app
-  if (fs.existsSync(oldAppPath)) {
-    if (fs.existsSync(appPath)) {
-      fs.rmSync(appPath, { recursive: true, force: true });
+  const needsClone =
+    !fs.existsSync(execPath) ||
+    !fs.existsSync(markerPath) ||
+    fs.readFileSync(markerPath, 'utf8').trim() !== expectedMarker;
+
+  if (needsClone) {
+    fs.mkdirSync(devDir, { recursive: true });
+    fs.rmSync(appPath, { recursive: true, force: true });
+    try {
+      // APFS copy-on-write clone (instant, minimal disk usage).
+      execFileSync('cp', ['-Rc', sourceApp, appPath], { stdio: 'ignore' });
+    } catch {
+      execFileSync('cp', ['-R', sourceApp, appPath], { stdio: 'ignore' });
     }
-    fs.renameSync(oldAppPath, appPath);
+    // If cloning from a legacy in-place branded bundle, restore executable name to Electron.
+    const legacyExec = path.join(appPath, 'Contents', 'MacOS', 'SuiteMail');
+    if (!fs.existsSync(execPath) && fs.existsSync(legacyExec)) {
+      fs.renameSync(legacyExec, execPath);
+    }
     changed = true;
   }
 
-  if (!fs.existsSync(appPath)) return;
-
-  // 2. Rename executable inside bundle
-  const oldExec = path.join(appPath, 'Contents', 'MacOS', 'Electron');
-  const newExec = path.join(appPath, 'Contents', 'MacOS', 'SuiteMail');
-  if (fs.existsSync(oldExec)) {
-    if (fs.existsSync(newExec)) {
-      fs.rmSync(newExec, { force: true });
-    }
-    fs.renameSync(oldExec, newExec);
-    changed = true;
-  }
-
-  // 3. Update Info.plist
+  // Update Info.plist display metadata while keeping CFBundleExecutable = Electron
   const plistPath = path.join(appPath, 'Contents', 'Info.plist');
   if (fs.existsSync(plistPath)) {
     let plist = fs.readFileSync(plistPath, 'utf8');
@@ -47,19 +80,19 @@ function brandElectronMac() {
 
     plist = plist.replace(
       /<key>CFBundleDisplayName<\/key>\s*<string>[^<]*<\/string>/,
-      '<key>CFBundleDisplayName</key>\n\t<string>SuiteMail</string>'
+      '<key>CFBundleDisplayName</key>\n\t<string>SuiteMail</string>',
     );
     plist = plist.replace(
       /<key>CFBundleName<\/key>\s*<string>[^<]*<\/string>/,
-      '<key>CFBundleName</key>\n\t<string>SuiteMail</string>'
+      '<key>CFBundleName</key>\n\t<string>SuiteMail</string>',
     );
     plist = plist.replace(
       /<key>CFBundleIdentifier<\/key>\s*<string>[^<]*<\/string>/,
-      '<key>CFBundleIdentifier</key>\n\t<string>com.suitemail.app</string>'
+      '<key>CFBundleIdentifier</key>\n\t<string>com.suitemail.app</string>',
     );
     plist = plist.replace(
       /<key>CFBundleExecutable<\/key>\s*<string>[^<]*<\/string>/,
-      '<key>CFBundleExecutable</key>\n\t<string>SuiteMail</string>'
+      '<key>CFBundleExecutable</key>\n\t<string>Electron</string>',
     );
 
     if (plist !== originalPlist) {
@@ -68,7 +101,7 @@ function brandElectronMac() {
     }
   }
 
-  // 4. Update dock icon in bundle resources
+  // Update dock icon in bundle resources
   const icnsSource = path.join(rootDir, 'electron', 'icons', 'icon.icns');
   const icnsDest = path.join(appPath, 'Contents', 'Resources', 'electron.icns');
   if (fs.existsSync(icnsSource)) {
@@ -84,33 +117,26 @@ function brandElectronMac() {
     }
   }
 
-  // 5. Update path.txt (MUST NOT HAVE TRAILING NEWLINE)
-  const pathTxt = path.join(rootDir, 'node_modules', 'electron', 'path.txt');
-  const targetRelativePath = 'SuiteMail.app/Contents/MacOS/SuiteMail';
-  if (fs.existsSync(pathTxt)) {
-    const currentPath = fs.readFileSync(pathTxt, 'utf8');
-    if (currentPath !== targetRelativePath) {
-      fs.writeFileSync(pathTxt, targetRelativePath, 'utf8');
-      changed = true;
-    }
-  }
-
-  // 6. Sign and refresh LaunchServices if anything changed
   if (changed) {
     try {
       execSync(`codesign --force --deep --sign - "${appPath}"`, { stdio: 'ignore' });
-    } catch {}
+    } catch { /* ignore */ }
     try {
-      execSync(`touch "${appPath}"`);
-    } catch {}
+      execFileSync('touch', [appPath], { stdio: 'ignore' });
+    } catch { /* ignore */ }
     const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
     if (fs.existsSync(lsregister)) {
       try {
-        execSync(`"${lsregister}" -f "${appPath}"`, { stdio: 'ignore' });
-      } catch {}
+        execFileSync(lsregister, ['-f', appPath], { stdio: 'ignore' });
+      } catch { /* ignore */ }
     }
-    console.log('[brand-electron] Branded Electron app as SuiteMail');
+    fs.writeFileSync(markerPath, `${expectedMarker}\n`, 'utf8');
+    console.log(`[brand-electron] Prepared branded dev app at ${appPath}`);
   }
+
+  return fs.existsSync(execPath) ? execPath : null;
 }
 
-brandElectronMac();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  ensureBrandedDevElectronMac();
+}

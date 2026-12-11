@@ -58,7 +58,7 @@ import { ReconnectImapAccount } from "@/components/accounts/ReconnectImapAccount
 import { removeProvider } from "@/services/email/providerFactory";
 import { removeCalendarProvider } from "@/services/calendar/providerFactory";
 import { restartAccountIdle } from "@/services/imap/idleManager";
-import { ANDROID_PROTON_HOST } from "@/services/proton/androidProtonBridge";
+import { isEmbeddedProtonHost } from "@/services/proton/androidProtonBridge";
 import {
   registerComposeShortcut,
   getCurrentShortcut,
@@ -405,7 +405,7 @@ export function SettingsPage() {
         if (provider === "imap" || provider === "ews" || provider === "msgraph") {
           const account = await getAccount(accountId);
           if (!account || account.provider !== provider) throw new Error("This mailbox is unavailable.");
-          if (provider === "imap" && android && account.imap_host === ANDROID_PROTON_HOST) {
+          if (provider === "imap" && isEmbeddedProtonHost(account.imap_host)) {
             setProtonReconnect({ id: account.id, email: account.email });
           } else if (provider === "msgraph") {
             setMicrosoftReconnect({

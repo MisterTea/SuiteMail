@@ -1,0 +1,4 @@
+module ProtonBridgeCore {
+    header "ProtonBridgeCore.h"
+    export *
+}

@@ -498,6 +498,7 @@ export async function deltaSync(
   persistHistory: typeof updateAccountSyncState = updateAccountSyncState,
   onMessagesStored?: (count: number) => void,
   onProgress?: SyncProgressCallback,
+  options?: { suppressNotifications?: boolean },
 ): Promise<boolean> {
   try {
     // Paginate through all history pages
@@ -686,22 +687,24 @@ export async function deltaSync(
         }
 
         // Send desktop notifications for new unread inbox messages (smart-filtered)
-        // Skip notifications for muted threads
-        for (const parsed of newMessages) {
-          if (mutedThreadIds.has(threadId)) continue;
-          const fromAddr = parsed.fromAddress ?? undefined;
-          if (shouldNotifyForMessage(smartNotifications, notifyCategories, vipSenders, await getThreadCategory(accountId, threadId), fromAddr)) {
-            const sender = parsed.fromName ?? parsed.fromAddress ?? "Unknown";
-            queueNewEmailNotification(
-              sender,
-              parsed.subject ?? "",
-              parsed.threadId,
-              accountId,
-              fromAddr,
-              parsed.snippet,
-              parsed.date,
-              parsed.id,
-            );
+        // Skip notifications for muted threads and during initial historical backfill.
+        if (!options?.suppressNotifications) {
+          for (const parsed of newMessages) {
+            if (mutedThreadIds.has(threadId)) continue;
+            const fromAddr = parsed.fromAddress ?? undefined;
+            if (shouldNotifyForMessage(smartNotifications, notifyCategories, vipSenders, await getThreadCategory(accountId, threadId), fromAddr)) {
+              const sender = parsed.fromName ?? parsed.fromAddress ?? "Unknown";
+              queueNewEmailNotification(
+                sender,
+                parsed.subject ?? "",
+                parsed.threadId,
+                accountId,
+                fromAddr,
+                parsed.snippet,
+                parsed.date,
+                parsed.id,
+              );
+            }
           }
         }
 
@@ -860,7 +863,7 @@ export async function syncInitialChanges(
     await deltaSync(client, accountId, state.historyId, async (_id, historyId) => {
       // The backfill runs after this poll, so the checkpoint cursor cannot be overwritten by a concurrent save.
       await setSetting(key, JSON.stringify({...state,historyId}), {skipNotify:true});
-    }, onMessagesStored);
+    }, onMessagesStored, undefined, { suppressNotifications: true });
   } catch (error) {
     if (error instanceof Error && error.message === "HISTORY_EXPIRED") {
       // Start a fresh listing from newest mail; keep all previously downloaded data.

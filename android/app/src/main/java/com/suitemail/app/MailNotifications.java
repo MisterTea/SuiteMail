@@ -520,6 +520,24 @@ final class MailNotifications {
         );
     }
 
+    static void cancelAccountNotifications(Context context, String accountId) {
+        if (context == null || accountId == null || accountId.trim().isEmpty()) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        StatusBarNotification[] activeList = manager.getActiveNotifications();
+        if (activeList == null || activeList.length == 0) return;
+
+        String targetGroup = "mailbox:" + accountId.trim();
+        NotificationManagerCompat compat = NotificationManagerCompat.from(context);
+        for (StatusBarNotification active : activeList) {
+            Notification notification = active.getNotification();
+            if (notification == null) continue;
+            if (targetGroup.equals(notification.getGroup())) {
+                compat.cancel(active.getTag(), active.getId());
+            }
+        }
+    }
+
     static void cancelThreadNotifications(
         Context context,
         String accountId,

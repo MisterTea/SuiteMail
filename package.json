@@ -14,11 +14,12 @@
     "node": ">=24"
   },
   "scripts": {
-    "postinstall": "node scripts/brand-electron.mjs",
     "dev": "vite",
-    "dev:desktop": "npm run build:rust && node scripts/brand-electron.mjs && node scripts/dev-desktop.mjs",
+    "dev:desktop": "npm run build:rust && node scripts/dev-desktop.mjs",
     "build:rust": "napi build --platform --manifest-path crates/supermail-core/Cargo.toml --output-dir crates/supermail-core",
     "build:rust:release": "napi build --platform --release --manifest-path crates/supermail-core/Cargo.toml --output-dir crates/supermail-core",
+    "build:proton-bridge": "node scripts/proton-embedded/build.mjs --target desktop",
+    "build:ios:proton": "node scripts/proton-embedded/build.mjs --target ios",
     "build": "tsc && vite build",
     "package": "npm run build:rust:release && npm run build && electron-builder",
     "package:mac": "npm run build:rust:release && npm run build && electron-builder --mac --publish never --config electron-builder.macos-release.json",

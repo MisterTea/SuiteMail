@@ -6,6 +6,7 @@ import QuickLook
 import Security
 import SuiteMailCore
 import UIKit
+import UserNotifications
 import WebKit
 #if DEBUG
 import Network
@@ -149,7 +150,14 @@ enum MailCore {
             _ = try invoke("db_init", ["path": path])
             initialized = true
         }
-        return try invoke(command, args)
+        var forwarded = args
+        if (command.hasPrefix("imap_") || command.hasPrefix("smtp_")),
+           var config = forwarded["config"] as? [String: Any],
+           ProtonBridge.isEmbeddedHost(config["host"] as? String) {
+            try ProtonBridge.configure(&config, smtp: command.hasPrefix("smtp_"))
+            forwarded["config"] = config
+        }
+        return try invoke(command, forwarded)
     }
 
     private static func invoke(_ command: String, _ args: [String: Any]) throws -> Any {
@@ -184,6 +192,7 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
         CAPPluginMethod(name: "getPendingNotificationActions", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "acknowledgeNotificationAction", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "clearThreadNotifications", returnType: CAPPluginReturnPromise)!,
+        CAPPluginMethod(name: "clearAccountNotifications", returnType: CAPPluginReturnPromise)!,
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise)!,
     ]
 
@@ -243,6 +252,22 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             }
             return
         }
+        if command == "proton_available" {
+            call.resolve(["value": ProtonBridge.isAvailable])
+            return
+        }
+        if command == "proton_login" || command == "proton_remove" || command == "proton_status" || command == "proton_repair" {
+            let subcommand = String(command.dropFirst("proton_".count))
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let value = try ProtonBridge.invoke(subcommand, args: args)
+                    call.resolve(["value": value])
+                } catch {
+                    call.reject(error.localizedDescription)
+                }
+            }
+            return
+        }
         let queue = command.hasPrefix("db_") ? MailCore.database :
             command == "credential_key" ? MailCore.keychain : DispatchQueue.global(qos: .userInitiated)
         queue.async {
@@ -260,6 +285,7 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
                     return
                 }
                 if let config = args["config"] as? [String: Any],
+                   !ProtonBridge.isEmbeddedHost(config["host"] as? String),
                    command.hasPrefix("imap_") || command.hasPrefix("smtp_") {
                     guard let security = config["security"] as? String,
                           ["tls", "starttls"].contains(security),
@@ -504,6 +530,25 @@ final class SuiteMailPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDat
             guard let id = call.getString("id") else { call.reject("Missing action ID."); return }
             let outcome = MailActionOutcome(rawValue: call.getString("outcome") ?? "") ?? .failed
             await NotificationActions.shared.acknowledge(id: id, outcome: outcome)
+            call.resolve()
+        }
+    }
+
+    @objc func clearAccountNotifications(_ call: CAPPluginCall) {
+        let accountId = (call.getString("accountId") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !accountId.isEmpty else {
+            call.resolve()
+            return
+        }
+        let targetThreadId = "mailbox:\(accountId)"
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered
+                .filter { $0.request.content.threadIdentifier == targetThreadId }
+                .map { $0.request.identifier }
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
             call.resolve()
         }
     }

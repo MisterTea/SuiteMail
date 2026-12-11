@@ -66,10 +66,19 @@ type request struct {
 	MailboxPassword string
 }
 
+type userSyncState struct {
+	syncing  bool
+	progress float64
+	finished bool
+	failed   bool
+}
+
 type engine struct {
 	*bridge.Bridge
 	certificate string
 	loaded      chan struct{}
+	syncMu      sync.Mutex
+	syncStates  map[string]userSyncState
 }
 
 var state struct {
@@ -177,7 +186,12 @@ func start(directory string, vaultKey []byte) (*engine, error) {
 			b.Close(context.Background())
 			return errors.New("the local Proton mail listeners could not start")
 		}
-		result = &engine{Bridge: b, certificate: certificate, loaded: make(chan struct{})}
+		result = &engine{
+			Bridge:      b,
+			certificate: certificate,
+			loaded:      make(chan struct{}),
+			syncStates:  make(map[string]userSyncState),
+		}
 		go func() {
 			for event := range eventCh {
 				logProtonInfo("event: %T", event)
@@ -188,6 +202,28 @@ func start(directory string, vaultKey []byte) (*engine, error) {
 					default:
 						close(result.loaded)
 					}
+				case events.SyncStarted:
+					result.syncMu.Lock()
+					result.syncStates[ev.UserID] = userSyncState{syncing: true, progress: 0}
+					result.syncMu.Unlock()
+				case events.SyncProgress:
+					result.syncMu.Lock()
+					st := result.syncStates[ev.UserID]
+					st.syncing = true
+					st.progress = ev.Progress
+					result.syncStates[ev.UserID] = st
+					result.syncMu.Unlock()
+				case events.SyncFinished:
+					result.syncMu.Lock()
+					result.syncStates[ev.UserID] = userSyncState{syncing: false, progress: 1, finished: true}
+					result.syncMu.Unlock()
+				case events.SyncFailed:
+					result.syncMu.Lock()
+					st := result.syncStates[ev.UserID]
+					st.syncing = false
+					st.failed = true
+					result.syncStates[ev.UserID] = st
+					result.syncMu.Unlock()
 				case events.UserBadEvent:
 					logProtonInfo("UserBadEvent for %s (%v); triggering automatic resync", ev.UserID, ev.Error)
 					go func(uid string) {
@@ -265,6 +301,11 @@ func (e *engine) login(ctx context.Context, r request) (bridge.UserInfo, error) 
 		return bridge.UserInfo{}, err
 	}
 	handedOff = true
+	e.syncMu.Lock()
+	if st, exists := e.syncStates[id]; !exists || (!st.finished && !st.failed) {
+		e.syncStates[id] = userSyncState{syncing: true, progress: st.progress}
+	}
+	e.syncMu.Unlock()
 	return e.GetUserInfo(id)
 }
 
@@ -293,7 +334,38 @@ func dispatch(r request) (any, error) {
 	e := state.engine
 	switch r.Command {
 	case "status":
-		return map[string]int{"imapPort": e.GetIMAPPort(), "smtpPort": e.GetSMTPPort()}, nil
+		syncing := false
+		progress := 0.0
+		finished := false
+		if r.Email != "" {
+			if info, err := e.QueryUserInfo(r.Email); err == nil {
+				e.syncMu.Lock()
+				if st, ok := e.syncStates[info.UserID]; ok {
+					syncing = st.syncing
+					progress = st.progress
+					finished = st.finished
+				}
+				e.syncMu.Unlock()
+			}
+		} else {
+			e.syncMu.Lock()
+			for _, st := range e.syncStates {
+				if st.syncing {
+					syncing = true
+					if st.progress > progress {
+						progress = st.progress
+					}
+				}
+			}
+			e.syncMu.Unlock()
+		}
+		return map[string]any{
+			"imapPort":     e.GetIMAPPort(),
+			"smtpPort":     e.GetSMTPPort(),
+			"syncing":      syncing,
+			"syncProgress": progress,
+			"syncFinished": finished,
+		}, nil
 	case "login":
 		info, err := e.login(ctx, r)
 		if err != nil {
