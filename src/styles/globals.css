@@ -39,6 +39,13 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Keep landscape phones (< 1024px wide and < 600px tall) in single-pane phone mode. */
+@custom-variant md {
+  @media (min-width: 1024px), (min-width: 768px) and (min-height: 600px) {
+    @slot;
+  }
+}
+
 /*
  * Dark mode overrides — applied when <html class="dark">
  */
@@ -640,7 +647,7 @@ body {
 .native-phone #root > .h-screen {
   height: calc(100dvh - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
 }
-@media (min-width: 768px) {
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 600px) {
   .native-phone #root {
     padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
   }
@@ -689,7 +696,7 @@ body {
 .native-phone [data-android-feedback] { bottom: calc(16px + var(--safe-area-inset-bottom, 0px)); }
 .native-phone [data-sync-failure] { bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone { -webkit-tap-highlight-color: transparent; }
   .native-phone #root > .h-screen {
     height: calc(var(--mobile-viewport-height, 100dvh) - var(--safe-area-inset-top, 0px));
@@ -757,7 +764,7 @@ body {
 .native-phone[data-mobile-keyboard="open"] [data-android-feedback][data-composer-open] {
   top: max(calc(16px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))), calc(var(--mobile-viewport-height, 100dvh) - 200px));
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [data-message-sender-row] { flex-direction: column; align-items: flex-start; gap: 4px; }
   .native-phone [data-message-address-inline] { display: none; }
   .native-phone [data-message-date] { background: transparent; border: 0; padding: 0; }
@@ -766,18 +773,18 @@ body {
     padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [data-thread-pin-toggle] { display: none; }
   /* Phones remount the list after every thread view; replaying the fade-in blanks it mid-action. */
   .native-phone .stagger-in { animation: none; }
   .native-phone .action-feedback-toast { border-radius: 16px; }
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [role="dialog"] .modal-panel { width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; }
   .native-phone [data-action-feedback] { width: max-content; max-width: calc(100vw - 24px); border-radius: 9999px; padding: 4px 14px; }
   .native-phone [data-action-feedback] .truncate { white-space: normal; overflow: visible; }
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [data-app-shell] :is([data-sync-failure], nav[data-mobile-nav]) {
     position: relative;
     flex-shrink: 0;
@@ -787,8 +794,15 @@ body {
   .native-phone [data-bulk-anchor] { bottom: 12px; }
   .native-phone [data-action-feedback] { bottom: calc(88px + var(--safe-area-inset-bottom, 0px)); }
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [data-mail-layout] { padding-bottom: 0; }
+}
+@media (max-width: 1023px) and (max-height: 599px) {
+  .native-phone :is(nav[data-mobile-nav], [data-testid="android-message-actions"]) button {
+    flex-direction: row;
+    min-height: 48px;
+    gap: 6px;
+  }
 }
 
 .ios-app {
@@ -815,7 +829,7 @@ body {
 .ios-app[data-mobile-keyboard="open"] [data-composer-footer] {
   padding-block: 4px;
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .ios-app aside {
     padding-bottom: max(56px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
   }

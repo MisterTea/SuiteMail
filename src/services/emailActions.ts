@@ -1,5 +1,6 @@
 import { isIOSLocalDraft, removeIOSDraft } from "@/services/draft/iosDrafts";
 import { isIOS } from "@/platform/ios";
+import { isPhoneViewport } from "@/utils/viewport";
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -114,7 +115,7 @@ export function removeThreadAndAdvance(threadId: string, accountId?: string): vo
     (accountId !== undefined && selectedId === JSON.stringify([accountId, threadId]));
   useThreadStore.getState().removeThread(threadId);
   if (!wasViewed) return;
-  if (typeof window !== "undefined" && window.innerWidth < 768) {
+  if (isPhoneViewport()) {
     if (wasViewed) navigateBack();
   } else if (nextId) {
     navigateToThread(nextId);

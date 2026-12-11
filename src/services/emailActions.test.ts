@@ -347,6 +347,29 @@ describe("emailActions", () => {
         }
       });
 
+      it("navigates back on a landscape phone when the viewed thread is removed", () => {
+        const originalWidth = window.innerWidth;
+        const originalHeight = window.innerHeight;
+        Object.defineProperty(window, "innerWidth", { value: 915, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 412, configurable: true });
+        try {
+          vi.mocked(getSelectedThreadId).mockReturnValue("t2");
+          vi.mocked(useThreadStore.getState).mockReturnValue(createMockThreadStoreState({
+            threads,
+            updateThread: mockUpdateThread,
+            removeThread: mockRemoveThread,
+          }) as never);
+
+          removeThreadAndAdvance("t2");
+          expect(mockRemoveThread).toHaveBeenCalledWith("t2");
+          expect(navigateToThread).not.toHaveBeenCalled();
+          expect(navigateBack).toHaveBeenCalledTimes(1);
+        } finally {
+          Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+          Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+        }
+      });
+
       it("does not navigateBack on mobile when removing a thread while on the list view", () => {
         const originalWidth = window.innerWidth;
         Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });

@@ -4,6 +4,7 @@ import type { ColorThemeId } from "@/constants/themes";
 import type { CalendarView } from "@/components/calendar/CalendarToolbar";
 import type { SyncProgress } from "@/services/gmail/sync";
 import { DEFAULT_MESSAGE_ACTION_LAYOUT, MESSAGE_ACTION_LAYOUT_KEY, type MessageActionLayout } from "@/constants/messageActions";
+import { isPhoneViewport } from "@/utils/viewport";
 
 type AccountSyncProgress = SyncProgress & { paused?: true };
 
@@ -85,7 +86,7 @@ export const useUIStore = create<UIState>((set) => ({
   readFilter: "all",
   emailListWidth: 320,
   emailDensity: "default",
-  fontScale: typeof window !== "undefined" && window.innerWidth < 768 ? "large" : "default",
+  fontScale: isPhoneViewport() ? "large" : "default",
   colorTheme: "leaf",
   inboxViewMode: "unified",
   calendarView: "month",
