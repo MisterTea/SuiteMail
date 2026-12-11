@@ -112,6 +112,20 @@ final class MailNotifications {
         return null;
     }
 
+    static int actionIconRes(String action) {
+        if (action == null) return 0;
+        switch (action) {
+            case "archive":
+                return R.drawable.ic_notification_archive;
+            case "mark_read":
+                return R.drawable.ic_notification_mark_read;
+            case "reply":
+                return R.drawable.ic_notification_reply;
+            default:
+                return 0;
+        }
+    }
+
     static final String TOAST_OUTCOME_SUCCESS = "success";
     static final String TOAST_OUTCOME_QUEUED = "queued";
     static final String TOAST_OUTCOME_FAILED = "failed";
@@ -259,6 +273,7 @@ final class MailNotifications {
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
@@ -333,6 +348,11 @@ final class MailNotifications {
         String extraJson,
         CharSequence[] choices
     ) {
+        NotificationCompat.Action.WearableExtender wearableActionExtender =
+            new NotificationCompat.Action.WearableExtender()
+                .setAvailableOffline(false)
+                .setHintDisplayActionInline(true);
+
         PendingIntent archiveIntent = PendingIntent.getBroadcast(
             context,
             requestCode(notificationId, SLOT_ARCHIVE),
@@ -340,9 +360,14 @@ final class MailNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
         builder.addAction(
-            new NotificationCompat.Action.Builder(0, context.getString(R.string.notification_action_archive), archiveIntent)
+            new NotificationCompat.Action.Builder(
+                actionIconRes("archive"),
+                context.getString(R.string.notification_action_archive),
+                archiveIntent
+            )
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE)
                 .setShowsUserInterface(false)
+                .extend(wearableActionExtender)
                 .build()
         );
 
@@ -353,9 +378,14 @@ final class MailNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
         builder.addAction(
-            new NotificationCompat.Action.Builder(0, context.getString(R.string.notification_action_mark_read), markReadIntent)
+            new NotificationCompat.Action.Builder(
+                actionIconRes("mark_read"),
+                context.getString(R.string.notification_action_mark_read),
+                markReadIntent
+            )
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
                 .setShowsUserInterface(false)
+                .extend(wearableActionExtender)
                 .build()
         );
 
@@ -374,11 +404,16 @@ final class MailNotifications {
             remoteInput.setChoices(choices);
         }
         builder.addAction(
-            new NotificationCompat.Action.Builder(0, context.getString(R.string.notification_action_reply), replyIntent)
+            new NotificationCompat.Action.Builder(
+                actionIconRes("reply"),
+                context.getString(R.string.notification_action_reply),
+                replyIntent
+            )
                 .addRemoteInput(remoteInput.build())
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(false)
                 .setAllowGeneratedReplies(choices.length == 0)
+                .extend(wearableActionExtender)
                 .build()
         );
     }

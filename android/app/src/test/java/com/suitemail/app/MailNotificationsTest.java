@@ -67,6 +67,18 @@ public class MailNotificationsTest {
         assertEquals(12, codes.size());
     }
 
+    @Test public void providesDistinctNonZeroIconsForWatchActions() {
+        int archiveIcon = MailNotifications.actionIconRes("archive");
+        int markReadIcon = MailNotifications.actionIconRes("mark_read");
+        int replyIcon = MailNotifications.actionIconRes("reply");
+        assertNotEquals(0, archiveIcon);
+        assertNotEquals(0, markReadIcon);
+        assertNotEquals(0, replyIcon);
+        assertEquals(3, new HashSet<>(Arrays.asList(archiveIcon, markReadIcon, replyIcon)).size());
+        assertEquals(0, MailNotifications.actionIconRes("unknown"));
+        assertEquals(0, MailNotifications.actionIconRes(null));
+    }
+
     @Test public void selectsToastMessageNamesForEachActionOutcome() {
         assertEquals("notification_toast_archived", MailNotifications.toastMessageName("archive", "success"));
         assertEquals("notification_toast_archive_queued", MailNotifications.toastMessageName("archive", "queued"));
