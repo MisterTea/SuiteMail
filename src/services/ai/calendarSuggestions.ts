@@ -68,16 +68,17 @@ export async function getCalendarSuggestions(
   userEmail: string,
   attachments: ReadonlyArray<Pick<DbAttachment, "filename" | "mime_type">> = [],
 ): Promise<CalendarSuggestion[]> {
-  if (hasIcsAttachment(attachments) || isGoogleCalendarReminder(message) || !await isAiAvailable(message.account_id)) return [];
+  if (hasIcsAttachment(attachments) || isGoogleCalendarReminder(message)) return [];
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const target = serialize(message);
   const earlier = context.filter((item) => item.id !== message.id && item.date <= message.date).slice(-6).map(serialize);
   const input = JSON.stringify({ target, earlier, userEmail, timeZone, version: 3 });
-  const hash = await fingerprint(input);
-  const key = `${message.account_id}:${message.thread_id}:${message.id}:${hash}`;
+  const key = `${message.account_id}:${message.thread_id}:${message.id}:${input}`;
   const existing = pending.get(key);
   if (existing) return existing;
   const promise = (async () => {
+    if (!await isAiAvailable(message.account_id)) return [];
+    const hash = await fingerprint(input);
     const type = `calendar_suggestions:${message.id}`;
     const cached = await getAiCache(message.account_id, message.thread_id, type).catch(() => null);
     if (cached) {
