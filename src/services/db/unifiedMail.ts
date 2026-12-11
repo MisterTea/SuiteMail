@@ -36,6 +36,10 @@ export async function getUnifiedThreads(
      )
      WHERE t.account_id IN (SELECT value FROM json_each($1))
        AND t.is_filtered = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels spam
+         WHERE spam.account_id = t.account_id AND spam.thread_id = t.id AND spam.label_id = 'SPAM'
+       )
        ${inbox ? "AND m.rowid IS NOT NULL" : ""}
        AND ($2 IS NULL OR ($2 = 'STARRED' AND t.is_starred = 1) OR EXISTS (
          SELECT 1 FROM thread_labels l WHERE l.account_id = t.account_id AND l.thread_id = t.id AND l.label_id = $2

@@ -107,4 +107,40 @@ describe("All Accounts", () => {
     fireEvent.click(unread);
     expect(await screen.findByText("No conversations found.")).toBeInTheDocument();
   });
+
+  it("does not show spam mail in any All Accounts view", async () => {
+    sqlite.exec(`
+      INSERT INTO threads (account_id, id, subject, snippet, last_message_at, is_read, is_starred) VALUES
+        ('work', 'ham', 'Legit email', 'Hello', 30, 0, 1),
+        ('work', 'spam-unread', 'Unread spam offer', 'Buy now', 40, 0, 1),
+        ('home', 'spam-inbox', 'Inbox spam offer', 'Win prize', 50, 1, 0);
+      INSERT INTO thread_labels VALUES
+        ('work', 'ham', 'INBOX'),
+        ('work', 'ham', 'SENT'),
+        ('work', 'ham', 'DRAFT'),
+        ('work', 'spam-unread', 'SPAM'),
+        ('work', 'spam-unread', 'SENT'),
+        ('work', 'spam-unread', 'DRAFT'),
+        ('home', 'spam-inbox', 'SPAM'),
+        ('home', 'spam-inbox', 'INBOX');
+      INSERT INTO messages VALUES
+        ('work', 'ham', 'm-ham', 'Colleague', 'colleague@example.test', NULL, 'Hello', 30, NULL),
+        ('work', 'spam-unread', 'm-spam-1', 'Spammer', 'spam@bad.test', NULL, 'Buy now', 40, NULL),
+        ('home', 'spam-inbox', 'm-spam-2', 'Spammer', 'spam2@bad.test', NULL, 'Win prize', 50, NULL);
+    `);
+    render(<UnifiedMailbox />);
+
+    // Default Unread view
+    expect(await screen.findByText("Legit email")).toBeInTheDocument();
+    expect(screen.queryByText("Unread spam offer")).toBeNull();
+    expect(screen.queryByText("Inbox spam offer")).toBeNull();
+
+    const folders = within(screen.getByLabelText("Mail folders"));
+    for (const folderName of ["Inbox", "All mail", "Starred", "Sent", "Drafts"]) {
+      fireEvent.click(folders.getByRole("button", { name: folderName, exact: true }));
+      expect(await screen.findByText("Legit email")).toBeInTheDocument();
+      expect(screen.queryByText("Unread spam offer")).toBeNull();
+      expect(screen.queryByText("Inbox spam offer")).toBeNull();
+    }
+  });
 });
