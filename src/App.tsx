@@ -609,9 +609,11 @@ export default function App() {
         }
       } else if (status === "error" || status === "interrupted") {
         if (status === "error") {
+          const mailbox = useAccountStore.getState().accounts.find((a) => a.id === accountId)?.email;
+          const prefix = mailbox ? `${mailbox} sync failed` : "Sync failed";
           useUIStore.getState().setAccountSyncError(
             accountId,
-            error ? `Sync failed: ${formatSyncError(error)}` : "Sync failed",
+            error ? `${prefix}: ${formatSyncError(error)}` : prefix,
           );
         }
         // Still dispatch sync-done so the UI refreshes with any partially stored data

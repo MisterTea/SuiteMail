@@ -129,6 +129,7 @@ test('Fixed-width newsletters reflow at phone widths', async ({ page }) => {
         <h1 style="font-size:32px;margin:0">Community Weekly: SpaceX gets a permit for a 750 MW Texas gas plant</h1>
         <p>Plus data center deals in Odessa and Hunt County, and five Texas AI events.</p>
         <p>https://example.com/a-very-long-address-without-any-ordinary-spaces-to-wrap-onto-the-next-line</p>
+        <p>Script: `infra/pipelines/trossen_w26_from_w25br12_longthink_drgrpo_verylongname.sh`</p>
       </div>
     </td></tr></table>
   </center>`;

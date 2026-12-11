@@ -15,6 +15,7 @@ import { getGmailClient } from "@/services/gmail/tokenManager";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { MessageMetadataPopover } from "./MessageMetadataPopover";
+import { HtmlSourceModal } from "./HtmlSourceModal";
 import { Archive, Trash2, MailOpen, Mail, Star, Clock, Ban, Pin, MailMinus, BellRing, VolumeX, Reply, ReplyAll, Forward, FolderInput, Printer, Download, ExternalLink, PanelRightClose, PanelRightOpen, ListTodo, ArrowLeft, Menu, MoreHorizontal } from "lucide-react";
 import type { DbMessage } from "@/services/db/messages";
 import { insertFollowUpReminder, getFollowUpForThread, cancelFollowUpForThread } from "@/services/db/followUpReminders";
@@ -64,6 +65,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [metadataThreadId, setMetadataThreadId] = useState<string | null>(null);
+  const [htmlSourceThreadId, setHtmlSourceThreadId] = useState<string | null>(null);
   const updateThread = useThreadStore((s) => s.updateThread);
   const removeThread = useThreadStore((s) => s.removeThread);
   const activeAccountId = thread.accountId;
@@ -362,6 +364,11 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       run: () => setMetadataThreadId(thread.id),
       available: !!activeAccountId && hasLastMessage,
     },
+    htmlSource: {
+      title: "View HTML source",
+      run: () => setHtmlSourceThreadId(thread.id),
+      available: hasLastMessage,
+    },
     markRead: {
       title: thread.isRead ? "Mark unread" : "Mark read",
       label: thread.isRead ? "Mark unread" : "Mark read",
@@ -405,7 +412,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
 
   const isAvailable = (id: MessageActionId) => actions[id].available !== false && !!actions[id].run;
   const topActions = androidMobile ? messageActionLayout.topBar.filter(isAvailable) : [];
-  const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "metadata"] as const).filter(isAvailable);
+  const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "metadata", "htmlSource"] as const).filter(isAvailable);
   const phoneActionClass = "flex min-h-16 min-w-0! flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10 disabled:opacity-50";
 
   return (
@@ -466,6 +473,12 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           onClose={() => setMetadataThreadId(null)}
         />
       )}
+      {htmlSourceThreadId === thread.id && messages && (
+        <HtmlSourceModal
+          messages={messages}
+          onClose={() => setHtmlSourceThreadId(null)}
+        />
+      )}
       {!androidMobile && (<>
       <div className="flex items-center flex-nowrap gap-1 px-2 md:px-3.5 py-1.5 border-b border-border-primary/80 bg-bg-secondary/70 backdrop-blur-md overflow-x-auto scrollbar-none touch-pan-x shrink-0">
         {/* Mobile Back & Menu buttons */}
@@ -490,7 +503,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
             className="w-12 h-12 min-w-[48px] min-h-[48px] text-text-secondary hover:bg-bg-hover active:scale-90 transition-all rounded-full touch-manipulation"
           />
         </div>
-        {(onTranslate || (activeAccountId && hasLastMessage)) && (
+        {(onTranslate || hasLastMessage) && (
           <Button
             variant="secondary"
             iconOnly

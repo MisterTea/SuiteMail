@@ -1,5 +1,5 @@
 import {
-  Archive, Ban, BellRing, Clock, FolderInput, Forward, Info, Languages,
+  Archive, Ban, BellRing, Clock, Code2, FolderInput, Forward, Info, Languages,
   Mail, MailMinus, Pin, Reply, ReplyAll, Star, Trash2, VolumeX,
 } from "lucide-react";
 
@@ -11,6 +11,7 @@ export const MESSAGE_ACTIONS = {
   reply: { label: "Reply", icon: Reply },
   translate: { label: "Translate", icon: Languages },
   metadata: { label: "View metadata", icon: Info },
+  htmlSource: { label: "View HTML source", icon: Code2 },
   markRead: { label: "Mark read or unread", icon: Mail },
   pin: { label: "Pin or unpin", icon: Pin },
   snooze: { label: "Snooze", icon: Clock },

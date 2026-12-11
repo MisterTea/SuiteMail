@@ -296,7 +296,11 @@ export function EmailRenderer({
         overflow-wrap: anywhere;
       }
       table {
-        /* Keep whole words in the minimum width of auto-sized columns. */
+        overflow-wrap: anywhere;
+      }
+      th:not(:only-child),
+      td:not(:only-child) {
+        /* Keep whole words in the minimum width of auto-sized multi-column cells. */
         overflow-wrap: break-word;
       }
       [style*="--suitemail-email-width-limit"] {
