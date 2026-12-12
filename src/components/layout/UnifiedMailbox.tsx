@@ -18,6 +18,7 @@ import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { ThreadViewLoader } from "../email/ThreadViewLoader";
 import { ThreadSwipeBackdrop } from "../email/ThreadSwipeBackdrop";
 import { MailListScrollArea } from "./MailListScrollArea";
+import { SyncStatusBanner } from "./SyncStatusBanner";
 
 const PAGE_SIZE = 50;
 const VIEWS = [
@@ -225,6 +226,7 @@ export function UnifiedMailbox() {
             <Inbox size={18} />
             <h2 className="font-semibold">All Accounts</h2>
           </div>
+          <SyncStatusBanner />
           <label className="flex items-center gap-2 rounded-lg border border-border-primary px-3">
             <Search size={16} />
             <input type="search" aria-label="Search all accounts" placeholder="Search all accounts" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE); }} className="w-full bg-transparent py-2 outline-none" />

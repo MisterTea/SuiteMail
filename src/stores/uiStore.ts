@@ -6,7 +6,7 @@ import type { SyncProgress } from "@/services/gmail/sync";
 import { DEFAULT_MESSAGE_ACTION_LAYOUT, MESSAGE_ACTION_LAYOUT_KEY, type MessageActionLayout } from "@/constants/messageActions";
 import { isPhoneViewport } from "@/utils/viewport";
 
-type AccountSyncProgress = SyncProgress & { paused?: true };
+export type AccountSyncProgress = SyncProgress & { paused?: true };
 
 export function isSyncInProgress(progress: AccountSyncProgress | null | undefined): boolean {
   return progress !== undefined && !progress?.paused;

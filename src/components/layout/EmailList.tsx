@@ -9,7 +9,7 @@ import { CSSTransition } from "react-transition-group";
 import { ThreadCard } from "../email/ThreadCard";
 import { MailListScrollArea } from "./MailListScrollArea";
 import { CategoryTabs } from "../email/CategoryTabs";
-import { SyncLogPopover } from "./SyncLogPopover";
+import { SyncStatusBanner } from "./SyncStatusBanner";
 import { SearchBar } from "../search/SearchBar";
 import { EmailListSkeleton } from "../ui/Skeleton";
 import { useThreadStore, type Thread } from "@/stores/threadStore";
@@ -33,7 +33,6 @@ import { getDb } from "@/services/db/connection";
 import { addSettingChangeListener } from "@/services/db/settings";
 import { AICORE_READY_EVENT } from "@/services/ai/providers/aicoreProvider";
 import { MANUAL_MAIL_REFRESH_EVENT, refreshMail } from "@/services/gmail/refreshMail";
-import { LARGE_SYNC_PROGRESS_THRESHOLD } from "@/services/gmail/sync";
 import { archiveThread, trashThread, permanentDeleteThread, spamThread, markThreadRead, starThread } from "@/services/emailActions";
 import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
 import { setVisibleMailList } from "@/services/mailListCursor";
@@ -122,22 +121,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const selectAll = useThreadStore((s) => s.selectAll);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
   const account = useAccountStore((s) => s.accounts.find((account) => account.id === activeAccountId));
-  const accountProvider = account?.provider;
   const syncProgress = useUIStore((s) => activeAccountId ? s.accountSyncProgress[activeAccountId] : undefined);
   const isAccountSyncing = isSyncInProgress(syncProgress);
   const [isCheckingForMail, setIsCheckingForMail] = useState(false);
-  const [syncLogOpen, setSyncLogOpen] = useState(false);
-  const showsMessageProgress = accountProvider === "ews" || accountProvider === "msgraph" || accountProvider === "imap"
-    || accountProvider === "gmail" || accountProvider === "gmail_api";
   const showInitialSync = account?.isActive && account.initialSyncPending;
-  const hasLargeKnownSync = !showInitialSync && showsMessageProgress && syncProgress?.phase === "messages"
-    && syncProgress.total >= LARGE_SYNC_PROGRESS_THRESHOLD;
-  const syncedMessageCount = !showInitialSync && showsMessageProgress && syncProgress?.phase === "messages" ? syncProgress.current : 0;
-  const largeSyncPercent = hasLargeKnownSync
-    ? Math.min(100, Math.floor((syncProgress.current / syncProgress.total) * 100))
-    : undefined;
-  const showSyncProgressBar = hasLargeKnownSync
-    || (syncedMessageCount >= LARGE_SYNC_PROGRESS_THRESHOLD && (syncProgress?.total ?? 0) === 0);
   const checkForNewMail = async () => {
     if (!activeAccountId || isAccountSyncing || isCheckingForMail) return;
     setIsCheckingForMail(true);
@@ -783,44 +770,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
               `${filteredThreads.length}${hasMore && filteredThreads.length % PAGE_SIZE === 0 ? "+" : ""} conversation${filteredThreads.length === 1 && !(hasMore && filteredThreads.length % PAGE_SIZE === 0) ? "" : "s"}`
             )}
           </span>
-          <div role="status">
-            {(hasLargeKnownSync || syncedMessageCount > 0) && (
-              <div className="mt-1 space-y-1 max-w-[240px]">
-                <button
-                  type="button"
-                  onClick={() => setSyncLogOpen(true)}
-                  className="flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary underline-offset-2 hover:underline cursor-pointer text-left tabular-nums"
-                  title="View sync activity log"
-                >
-                  <RefreshCw size={12} aria-hidden="true" className="shrink-0 text-accent motion-safe:animate-spin" />
-                  {hasLargeKnownSync
-                    ? `Syncing ${syncProgress.current.toLocaleString()} of ${syncProgress.total.toLocaleString()} messages (${largeSyncPercent}%)`
-                    : `${syncedMessageCount.toLocaleString()} ${syncedMessageCount === 1 ? "message" : "messages"} synced`}
-                </button>
-                {showSyncProgressBar && (
-                  <div
-                    role="progressbar"
-                    aria-label="Syncing mail"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={largeSyncPercent}
-                    aria-valuetext={hasLargeKnownSync
-                      ? `${syncProgress.current.toLocaleString()} of ${syncProgress.total.toLocaleString()} messages`
-                      : undefined}
-                    className="h-1.5 w-full overflow-hidden rounded-full bg-accent/15"
-                  >
-                    <div
-                      className={`h-full rounded-full bg-accent ${largeSyncPercent === undefined
-                        ? "motion-safe:animate-pulse [.reduce-motion_&]:animate-none"
-                        : "motion-safe:transition-[width] [.reduce-motion_&]:transition-none"}`}
-                      style={{ width: largeSyncPercent === undefined ? "35%" : `${largeSyncPercent}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          {syncLogOpen ? <SyncLogPopover onClose={() => setSyncLogOpen(false)} /> : null}
+          <SyncStatusBanner hidden={Boolean(showInitialSync)} />
         </div>
         <select
           value={readFilter}

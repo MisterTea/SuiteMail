@@ -157,9 +157,9 @@ describe("EmailList focused and other empty states", () => {
       setAccountSyncing("acc1", true, { phase: "messages", current: 40, total: 0 });
       setAccountSyncing("another-account", true, { phase: "messages", current: 80, total: 0 });
     });
-    expect(screen.getByRole("status")).toHaveTextContent("40 messages synced");
+    expect(screen.getByRole("status")).toHaveTextContent("user@domain.com 40 messages synced");
 
-    fireEvent.click(screen.getByRole("button", { name: "40 messages synced" }));
+    fireEvent.click(screen.getByRole("button", { name: "user@domain.com 40 messages synced" }));
     expect(screen.getByRole("dialog", { name: "Sync Activity Log" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close sync log" }));
     expect(screen.queryByRole("dialog", { name: "Sync Activity Log" })).not.toBeInTheDocument();
@@ -177,26 +177,46 @@ describe("EmailList focused and other empty states", () => {
 
     // Small sync: no progress bar
     act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 5, total: 0 }));
-    expect(screen.getByRole("status")).toHaveTextContent("5 messages synced");
+    expect(screen.getByRole("status")).toHaveTextContent("user@domain.com 5 messages synced");
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 
     // Large sync with known total: determinate progress bar from 0% -> 50% -> 100%
     act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 0, total: 60 }));
-    expect(screen.getByRole("status")).toHaveTextContent("Syncing 0 of 60 messages (0%)");
+    expect(screen.getByRole("status")).toHaveTextContent("user@domain.com 0 of 60 messages (0%)");
     const bar = screen.getByRole("progressbar", { name: "Syncing mail" });
     expect(bar).toHaveAttribute("aria-valuenow", "0");
 
     act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 30, total: 60 }));
-    expect(screen.getByRole("status")).toHaveTextContent("Syncing 30 of 60 messages (50%)");
+    expect(screen.getByRole("status")).toHaveTextContent("user@domain.com 30 of 60 messages (50%)");
     expect(bar).toHaveAttribute("aria-valuenow", "50");
 
     // Large sync without known total: indeterminate progress bar
     act(() => setAccountSyncing("acc1", true, { phase: "messages", current: 25, total: 0 }));
-    expect(screen.getByRole("status")).toHaveTextContent("25 messages synced");
+    expect(screen.getByRole("status")).toHaveTextContent("user@domain.com 25 messages synced");
     expect(screen.getByRole("progressbar", { name: "Syncing mail" })).not.toHaveAttribute("aria-valuenow");
 
     act(() => setAccountSyncing("acc1", false));
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("shows the syncing mailbox progress even when viewing a different mailbox", () => {
+    vi.mocked(useActiveLabel).mockReturnValue("inbox");
+    useAccountStore.setState({
+      accounts: [
+        { id: "acc1", email: "work@domain.com", displayName: "Work", avatarUrl: null, isActive: true, provider: "imap" },
+        { id: "acc2", email: "personal@gmail.com", displayName: "Personal", avatarUrl: null, isActive: true, provider: "gmail_api" },
+      ],
+      activeAccountId: "acc1",
+    });
+    const { setAccountSyncing } = useUIStore.getState();
+    render(<EmailList />);
+
+    act(() => setAccountSyncing("acc2", true, { phase: "messages", current: 16, total: 64 }));
+    expect(screen.getByRole("status")).toHaveTextContent("personal@gmail.com 16 of 64 messages (25%)");
+    expect(screen.getByRole("progressbar", { name: "Syncing mail" })).toHaveAttribute("aria-valuenow", "25");
+
+    act(() => setAccountSyncing("acc2", false));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("shows initial sync progress from the moment a mailbox is added until sync completes", async () => {
