@@ -1,4 +1,4 @@
-import { GmailClient, type GmailMessage, type GmailThread } from "./client";
+import { GmailClient, type GmailHistoryItem, type GmailMessage, type GmailThread } from "./client";
 import { parseGmailMessage, type ParsedMessage } from "./messageParser";
 import { upsertLabel } from "../db/labels";
 import { deleteThread, upsertThread, setThreadLabels, getThreadLabelIds, getThreadById, getUnfilteredThreadIds } from "../db/threads";
@@ -24,6 +24,8 @@ const LIST_PAGE_SIZE = 500;
 export const BODY_PREFETCH_DAYS = 30;
 /** Show a determinate progress bar during delta syncs once at least this many items need fetching. */
 export const LARGE_SYNC_PROGRESS_THRESHOLD = 20;
+/** Target number of affected messages per delta sync checkpoint chunk (~2 Gmail quota bursts). */
+export const DELTA_SYNC_CHUNK_SIZE = 32;
 
 async function loadAutoArchiveCategories(accountId: string): Promise<Set<string>> {
   return getMailboxAutoArchiveCategories(accountId);
@@ -491,6 +493,95 @@ interface ThreadPlan {
  * messages.get (batched), and a thread is only re-downloaded when the history can't describe it
  * (a reply to a thread that isn't stored locally, or a label change on an unknown thread).
  */
+interface HistoryChunk {
+  items: GmailHistoryItem[];
+  checkpointId?: string;
+}
+
+function collectHistoryChanges(items: GmailHistoryItem[]): {
+  changes: Map<string, MessageChange>;
+  byThread: Map<string, [string, MessageChange][]>;
+  newInboxMessageIds: Set<string>;
+} {
+  const changes = new Map<string, MessageChange>();
+  const newInboxMessageIds = new Set<string>();
+  const change = (message: { id: string; threadId: string }): MessageChange => {
+    let entry = changes.get(message.id);
+    if (!entry) {
+      entry = { threadId: message.threadId, added: false, deleted: false, labelsAdded: new Set(), labelsRemoved: new Set() };
+      changes.set(message.id, entry);
+    }
+    return entry;
+  };
+  for (const item of items) {
+    for (const { message } of item.messagesAdded ?? []) {
+      const entry = change(message);
+      entry.added = true;
+      entry.deleted = false;
+      const labels = message.labelIds ?? [];
+      if (labels.includes("INBOX") && labels.includes("UNREAD")) newInboxMessageIds.add(message.id);
+    }
+    for (const { message } of item.messagesDeleted ?? []) change(message).deleted = true;
+    for (const { message, labelIds } of item.labelsAdded ?? []) {
+      const entry = change(message);
+      for (const label of labelIds ?? []) { entry.labelsAdded.add(label); entry.labelsRemoved.delete(label); }
+    }
+    for (const { message, labelIds } of item.labelsRemoved ?? []) {
+      const entry = change(message);
+      for (const label of labelIds ?? []) { entry.labelsRemoved.add(label); entry.labelsAdded.delete(label); }
+    }
+  }
+  const byThread = new Map<string, [string, MessageChange][]>();
+  for (const [messageId, entry] of changes) {
+    const list = byThread.get(entry.threadId) ?? [];
+    list.push([messageId, entry]);
+    byThread.set(entry.threadId, list);
+  }
+  return { changes, byThread, newInboxMessageIds };
+}
+
+/**
+ * Split ordered Gmail history records into chronological chunks so deltaSync can persist
+ * progress incrementally via each chunk's final `item.id` (startHistoryId is exclusive).
+ */
+function splitHistoryChunks(items: GmailHistoryItem[], targetCount: number): HistoryChunk[] {
+  if (items.length === 0) return [];
+  const chunks: HistoryChunk[] = [];
+  let current: GmailHistoryItem[] = [];
+  let seenMessages = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    current.push(item);
+    for (const { message } of item.messagesAdded ?? []) seenMessages.add(message.id);
+    for (const { message } of item.messagesDeleted ?? []) seenMessages.add(message.id);
+    for (const { message } of item.labelsAdded ?? []) seenMessages.add(message.id);
+    for (const { message } of item.labelsRemoved ?? []) seenMessages.add(message.id);
+    const nextItem = items[i + 1];
+    const canCutHere = Boolean(item.id) && (!nextItem || item.id !== nextItem.id);
+    if (seenMessages.size >= targetCount && canCutHere) {
+      chunks.push({ items: current, checkpointId: item.id });
+      current = [];
+      seenMessages = new Set<string>();
+    }
+  }
+  if (current.length > 0) {
+    const lastId = current[current.length - 1]?.id;
+    chunks.push({ items: current, checkpointId: lastId || undefined });
+  }
+  return chunks;
+}
+
+/**
+ * Delta sync: fetch only changes since last sync using history API.
+ *
+ * Label changes are applied locally from the history records, new messages are fetched with
+ * messages.get (batched), and a thread is only re-downloaded when the history can't describe it
+ * (a reply to a thread that isn't stored locally, or a label change on an unknown thread).
+ *
+ * Large history backlogs are processed in chronological chunks and checkpointed after each chunk
+ * via `persistHistory(accountId, chunkLastItemId)` so interruptions or rate limits never lose
+ * prior progress.
+ */
 export async function deltaSync(
   client: GmailClient,
   accountId: string,
@@ -498,58 +589,55 @@ export async function deltaSync(
   persistHistory: typeof updateAccountSyncState = updateAccountSyncState,
   onMessagesStored?: (count: number) => void,
   onProgress?: SyncProgressCallback,
-  options?: { suppressNotifications?: boolean },
+  options?: {
+    suppressNotifications?: boolean;
+    shouldStop?: () => boolean;
+    chunkSize?: number;
+    onPaused?: () => void;
+  },
 ): Promise<boolean> {
   try {
-    // Paginate through all history pages
-    const changes = new Map<string, MessageChange>();
-    const newInboxMessageIds = new Set<string>();
+    // Paginate through all history pages (2 quota units/page) to get ordered items & total scope.
+    const historyItems: GmailHistoryItem[] = [];
     let latestHistoryId = lastHistoryId;
     let pageToken: string | undefined;
-    const change = (message: { id: string; threadId: string }): MessageChange => {
-      let entry = changes.get(message.id);
-      if (!entry) {
-        entry = { threadId: message.threadId, added: false, deleted: false, labelsAdded: new Set(), labelsRemoved: new Set() };
-        changes.set(message.id, entry);
-      }
-      return entry;
-    };
 
     do {
       const response = await client.getHistory(lastHistoryId, undefined, pageToken);
       latestHistoryId = response.historyId;
       for (const item of response.history ?? []) {
-        for (const { message } of item.messagesAdded ?? []) {
-          const entry = change(message);
-          entry.added = true;
-          entry.deleted = false;
-          // Track new unread inbox messages for notifications
-          const labels = message.labelIds ?? [];
-          if (labels.includes("INBOX") && labels.includes("UNREAD")) newInboxMessageIds.add(message.id);
-        }
-        for (const { message } of item.messagesDeleted ?? []) change(message).deleted = true;
-        for (const { message, labelIds } of item.labelsAdded ?? []) {
-          const entry = change(message);
-          for (const label of labelIds ?? []) { entry.labelsAdded.add(label); entry.labelsRemoved.delete(label); }
-        }
-        for (const { message, labelIds } of item.labelsRemoved ?? []) {
-          const entry = change(message);
-          for (const label of labelIds ?? []) { entry.labelsRemoved.add(label); entry.labelsAdded.delete(label); }
-        }
+        historyItems.push(item);
       }
       pageToken = response.nextPageToken;
     } while (pageToken);
 
-    const byThread = new Map<string, [string, MessageChange][]>();
-    for (const [messageId, entry] of changes) {
-      const list = byThread.get(entry.threadId) ?? [];
-      list.push([messageId, entry]);
-      byThread.set(entry.threadId, list);
-    }
+    const chunkTarget = Math.max(1, options?.chunkSize ?? DELTA_SYNC_CHUNK_SIZE);
+    const chunks = splitHistoryChunks(historyItems, chunkTarget);
 
-    if (byThread.size === 0) {
+    if (chunks.length === 0) {
       await persistHistory(accountId, latestHistoryId);
       return false;
+    }
+
+    // Track messages that are deleted later in this history window (and never re-added afterward)
+    // so earlier chunks don't waste quota downloading messages that will be deleted before the end.
+    const lastActionIndex = new Map<string, { added: number; deleted: number }>();
+    for (let i = 0; i < historyItems.length; i++) {
+      const item = historyItems[i]!;
+      for (const { message } of item.messagesAdded ?? []) {
+        const rec = lastActionIndex.get(message.id) ?? { added: -1, deleted: -1 };
+        rec.added = i;
+        lastActionIndex.set(message.id, rec);
+      }
+      for (const { message } of item.messagesDeleted ?? []) {
+        const rec = lastActionIndex.get(message.id) ?? { added: -1, deleted: -1 };
+        rec.deleted = i;
+        lastActionIndex.set(message.id, rec);
+      }
+    }
+    const deletedEventually = new Set<string>();
+    for (const [id, rec] of lastActionIndex) {
+      if (rec.deleted > rec.added) deletedEventually.add(id);
     }
 
     // Load settings once for the whole sync cycle
@@ -558,183 +646,230 @@ export async function deltaSync(
     const { smart: smartNotifications, categories: notifyCategories } = await getMailboxNotificationFilters(accountId);
     const vipSenders = smartNotifications ? await getVipSenders(accountId) : new Set<string>();
 
-    // 1. Plan each affected thread from local state (newest activity first).
-    const plans: ThreadPlan[] = [];
-    for (const [threadId, threadChanges] of [...byThread].reverse()) {
-      // Skip metadata overwrite for threads with pending local changes
-      const pendingOps = await getPendingOpsForResource(accountId, threadId);
-      if (pendingOps.length > 0) {
-        console.log(`[deltaSync] Skipping thread ${threadId}: has ${pendingOps.length} pending local ops`);
+    // Estimate total fetches across multi-chunk backlogs so the progress bar stays smooth and monotonic.
+    const chunkCollected = chunks.map((chunk) => collectHistoryChanges(chunk.items));
+    const chunkEstimates = chunkCollected.map(({ changes }) => {
+      let est = 0;
+      for (const [id, c] of changes) {
+        if (c.added && !c.deleted && !deletedEventually.has(id)) est++;
+      }
+      return est;
+    });
+    let totalWork = chunkEstimates.reduce((sum, n) => sum + n, 0);
+    let fetchBase = 0;
+    let progressStarted = false;
+    let appliedAny = false;
+    let paused = false;
+
+    for (let ci = 0; ci < chunks.length; ci++) {
+      if (ci > 0 && options?.shouldStop?.()) {
+        paused = true;
+        options.onPaused?.();
+        break;
+      }
+
+      const chunk = chunks[ci]!;
+      const { changes, byThread, newInboxMessageIds } = chunkCollected[ci]!;
+      if (byThread.size === 0) {
+        totalWork = Math.max(fetchBase, totalWork - chunkEstimates[ci]!);
+        if (ci < chunks.length - 1 && chunk.checkpointId) {
+          await persistHistory(accountId, chunk.checkpointId);
+        }
         continue;
       }
-      const local = await getThreadMessageStates(accountId, threadId);
-      const localIds = new Set(local.map((m) => m.id));
-      const addedIds = threadChanges.filter(([, c]) => c.added && !c.deleted).map(([id]) => id);
-      const deletedIds = threadChanges.filter(([, c]) => c.deleted).map(([id]) => id);
-      const remainingLocal = [...localIds].filter((id) => !deletedIds.includes(id) && !addedIds.includes(id));
-      let mode: ThreadPlan["mode"] = "incremental";
-      if (!local.length && !addedIds.length) {
-        if (!threadChanges.some(([, c]) => c.labelsAdded.size || c.labelsRemoved.size)) continue; // Deleted and never stored.
-        mode = "full"; // A label change on a thread we don't have: download it, as before.
-      } else if (addedIds.length && !localIds.has(threadId) && !addedIds.includes(threadId)) {
-        // Gmail's thread ID is its first message's ID: without it, older messages are missing locally.
-        mode = "full";
+
+      // 1. Plan each affected thread in this chunk from local state (newest activity first).
+      const plans: ThreadPlan[] = [];
+      for (const [threadId, threadChanges] of [...byThread].reverse()) {
+        // Skip metadata overwrite for threads with pending local changes
+        const pendingOps = await getPendingOpsForResource(accountId, threadId);
+        if (pendingOps.length > 0) {
+          console.log(`[deltaSync] Skipping thread ${threadId}: has ${pendingOps.length} pending local ops`);
+          continue;
+        }
+        const local = await getThreadMessageStates(accountId, threadId);
+        const localIds = new Set(local.map((m) => m.id));
+        const cachedLocalIds = new Set(local.filter((m) => m.body_cached).map((m) => m.id));
+        const addedIds = threadChanges
+          .filter(([id, c]) => c.added && !c.deleted && !deletedEventually.has(id) && !cachedLocalIds.has(id))
+          .map(([id]) => id);
+        const deletedIds = threadChanges.filter(([, c]) => c.deleted).map(([id]) => id);
+        const remainingLocal = [...localIds].filter((id) => !deletedIds.includes(id) && !addedIds.includes(id));
+        let mode: ThreadPlan["mode"] = "incremental";
+        if (!local.length && !addedIds.length) {
+          if (!threadChanges.some(([, c]) => c.labelsAdded.size || c.labelsRemoved.size)) continue; // Deleted and never stored.
+          mode = "full"; // A label change on a thread we don't have: download it, as before.
+        } else if (addedIds.length && !localIds.has(threadId) && !addedIds.includes(threadId)) {
+          // Gmail's thread ID is its first message's ID: without it, older messages are missing locally.
+          mode = "full";
+        }
+        // Removing a label from some messages only clears it from the thread when no other message keeps it.
+        // Without per-message labels locally, check that every remaining local message lost it too.
+        const removed = new Set(threadChanges.flatMap(([, c]) => [...c.labelsRemoved]).filter((l) => !FLAG_LABELS.has(l)));
+        const ambiguousRemoval = [...removed].some((label) => remainingLocal.some((id) => !changes.get(id)?.labelsRemoved.has(label)));
+        const needLabels = mode === "incremental" && remainingLocal.length > 0 && (deletedIds.some((id) => localIds.has(id)) || ambiguousRemoval);
+        plans.push({ threadId, changes: threadChanges, mode, addedIds, deletedIds, needLabels, localIds });
       }
-      // Removing a label from some messages only clears it from the thread when no other message keeps it.
-      // Without per-message labels locally, check that every remaining local message lost it too.
-      const removed = new Set(threadChanges.flatMap(([, c]) => [...c.labelsRemoved]).filter((l) => !FLAG_LABELS.has(l)));
-      const ambiguousRemoval = [...removed].some((label) => remainingLocal.some((id) => !changes.get(id)?.labelsRemoved.has(label)));
-      const needLabels = mode === "incremental" && remainingLocal.length > 0 && (deletedIds.some((id) => localIds.has(id)) || ambiguousRemoval);
-      plans.push({ threadId, changes: threadChanges, mode, addedIds, deletedIds, needLabels, localIds });
-    }
 
-    // 2. Fetch everything the plans need with as few batch requests as possible.
-    const fullIds = [...new Set(plans.filter((p) => p.mode === "full").map((p) => p.threadId))];
-    const messageIds = [...new Set(plans.filter((p) => p.mode === "incremental").flatMap((p) => p.addedIds))];
-    const labelIds = [...new Set(plans.filter((p) => p.needLabels).map((p) => p.threadId))];
-    const totalFetches = fullIds.length + messageIds.length + labelIds.length;
-    const reportFetchProgress = totalFetches >= LARGE_SYNC_PROGRESS_THRESHOLD && Boolean(onProgress);
-    let fetchBase = 0;
-    let totalWork = totalFetches;
-    if (reportFetchProgress) {
-      onProgress?.({ phase: "messages", current: 0, total: totalWork });
-    }
-    const fetchProgress = (offset: number) => (completed: number) => onProgress?.({
-      phase: "messages",
-      current: Math.min(offset + completed, totalWork),
-      total: totalWork,
-    });
-    const fetchedThreads = fullIds.length
-      ? (reportFetchProgress
-        ? await client.getThreads(fullIds, "full", fetchProgress(fetchBase))
-        : await client.getThreads(fullIds, "full"))
-      : new Map<string, GmailThread | null>();
-    fetchBase += fullIds.length;
-    const fetchedMessages = messageIds.length
-      ? (reportFetchProgress
-        ? await client.getMessages(messageIds, "full", fetchProgress(fetchBase))
-        : await client.getMessages(messageIds, "full"))
-      : new Map<string, GmailMessage | null>();
-    fetchBase += messageIds.length;
-    const labelThreads = labelIds.length
-      ? (reportFetchProgress
-        ? await client.getThreads(labelIds, "minimal", fetchProgress(fetchBase))
-        : await client.getThreads(labelIds, "minimal"))
-      : new Map<string, GmailThread | null>();
-    fetchBase += labelIds.length;
-
-    // Threads whose minimal listing revealed messages we don't have: download them whole.
-    const anomalies: string[] = [];
-    for (const plan of plans) {
-      const minimal = labelThreads.get(plan.threadId);
-      if (!minimal?.messages) continue;
-      const known = new Set([...plan.localIds, ...plan.addedIds]);
-      if (minimal.messages.some((m) => !known.has(m.id))) anomalies.push(plan.threadId);
-    }
-    if (anomalies.length) {
-      const uniqueAnomalies = [...new Set(anomalies)];
-      if (reportFetchProgress) {
-        totalWork += uniqueAnomalies.length;
+      // 2. Fetch everything this chunk's plans need with as few batch requests as possible.
+      const fullIds = [...new Set(plans.filter((p) => p.mode === "full").map((p) => p.threadId))];
+      const messageIds = [...new Set(plans.filter((p) => p.mode === "incremental").flatMap((p) => p.addedIds))];
+      const labelIds = [...new Set(plans.filter((p) => p.needLabels).map((p) => p.threadId))];
+      const chunkFetches = fullIds.length + messageIds.length + labelIds.length;
+      totalWork = Math.max(fetchBase + chunkFetches, totalWork - chunkEstimates[ci]! + chunkFetches);
+      const reportFetchProgress = (progressStarted || totalWork >= LARGE_SYNC_PROGRESS_THRESHOLD) && Boolean(onProgress);
+      if (reportFetchProgress && !progressStarted) {
+        progressStarted = true;
         onProgress?.({ phase: "messages", current: fetchBase, total: totalWork });
       }
-      const anomalyThreads = reportFetchProgress
-        ? await client.getThreads(uniqueAnomalies, "full", fetchProgress(fetchBase))
-        : await client.getThreads(uniqueAnomalies, "full");
-      for (const [id, thread] of anomalyThreads) {
-        fetchedThreads.set(id, thread);
+      const fetchProgress = (offset: number) => (completed: number) => onProgress?.({
+        phase: "messages",
+        current: Math.min(offset + completed, totalWork),
+        total: totalWork,
+      });
+      const fetchedThreads = fullIds.length
+        ? (reportFetchProgress
+          ? await client.getThreads(fullIds, "full", fetchProgress(fetchBase))
+          : await client.getThreads(fullIds, "full"))
+        : new Map<string, GmailThread | null>();
+      fetchBase += fullIds.length;
+      const fetchedMessages = messageIds.length
+        ? (reportFetchProgress
+          ? await client.getMessages(messageIds, "full", fetchProgress(fetchBase))
+          : await client.getMessages(messageIds, "full"))
+        : new Map<string, GmailMessage | null>();
+      fetchBase += messageIds.length;
+      const labelThreads = labelIds.length
+        ? (reportFetchProgress
+          ? await client.getThreads(labelIds, "minimal", fetchProgress(fetchBase))
+          : await client.getThreads(labelIds, "minimal"))
+        : new Map<string, GmailThread | null>();
+      fetchBase += labelIds.length;
+
+      // Threads whose minimal listing revealed messages we don't have: download them whole.
+      const anomalies: string[] = [];
+      for (const plan of plans) {
+        const minimal = labelThreads.get(plan.threadId);
+        if (!minimal?.messages) continue;
+        const known = new Set([...plan.localIds, ...plan.addedIds]);
+        if (minimal.messages.some((m) => !known.has(m.id))) anomalies.push(plan.threadId);
       }
-      fetchBase += uniqueAnomalies.length;
-      for (const plan of plans) if (anomalies.includes(plan.threadId)) { plan.mode = "full"; plan.needLabels = false; }
-    }
-
-    // 3. Apply.
-    for (const plan of plans) {
-      const { threadId } = plan;
-      try {
-        let parsedMessages: ParsedMessage[];
-        let newMessages: ParsedMessage[];
-        if (plan.mode === "full") {
-          const thread = fetchedThreads.get(threadId);
-          // History can reference a thread that has since been permanently deleted.
-          if (!thread) { await deleteThread(accountId, threadId); continue; }
-          if (!thread.messages || thread.messages.length === 0) continue;
-          parsedMessages = thread.messages.map((m) => parseForStorage(m, "full"));
-          await processAndStoreThread(thread, accountId, parsedMessages, client, autoArchiveCategories);
-          newMessages = parsedMessages.filter((m) => newInboxMessageIds.has(m.id));
-          const added = parsedMessages.filter((m) => plan.addedIds.includes(m.id)).length;
-          if (added > 0) onMessagesStored?.(added);
-        } else {
-          const result = await applyIncrementalThread(accountId, plan, fetchedMessages, labelThreads.get(plan.threadId), client, autoArchiveCategories);
-          if (!result) continue;
-          parsedMessages = result.fetched;
-          newMessages = parsedMessages.filter((m) => newInboxMessageIds.has(m.id));
-          if (parsedMessages.length > 0) onMessagesStored?.(parsedMessages.length);
+      if (anomalies.length) {
+        const uniqueAnomalies = [...new Set(anomalies)];
+        if (reportFetchProgress) {
+          totalWork += uniqueAnomalies.length;
+          onProgress?.({ phase: "messages", current: fetchBase, total: totalWork });
         }
-        window.dispatchEvent(new Event("suitemail-sync-progress"));
+        const anomalyThreads = reportFetchProgress
+          ? await client.getThreads(uniqueAnomalies, "full", fetchProgress(fetchBase))
+          : await client.getThreads(uniqueAnomalies, "full");
+        for (const [id, thread] of anomalyThreads) {
+          fetchedThreads.set(id, thread);
+        }
+        fetchBase += uniqueAnomalies.length;
+        for (const plan of plans) if (anomalies.includes(plan.threadId)) { plan.mode = "full"; plan.needLabels = false; }
+      }
 
-        // Auto-archive muted threads that reappear in INBOX
-        if (mutedThreadIds.has(threadId)) {
-          const labels = new Set(await getThreadLabelIds(accountId, threadId));
-          if (labels.has("INBOX")) {
-            try {
-              await client.modifyThread(threadId, undefined, ["INBOX"]);
-              labels.delete("INBOX");
-              await setThreadLabels(accountId, threadId, [...labels]);
-            } catch (err) {
-              console.error(`Failed to auto-archive muted thread ${threadId}:`, err);
+      // 3. Apply this chunk to SQLite.
+      for (const plan of plans) {
+        const { threadId } = plan;
+        try {
+          let parsedMessages: ParsedMessage[];
+          let newMessages: ParsedMessage[];
+          if (plan.mode === "full") {
+            const thread = fetchedThreads.get(threadId);
+            // History can reference a thread that has since been permanently deleted.
+            if (!thread) { await deleteThread(accountId, threadId); continue; }
+            if (!thread.messages || thread.messages.length === 0) continue;
+            parsedMessages = thread.messages.map((m) => parseForStorage(m, "full"));
+            await processAndStoreThread(thread, accountId, parsedMessages, client, autoArchiveCategories);
+            newMessages = parsedMessages.filter((m) => newInboxMessageIds.has(m.id));
+            const added = parsedMessages.filter((m) => plan.addedIds.includes(m.id)).length;
+            if (added > 0) onMessagesStored?.(added);
+          } else {
+            const result = await applyIncrementalThread(accountId, plan, fetchedMessages, labelThreads.get(plan.threadId), client, autoArchiveCategories);
+            if (!result) continue;
+            parsedMessages = result.fetched;
+            newMessages = parsedMessages.filter((m) => newInboxMessageIds.has(m.id));
+            if (parsedMessages.length > 0) onMessagesStored?.(parsedMessages.length);
+          }
+          window.dispatchEvent(new Event("suitemail-sync-progress"));
+
+          // Auto-archive muted threads that reappear in INBOX
+          if (mutedThreadIds.has(threadId)) {
+            const labels = new Set(await getThreadLabelIds(accountId, threadId));
+            if (labels.has("INBOX")) {
+              try {
+                await client.modifyThread(threadId, undefined, ["INBOX"]);
+                labels.delete("INBOX");
+                await setThreadLabels(accountId, threadId, [...labels]);
+              } catch (err) {
+                console.error(`Failed to auto-archive muted thread ${threadId}:`, err);
+              }
             }
           }
-        }
 
-        // Send desktop notifications for new unread inbox messages (smart-filtered)
-        // Skip notifications for muted threads and during initial historical backfill.
-        if (!options?.suppressNotifications) {
-          for (const parsed of newMessages) {
-            if (mutedThreadIds.has(threadId)) continue;
-            const fromAddr = parsed.fromAddress ?? undefined;
-            if (shouldNotifyForMessage(smartNotifications, notifyCategories, vipSenders, await getThreadCategory(accountId, threadId), fromAddr)) {
-              const sender = parsed.fromName ?? parsed.fromAddress ?? "Unknown";
-              queueNewEmailNotification(
-                sender,
-                parsed.subject ?? "",
-                parsed.threadId,
-                accountId,
-                fromAddr,
-                parsed.snippet,
-                parsed.date,
-                parsed.id,
-              );
+          // Send desktop notifications for new unread inbox messages (smart-filtered)
+          // Skip notifications for muted threads and during initial historical backfill.
+          if (!options?.suppressNotifications) {
+            for (const parsed of newMessages) {
+              if (mutedThreadIds.has(threadId)) continue;
+              const fromAddr = parsed.fromAddress ?? undefined;
+              if (shouldNotifyForMessage(smartNotifications, notifyCategories, vipSenders, await getThreadCategory(accountId, threadId), fromAddr)) {
+                const sender = parsed.fromName ?? parsed.fromAddress ?? "Unknown";
+                queueNewEmailNotification(
+                  sender,
+                  parsed.subject ?? "",
+                  parsed.threadId,
+                  accountId,
+                  fromAddr,
+                  parsed.snippet,
+                  parsed.date,
+                  parsed.id,
+                );
+              }
             }
           }
-        }
 
-        // Apply filters to new inbox messages in this thread
-        if (newMessages.length > 0) {
-          await applyFiltersOnce(accountId, threadId, newMessages);
+          // Apply filters to new inbox messages in this thread
+          if (newMessages.length > 0) {
+            await applyFiltersOnce(accountId, threadId, newMessages);
 
-          // Apply smart labels (fire-and-forget, non-blocking)
-          import("@/services/smartLabels/smartLabelManager")
-            .then(({ applySmartLabelsToMessages }) => applySmartLabelsToMessages(accountId, newMessages))
-            .catch((err) => console.error("Smart label error:", err));
+            // Apply smart labels (fire-and-forget, non-blocking)
+            import("@/services/smartLabels/smartLabelManager")
+              .then(({ applySmartLabelsToMessages }) => applySmartLabelsToMessages(accountId, newMessages))
+              .catch((err) => console.error("Smart label error:", err));
+          }
+        } catch (err) {
+          console.error(`Failed to re-sync thread ${threadId}:`, err);
+          throw err; // Never advance history past a failed download.
         }
-      } catch (err) {
-        console.error(`Failed to re-sync thread ${threadId}:`, err);
-        throw err; // Never advance history past a failed download.
+      }
+
+      if (plans.length > 0) appliedAny = true;
+
+      // 4. Checkpoint cursor after every completed intermediate chunk so interruptions resume here.
+      if (ci < chunks.length - 1 && chunk.checkpointId) {
+        await persistHistory(accountId, chunk.checkpointId);
       }
     }
 
-    await persistHistory(accountId, latestHistoryId);
+    if (!paused) {
+      await persistHistory(accountId, latestHistoryId);
+    }
 
     // Fire-and-forget AI categorization for new threads
-    import("@/services/ai/categorizationManager")
-      .then(({ categorizeNewThreads }) => categorizeNewThreads(accountId))
-      .catch((err) => console.error("Categorization error:", err));
+    if (appliedAny) {
+      import("@/services/ai/categorizationManager")
+        .then(({ categorizeNewThreads }) => categorizeNewThreads(accountId))
+        .catch((err) => console.error("Categorization error:", err));
 
-    // Fire-and-forget vector embedding for new messages
-    import("@/services/ai/embeddingIndexer")
-      .then(({ indexBatchForAccount }) => indexBatchForAccount(accountId, 50))
-      .catch((err) => console.error("Embedding indexing error:", err));
-    return plans.length > 0;
+      // Fire-and-forget vector embedding for new messages
+      import("@/services/ai/embeddingIndexer")
+        .then(({ indexBatchForAccount }) => indexBatchForAccount(accountId, 50))
+        .catch((err) => console.error("Embedding indexing error:", err));
+    }
+    return appliedAny;
   } catch (err) {
     // historyId might be too old — need full re-sync
     const message = err instanceof Error ? err.message : String(err);

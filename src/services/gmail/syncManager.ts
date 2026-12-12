@@ -86,7 +86,7 @@ function reportSyncedMessages(accountId: string, count: number): void {
 /**
  * Run a sync for a single Gmail API account (initial or delta).
  */
-async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean; storedAny: boolean }> {
+async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean; storedAny: boolean; complete: boolean }> {
   const client = await getGmailClient(accountId);
   const account = await getAccount(accountId);
 
@@ -144,6 +144,7 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
   });
   void syncPendingDeepEmailInspectionMetadata(accountId);
   console.info(`[sync] Gmail ${account.history_id ? "delta" : "initial"} sync for ${accountId} started`);
+  let deltaPaused = false;
   if (account.history_id) {
     // Delta sync
     try {
@@ -151,6 +152,9 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
         await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored, (progress) => {
           if (progress.total > 0) reportedDeltaTotal = true;
           statusCallback?.(accountId, "syncing", progress);
+        }, {
+          shouldStop: isAndroidSyncPaused,
+          onPaused: () => { deltaPaused = true; },
         });
       }
     } catch (err) {
@@ -174,18 +178,19 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
 
   // Low priority: bodies for mail stored from metadata, recent mail first. Only once the listing is done.
   const listingComplete = Boolean((await getAccount(accountId))?.history_id);
-  if (Date.now() < deadline && listingComplete) {
+  if (Date.now() < deadline && listingComplete && !deltaPaused) {
     await backfillBodies(client, accountId, { deadline, shouldStop, sinceMs: Date.now() - BODY_PREFETCH_DAYS * 86_400_000 });
     await backfillBodies(client, accountId, { deadline, shouldStop });
   }
   const hasCursor = listingComplete;
+  const complete = hasCursor && !deltaPaused;
   // console.log (not info) so this lands in the same diagnostic channel as "Syncing account".
   // A cycle that returns without a cursor used to leave no completion line at all.
-  console.log(`[syncManager] Gmail sync cycle for ${accountId} ${hasCursor ? "finished" : "paused"} (has_sync_cursor=${hasCursor}, stored_mail=${storedAny}, new_messages=${messagesSynced}, ${Math.round((Date.now() - started) / 100) / 10}s)`);
+  console.log(`[syncManager] Gmail sync cycle for ${accountId} ${complete ? "finished" : "paused"} (has_sync_cursor=${hasCursor}, stored_mail=${storedAny}, new_messages=${messagesSynced}, ${Math.round((Date.now() - started) / 100) / 10}s)`);
   if (!hasCursor) {
     console.log(`[syncManager] Initial Gmail sync for ${accountId} has no sync cursor yet and will resume on the next cycle`);
   }
-  return { hasCursor, storedAny };
+  return { hasCursor, storedAny, complete };
 }
 
 /**
@@ -208,13 +213,15 @@ async function syncImapAccount(accountId: string): Promise<{ complete: boolean; 
 
   if (account.history_id) {
     // Delta sync — IMAP uses folder-level UID tracking
-    const result = await imapDeltaSync(accountId, syncDays, (count) => reportSyncedMessages(accountId, count));
+    const result = await imapDeltaSync(accountId, syncDays, (count) => reportSyncedMessages(accountId, count), {
+      shouldStop: isAndroidSyncPaused,
+    });
 
     // Recovery: if delta sync found nothing new but the DB has no threads,
     // the previous initial sync likely failed or stored data incorrectly.
     // Force a full re-sync to recover.
-    if (result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) {
-      return { complete: true, ranInitialSync: false };
+    if (!result.complete || result.messages.length > 0 || await getThreadCountForAccount(accountId) !== 0) {
+      return { complete: result.complete, ranInitialSync: false };
     }
     console.warn(`[syncManager] IMAP delta sync returned 0 new messages and DB has 0 threads for ${accountId} — forcing full re-sync`);
     await clearAccountHistoryId(accountId);
@@ -417,7 +424,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
     }
 
     console.log(`[syncManager] Syncing account ${accountId} (provider=${account.provider}, has_sync_cursor=${Boolean(account.history_id)})`);
-    let gmailCycle: { hasCursor: boolean; storedAny: boolean } | undefined;
+    let gmailCycle: { hasCursor: boolean; storedAny: boolean; complete: boolean } | undefined;
 
     if (account.provider === "sandbox") {
       statusCallback?.(accountId, "done", { phase: "done", current: 0, total: 0 });
@@ -440,6 +447,8 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
           current,
           total,
         });
+      }, undefined, {
+        shouldYield: () => isAndroidSyncPaused() || pendingMailboxChanges.size > 0,
       });
     } else if (account.provider === "msgraph") {
       const result = await syncGraphAccount(accountId, (phase, current, total) => {
@@ -450,7 +459,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
         });
       }, undefined, {
         skipDelta: hasRecentDelta(accountId),
-        shouldYield: () => pendingMailboxChanges.size > 0,
+        shouldYield: () => isAndroidSyncPaused() || pendingMailboxChanges.size > 0,
       });
       complete = result?.complete ?? true;
     } else if (account.provider === "imap") {
@@ -459,7 +468,7 @@ async function syncAccountInternal(accountId: string, canRetry = true): Promise<
       ranInitialSync = ranInitialSync || imapResult.ranInitialSync;
     } else {
       gmailCycle = await syncGmailAccount(accountId);
-      complete = gmailCycle.hasCursor;
+      complete = gmailCycle.complete;
     }
 
     if (account.provider === "imap" || account.provider === "ews" || account.provider === "msgraph") {
@@ -541,7 +550,11 @@ async function drainMailboxChanges(): Promise<void> {
       if (account.provider === "imap") {
         if (account.auth_method === "oauth2") await ensureFreshToken(account);
         const days = await getMailboxSyncPeriod(id);
-        const result = await imapDeltaSync(id, days, undefined, { inboxOnly: true });
+        const result = await imapDeltaSync(id, days, undefined, {
+          inboxOnly: true,
+          shouldStop: isAndroidSyncPaused,
+        });
+        complete = result.complete;
         changed = result.messages.length > 0 || result.recoveredFilters;
       } else if (account.provider === "msgraph") {
         const result = await syncGraphAccount(id, undefined, undefined, { deltaOnly: true });
@@ -549,7 +562,10 @@ async function drainMailboxChanges(): Promise<void> {
         changed = result?.changed ?? false;
       } else if (account.provider === "gmail_api" || account.provider === "gmail") {
         const client = await getGmailClient(id);
-        changed = await deltaSync(client, id, account.history_id);
+        changed = await deltaSync(client, id, account.history_id, undefined, undefined, undefined, {
+          shouldStop: isAndroidSyncPaused,
+          onPaused: () => { complete = false; },
+        });
       } else {
         continue;
       }

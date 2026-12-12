@@ -110,7 +110,7 @@ import { upsertMessage, updateMessageThreadIds, getMessagesForThread } from "../
 import { upsertThread, deleteThread, setThreadLabels } from "../db/threads";
 import { setConversationMetadataLabels } from "../crdt/metadataCrdt";
 import { upsertAttachment } from "../db/attachments";
-import { getAllFolderSyncStates } from "../db/folderSyncState";
+import { getAllFolderSyncStates, upsertFolderSyncState } from "../db/folderSyncState";
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { addEmail, prepareFilterBatch, retryUnfilteredEmails } from "../filters/filterEngine";
 import { syncBatchConversationLabelsToRemote } from "./metadataSidecarSync";
@@ -974,7 +974,8 @@ describe("conversation labels and metadata during import", () => {
 
     const onMessagesSynced = vi.fn();
     const result = await imapDeltaSync("acc-1", 365, onMessagesSynced);
-    expect(onMessagesSynced).toHaveBeenCalledExactlyOnceWith(2);
+    expect(onMessagesSynced).toHaveBeenNthCalledWith(1, 1);
+    expect(onMessagesSynced).toHaveBeenNthCalledWith(2, 2);
 
     vi.mocked(imapDeltaCheck).mockResolvedValue([
       { folder: "INBOX", new_uids: [], highest_modseq: null, vanished: [] },
@@ -1080,5 +1081,80 @@ describe("conversation labels and metadata during import", () => {
     expect(filterSpy).toHaveBeenCalledTimes(1);
     expect(filterCalledInsideTx).toBe(false);
     expect(flushSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("checkpoints folder last_uid per ascending chunk and preserves progress when a later chunk fails", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const folderInbox = createMockImapFolder({ path: "INBOX", raw_path: "INBOX", exists: 4 });
+    mockImapListFolders.mockResolvedValue([folderInbox]);
+    vi.mocked(getAllFolderSyncStates).mockResolvedValue([
+      { account_id: "acc-1", folder_path: "INBOX", uidvalidity: 7, last_uid: 100, modseq: null, last_sync_at: 0 },
+    ]);
+    // Return UIDs out of order to verify ascending sort before chunking.
+    vi.mocked(imapDeltaCheck).mockResolvedValue([
+      { folder: "INBOX", new_uids: [104, 101, 103, 102], uidvalidity: 7, uidvalidity_changed: false },
+    ]);
+
+    let batchCall = 0;
+    mockImapFetchMessages.mockImplementation(async (_config, _folderPath, uids) => {
+      batchCall++;
+      if (batchCall === 1) {
+        expect(uids).toEqual([101, 102]);
+        return {
+          messages: [
+            createMockImapMessage({ uid: 101, message_id: "<m101@test.com>", date: nowSec }),
+            createMockImapMessage({ uid: 102, message_id: "<m102@test.com>", date: nowSec }),
+          ],
+          folder_status: { exists: 4, recent: 0, unseen: 0, uidvalidity: 7, uidnext: 105 },
+        };
+      }
+      expect(uids).toEqual([103, 104]);
+      throw new Error("Connection reset");
+    });
+
+    const result = await imapDeltaSync("acc-1", 30, undefined, { chunkSize: 2 });
+
+    expect(result.messages).toHaveLength(2);
+    expect(upsertFolderSyncState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        account_id: "acc-1",
+        folder_path: "INBOX",
+        uidvalidity: 7,
+        last_uid: 102,
+      }),
+    );
+  });
+
+  it("pauses between chunks when shouldStop returns true and reports complete: false", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const folderInbox = createMockImapFolder({ path: "INBOX", raw_path: "INBOX", exists: 4 });
+    mockImapListFolders.mockResolvedValue([folderInbox]);
+    vi.mocked(getAllFolderSyncStates).mockResolvedValue([
+      { account_id: "acc-1", folder_path: "INBOX", uidvalidity: 7, last_uid: 100, modseq: null, last_sync_at: 0 },
+    ]);
+    vi.mocked(imapDeltaCheck).mockResolvedValue([
+      { folder: "INBOX", new_uids: [101, 102, 103, 104], uidvalidity: 7, uidvalidity_changed: false },
+    ]);
+
+    let paused = false;
+    mockImapFetchMessages.mockImplementation(async (_config, _folderPath, uids) => {
+      paused = true;
+      return {
+        messages: uids.map((uid) => createMockImapMessage({ uid, message_id: `<m${uid}@test.com>`, date: nowSec })),
+        folder_status: { exists: 4, recent: 0, unseen: 0, uidvalidity: 7, uidnext: 105 },
+      };
+    });
+
+    const result = await imapDeltaSync("acc-1", 30, undefined, {
+      chunkSize: 2,
+      shouldStop: () => paused,
+    });
+
+    expect(result.complete).toBe(false);
+    expect(result.messages).toHaveLength(2);
+    expect(mockImapFetchMessages).toHaveBeenCalledTimes(1);
+    expect(upsertFolderSyncState).toHaveBeenCalledWith(
+      expect.objectContaining({ folder_path: "INBOX", last_uid: 102 }),
+    );
   });
 });

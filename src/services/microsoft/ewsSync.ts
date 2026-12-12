@@ -70,6 +70,7 @@ async function followPages(
   startCheckpoint: string | null,
   receivedAfter: string | null,
   onProgress?: (phase: string, current: number, total: number) => void,
+  shouldYield?: () => boolean,
 ): Promise<boolean> {
   let checkpoint = startCheckpoint;
   let count = 0;
@@ -77,6 +78,7 @@ async function followPages(
   onProgress?.("messages", 0, 0);
 
   for (let pageNumber = 0; pageNumber < 500; pageNumber += 1) {
+    if (pageNumber > 0 && shouldYield?.()) return false;
     const { token, email } = await freshAccount(accountId);
     const page = await ewsSyncPage(
       token,
@@ -103,6 +105,7 @@ export async function syncEwsAccount(
   accountId: string,
   onProgress?: (phase: string, current: number, total: number) => void,
   daysBack?: number,
+  options: { shouldYield?: () => boolean } = {},
 ): Promise<boolean> {
   const account = await getAccount(accountId);
   if (!account) throw new Error("Account not found");
@@ -124,6 +127,7 @@ export async function syncEwsAccount(
     checkpoint,
     checkpoint ? null : receivedAfter,
     onProgress,
+    options.shouldYield,
   );
 
   let complete;
