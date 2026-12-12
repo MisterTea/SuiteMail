@@ -37,6 +37,10 @@ public class BackgroundMailWorker extends Worker {
     private String token;
     private String email;
     private static final String GMAIL_URL="https://gmail.googleapis.com/gmail/v1/users/me";
+    private static final String GMAIL_BATCH_URL="https://www.googleapis.com/batch/gmail/v1";
+    static final int MAX_DOWNLOADS_PER_RUN=80;
+    static final int GMAIL_BURST_UNITS=1000;
+    static final int GMAIL_BATCH_LIMIT=50;
     private static class Paused extends Exception {}
     private static class BudgetExpired extends Paused {}
     static class Reconnect extends Exception {}
@@ -97,6 +101,113 @@ public class BackgroundMailWorker extends Worker {
         }
         if(status<200 || status>=300)throw new HttpError(status);
         return new JSONObject(body);
+    }
+
+    static int entryCost(String entry) {
+        return entry.startsWith(SINGLE_MESSAGE) ? 60 : 120;
+    }
+
+    static String entryResourcePath(String entry) {
+        try {
+            if (entry.startsWith(SINGLE_MESSAGE)) {
+                String messageId = entry.substring(SINGLE_MESSAGE.length());
+                return "/messages/" + URLEncoder.encode(messageId, "UTF-8") + "?format=full";
+            }
+            return "/threads/" + URLEncoder.encode(entry, "UTF-8") + "?format=full";
+        } catch (UnsupportedEncodingException e) {
+            if (entry.startsWith(SINGLE_MESSAGE)) {
+                return "/messages/" + entry.substring(SINGLE_MESSAGE.length()) + "?format=full";
+            }
+            return "/threads/" + entry + "?format=full";
+        }
+    }
+
+    static List<String> selectBatchEntries(JSONArray pending, int maxCount, int maxCost) throws JSONException {
+        List<String> batch = new ArrayList<>();
+        int limit = Math.min(Math.max(0, maxCount), GMAIL_BATCH_LIMIT);
+        int cost = 0;
+        for (int i = 0; i < pending.length() && batch.size() < limit; i++) {
+            String entry = pending.getString(i);
+            int c = entryCost(entry);
+            if (!batch.isEmpty() && cost + c > maxCost) break;
+            batch.add(entry);
+            cost += c;
+        }
+        return batch;
+    }
+
+    static String buildBatchBody(String boundary, List<String> entries) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < entries.size(); i++) {
+            sb.append("--").append(boundary).append("\r\n")
+              .append("Content-Type: application/http\r\n")
+              .append("Content-ID: <").append(i).append(">\r\n\r\n")
+              .append("GET /gmail/v1/users/me").append(entryResourcePath(entries.get(i))).append("\r\n\r\n");
+        }
+        sb.append("--").append(boundary).append("--\r\n");
+        return sb.toString();
+    }
+
+    private static boolean isRateLimitStatus(int status, String body) {
+        return status == 429 || (status == 403 && body != null
+            && (body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded") || body.contains("RATE_LIMIT_EXCEEDED")));
+    }
+
+    private Map<String, BackgroundBackfillWorker.BatchPart> requestBatch(List<String> entries, int totalCost, boolean retried) throws Exception {
+        check();
+        long until = Math.max(nextRequest, prefs.getLong("cooldown:" + currentAccount, 0));
+        if (until - System.currentTimeMillis() > 10_000) throw new HttpError(429);
+        while (System.currentTimeMillis() < until) {
+            check();
+            Thread.sleep(Math.max(1, Math.min(200, until - System.currentTimeMillis())));
+        }
+        nextRequest = System.currentTimeMillis() + totalCost * 40L / 3;
+        String boundary = "suitemail_bg_" + Long.toHexString(System.nanoTime());
+        byte[] payload = buildBatchBody(boundary, entries).getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection connection = (HttpURLConnection) new URL(GMAIL_BATCH_URL).openConnection();
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(25000);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Content-Type", "multipart/mixed; boundary=" + boundary);
+        connection.setInstanceFollowRedirects(false);
+        int status;
+        String contentType;
+        String body;
+        try {
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(payload);
+            }
+            status = connection.getResponseCode();
+            contentType = connection.getContentType();
+            InputStream stream = status < 400 ? connection.getInputStream() : connection.getErrorStream();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            if (stream != null) {
+                try (InputStream input = stream) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                }
+            }
+            body = bytes.toString("UTF-8");
+            if (isRateLimitStatus(status, body)) {
+                long delay = 60000;
+                String retry = connection.getHeaderField("Retry-After");
+                try { if (retry != null) delay = Math.max(delay, Long.parseLong(retry) * 1000); } catch (NumberFormatException ignored) {}
+                prefs.edit().putLong("cooldown:" + currentAccount, System.currentTimeMillis() + delay).commit();
+                throw new HttpError(429);
+            }
+        } finally {
+            connection.disconnect();
+        }
+        if (status == 401 && !retried) {
+            Tasks.await(Identity.getAuthorizationClient(context).clearToken(ClearTokenRequest.builder().setToken(token).build()), 20, TimeUnit.SECONDS);
+            authorize();
+            return requestBatch(entries, totalCost, true);
+        }
+        if (status < 200 || status >= 300) throw new HttpError(status);
+        return BackgroundBackfillWorker.parseBatchResponse(contentType, body);
     }
     private String frontendCursor(String accountId,String historyId){
         // Read the more recent foreground-backfill cursor if the account's initial download is unfinished.
@@ -381,39 +492,121 @@ public class BackgroundMailWorker extends Worker {
         try{state=new JSONObject(prefs.getString(key,"{}"));}catch(JSONException e){state=new JSONObject();}
         if(!state.has("cursor")){state=bootstrap(frontendCursor(id,historyId));save(key,state);}
         long deadline=System.currentTimeMillis()+75_000;int downloaded=0;
+        boolean refreshedBatchToken=false;
         List<NotifiableMessage> arrivals=new ArrayList<>();
         try{
             while(System.currentTimeMillis()<deadline){
                 check();JSONArray pending=state.optJSONArray("pending");
                 if(pending!=null && pending.length()>0){
-                    if(downloaded>=15)return false;
-                    String entry=pending.getString(0);
+                    if(downloaded>=MAX_DOWNLOADS_PER_RUN)return false;
                     boolean isBootstrap=state.optBoolean("bootstrap");
-                    if(entry.startsWith(SINGLE_MESSAGE)){
-                        // A new conversation's only message: messages.get costs 60 units, threads.get 120.
-                        String messageId=entry.substring(SINGLE_MESSAGE.length());JSONObject message=null;
-                        try{message=request("/messages/"+URLEncoder.encode(messageId,"UTF-8")+"?format=full",60);}
-                        catch(HttpError error){if(error.status!=404)throw error;} // Gone already: the app's own sync settles it.
-                        check();
-                        if(message!=null){
-                            JSONObject wrapped=singleMessageThread(message);
-                            store.put(id,messageId,wrapped);
-                            if(!isBootstrap){
-                                NotifiableMessage note=extractNotifiableMessage(wrapped,accountEmail);
+                    String base=debuggable()?prefs.getString(DEBUG_GMAIL_URL,GMAIL_URL):GMAIL_URL;
+                    boolean useSingle=!GMAIL_URL.equals(base);
+                    List<String> batch=selectBatchEntries(pending,MAX_DOWNLOADS_PER_RUN-downloaded,GMAIL_BURST_UNITS);
+                    if(batch.size()<=1 || useSingle){
+                        String entry=pending.getString(0);
+                        if(entry.startsWith(SINGLE_MESSAGE)){
+                            // A new conversation's only message: messages.get costs 60 units, threads.get 120.
+                            String messageId=entry.substring(SINGLE_MESSAGE.length());JSONObject message=null;
+                            try{message=request("/messages/"+URLEncoder.encode(messageId,"UTF-8")+"?format=full",60);}
+                            catch(HttpError error){if(error.status!=404)throw error;} // Gone already: the app's own sync settles it.
+                            check();
+                            if(message!=null){
+                                JSONObject wrapped=singleMessageThread(message);
+                                store.put(id,messageId,wrapped);
+                                if(!isBootstrap){
+                                    NotifiableMessage note=extractNotifiableMessage(wrapped,accountEmail);
+                                    if(note!=null)arrivals.add(note);
+                                }
+                            }
+                        }else{
+                            JSONObject thread;
+                            try{thread=request("/threads/"+URLEncoder.encode(entry,"UTF-8")+"?format=full",120);}
+                            catch(HttpError error){if(error.status==404)thread=null;else throw error;}
+                            check();store.put(id,entry,thread);
+                            if(!isBootstrap && thread!=null){
+                                NotifiableMessage note=extractNotifiableMessage(thread,accountEmail);
                                 if(note!=null)arrivals.add(note);
                             }
                         }
-                    }else{
-                        JSONObject thread;
-                        try{thread=request("/threads/"+URLEncoder.encode(entry,"UTF-8")+"?format=full",120);}
-                        catch(HttpError error){if(error.status==404)thread=null;else throw error;}
-                        check();store.put(id,entry,thread);
-                        if(!isBootstrap && thread!=null){
-                            NotifiableMessage note=extractNotifiableMessage(thread,accountEmail);
-                            if(note!=null)arrivals.add(note);
-                        }
+                        pending.remove(0);downloaded++;save(key,state);continue;
                     }
-                    pending.remove(0);downloaded++;save(key,state);continue;
+                    int batchCost=0;
+                    for(String entry:batch)batchCost+=entryCost(entry);
+                    Map<String,BackgroundBackfillWorker.BatchPart> parts=requestBatch(batch,batchCost,false);
+                    check();
+                    List<String> retryEntries=new ArrayList<>();
+                    boolean sawRateLimit=false;
+                    boolean sawUnauthorized=false;
+                    int firstErrorStatus=0;
+                    int completed=0;
+                    for(int i=0;i<batch.size();i++){
+                        String entry=batch.get(i);
+                        BackgroundBackfillWorker.BatchPart part=parts.get(String.valueOf(i));
+                        if(part==null){
+                            retryEntries.add(entry);
+                            if(firstErrorStatus==0)firstErrorStatus=502;
+                            continue;
+                        }
+                        if(isRateLimitStatus(part.status,part.body)){
+                            sawRateLimit=true;
+                            retryEntries.add(entry);
+                            continue;
+                        }
+                        if(part.status==401){
+                            sawUnauthorized=true;
+                            retryEntries.add(entry);
+                            continue;
+                        }
+                        if(part.status==404){
+                            if(!entry.startsWith(SINGLE_MESSAGE)){
+                                store.put(id,entry,null);
+                            }
+                            completed++;
+                            continue;
+                        }
+                        if(part.status>=200 && part.status<300){
+                            JSONObject json=new JSONObject(part.body);
+                            if(entry.startsWith(SINGLE_MESSAGE)){
+                                String messageId=entry.substring(SINGLE_MESSAGE.length());
+                                JSONObject wrapped=singleMessageThread(json);
+                                store.put(id,messageId,wrapped);
+                                if(!isBootstrap){
+                                    NotifiableMessage note=extractNotifiableMessage(wrapped,accountEmail);
+                                    if(note!=null)arrivals.add(note);
+                                }
+                            }else{
+                                store.put(id,entry,json);
+                                if(!isBootstrap){
+                                    NotifiableMessage note=extractNotifiableMessage(json,accountEmail);
+                                    if(note!=null)arrivals.add(note);
+                                }
+                            }
+                            completed++;
+                            continue;
+                        }
+                        retryEntries.add(entry);
+                        if(firstErrorStatus==0)firstErrorStatus=part.status;
+                    }
+                    JSONArray nextPending=new JSONArray();
+                    for(String retryEntry:retryEntries)nextPending.put(retryEntry);
+                    for(int i=batch.size();i<pending.length();i++)nextPending.put(pending.getString(i));
+                    state.put("pending",nextPending);
+                    downloaded+=completed;
+                    save(key,state);
+                    if(sawRateLimit){
+                        prefs.edit().putLong("cooldown:"+currentAccount,System.currentTimeMillis()+60_000L).commit();
+                        throw new HttpError(429);
+                    }
+                    if(sawUnauthorized){
+                        if(refreshedBatchToken)throw new HttpError(401);
+                        refreshedBatchToken=true;
+                        Tasks.await(Identity.getAuthorizationClient(context).clearToken(ClearTokenRequest.builder().setToken(token).build()),20,TimeUnit.SECONDS);
+                        authorize();
+                        continue;
+                    }
+                    if(firstErrorStatus!=0)throw new HttpError(firstErrorStatus);
+                    continue;
                 }
                 if(state.optBoolean("bootstrap")){state.put("bootstrap",false);save(key,state);}
                 else if(state.optBoolean("pageLoaded")){
