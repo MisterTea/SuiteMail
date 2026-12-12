@@ -373,6 +373,69 @@ function getInboxRestoreThreadId(action: EmailAction): string | null {
   return null;
 }
 
+function shouldClearThreadNotifications(action: EmailAction): boolean {
+  return (
+    action.type === "archive" ||
+    (action.type === "markRead" && action.read) ||
+    (action.type === "removeLabel" && action.labelId === "INBOX")
+  );
+}
+
+async function clearNotificationsForAction(
+  accountId: string,
+  action: EmailAction,
+): Promise<void> {
+  if (!shouldClearThreadNotifications(action) || !("threadId" in action) || !action.threadId) {
+    return;
+  }
+  try {
+    const [{ Capacitor }, { clearThreadNotifications }] = await Promise.all([
+      import("@capacitor/core"),
+      import("@/services/notifications/notificationManager"),
+    ]);
+    const platform = Capacitor.getPlatform();
+    if (platform !== "android" && platform !== "ios") {
+      await clearThreadNotifications(accountId, action.threadId);
+      return;
+    }
+
+    const messageRefs: { id: string; imap_folder?: string | null; imap_uid?: number | null }[] = [];
+    const seenIds = new Set<string>();
+    try {
+      const db = await getDb();
+      const rows = await db.select<{
+        id: string;
+        imap_folder?: string | null;
+        imap_uid?: number | null;
+      }[]>(
+        "SELECT id, imap_folder, imap_uid FROM messages WHERE account_id = $1 AND thread_id = $2",
+        [accountId, action.threadId],
+      );
+      for (const row of rows ?? []) {
+        if (row?.id) seenIds.add(row.id);
+        messageRefs.push(row);
+      }
+    } catch {
+      // Ignore if DB is unavailable or mocked without select in unit tests.
+    }
+    if ("messageIds" in action) {
+      for (const id of action.messageIds) {
+        if (id && !seenIds.has(id)) {
+          seenIds.add(id);
+          messageRefs.push({ id });
+        }
+      }
+    }
+    await clearThreadNotifications(
+      accountId,
+      action.threadId,
+      messageRefs.length > 0 ? messageRefs : undefined,
+    );
+  } catch {
+    // Best-effort notification cleanup should never fail the email action.
+  }
+}
+
 export async function executeEmailAction(
   accountId: string,
   action: EmailAction,
@@ -395,6 +458,7 @@ export async function executeEmailAction(
   try {
     // 1. Optimistic UI update
     applyOptimisticUpdate(accountId, action);
+    void clearNotificationsForAction(accountId, action);
 
     // 2. Local DB update
     try {

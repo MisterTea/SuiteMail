@@ -91,7 +91,20 @@ async function rememberRemoved(
   await recomputeThread(accountId, threadId, folderLabelByGraphId, false, false);
 }
 
-async function recomputeThread(
+async function clearThreadNotificationBestEffort(
+  accountId: string,
+  threadId: string,
+  messages?: { id: string; imap_folder?: string | null; imap_uid?: number | null }[],
+): Promise<void> {
+  try {
+    const { clearThreadNotifications } = await import("../notifications/notificationManager");
+    await clearThreadNotifications?.(accountId, threadId, messages);
+  } catch {
+    // Best-effort notification cleanup should never fail sync.
+  }
+}
+
+export async function recomputeThread(
   accountId: string,
   threadId: string,
   folderLabelByGraphId: Map<string, string>,
@@ -103,6 +116,7 @@ async function recomputeThread(
   const messages = await getMessagesForThread(accountId, threadId);
   if (messages.length === 0) {
     await deleteThread(accountId, threadId);
+    void clearThreadNotificationBestEffort(accountId, threadId);
     return;
   }
   const latest = messages[messages.length - 1];
@@ -137,6 +151,7 @@ async function recomputeThread(
   }
 
   const existing = await getThreadById(accountId, threadId);
+  const isRead = messages.every((message) => message.is_read === 1);
   await upsertThread({
     id: threadId,
     accountId,
@@ -144,13 +159,19 @@ async function recomputeThread(
     snippet: latest.snippet,
     lastMessageAt: latest.date,
     messageCount: messages.length,
-    isRead: messages.every((message) => message.is_read === 1),
+    isRead,
     isStarred: messages.some((message) => message.is_starred === 1),
     isImportant: incomingImportant || existing?.is_important === 1,
     hasAttachments: incomingAttachments || existing?.has_attachments === 1,
     isFiltered: true,
   });
   await setThreadLabels(accountId, threadId, [...labels]);
+  if (
+    (existingLabels.includes("INBOX") && !labels.has("INBOX")) ||
+    (existing && existing.is_read === 0 && isRead)
+  ) {
+    void clearThreadNotificationBestEffort(accountId, threadId, messages);
+  }
 }
 
 export async function storeGraphPage(

@@ -6,7 +6,7 @@ import { upsertMessage, getThreadMessageStates, setMessageFlags, deleteThreadMes
 import { upsertAttachment } from "../db/attachments";
 import { updateAccountSyncState } from "../db/accounts";
 import { deleteEmbeddingsForMessages } from "../db/embeddings";
-import { shouldNotifyForMessage, queueNewEmailNotification } from "../notifications/notificationManager";
+import { shouldNotifyForMessage, queueNewEmailNotification, clearThreadNotifications } from "../notifications/notificationManager";
 import { getMailboxNotificationFilters } from "../notifications/notificationPreferences";
 import { applyFiltersToMessages, isEmailFiltered, markEmailFiltered } from "../filters/filterEngine";
 import { getSetting, setSetting } from "../db/settings";
@@ -803,6 +803,7 @@ export async function deltaSync(
                 await client.modifyThread(threadId, undefined, ["INBOX"]);
                 labels.delete("INBOX");
                 await setThreadLabels(accountId, threadId, [...labels]);
+                void clearThreadNotifications?.(accountId, threadId);
               } catch (err) {
                 console.error(`Failed to auto-archive muted thread ${threadId}:`, err);
               }
@@ -969,6 +970,12 @@ async function applyIncrementalThread(
     hasAttachments: fetched.some((m) => m.hasAttachments) || Boolean(existing?.has_attachments),
   });
   await setThreadLabels(accountId, threadId, [...labels]);
+  if (
+    (previousLabels.has("INBOX") && !labels.has("INBOX")) ||
+    (existing && !existing.is_read && isRead)
+  ) {
+    void clearThreadNotifications?.(accountId, threadId);
+  }
 
   // New mail, or a thread returning to the inbox, gets (re)categorized like a fresh download.
   if (labels.has("INBOX") && (fetched.length > 0 || !previousLabels.has("INBOX"))) {

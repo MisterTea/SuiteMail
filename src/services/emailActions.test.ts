@@ -37,6 +37,24 @@ vi.mock("@/services/db/connection", () => ({
   ),
 }));
 
+const mockGetPlatform = vi.hoisted(() => vi.fn(() => "web"));
+const mockClearThreadNotifications = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      getPlatform: mockGetPlatform,
+    },
+  };
+});
+
+vi.mock("@/services/notifications/notificationManager", () => ({
+  clearThreadNotifications: mockClearThreadNotifications,
+}));
+
 vi.mock("@/router/navigate", () => ({
   navigateToThread: vi.fn(),
   navigateBack: vi.fn(),
@@ -76,6 +94,8 @@ const mockRemoveThread = vi.fn();
 describe("emailActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetPlatform.mockReturnValue("web");
+    mockClearThreadNotifications.mockResolvedValue(undefined);
     vi.mocked(getAccount).mockResolvedValue(null);
     vi.mocked(getEmailProvider).mockResolvedValue(mockProvider as never);
     vi.mocked(useUIStore.getState).mockReturnValue(createMockUIStoreState() as never);
@@ -511,6 +531,66 @@ describe("emailActions", () => {
 
       await executeEmailAction("acct-1", { type: "addLabel", threadId: "t1", labelId: "INBOX" });
       expect(isPendingInboxRemoval("acct-1", "t1")).toBe(false);
+    });
+  });
+
+  describe("notification clearing", () => {
+    it("clears thread notifications when archiving a thread", async () => {
+      await archiveThread("acct-1", "t1", []);
+      await vi.waitFor(() => {
+        expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acct-1", "t1");
+      });
+    });
+
+    it("clears thread notifications when archiving offline", async () => {
+      vi.mocked(useUIStore.getState).mockReturnValue(createMockUIStoreState({ isOnline: false }) as never);
+      const result = await archiveThread("acct-1", "t1", []);
+      expect(result.queued).toBe(true);
+      await vi.waitFor(() => {
+        expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acct-1", "t1");
+      });
+    });
+
+    it("clears thread notifications when marking read, but not when marking unread", async () => {
+      await markThreadRead("acct-1", "t1", [], false);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mockClearThreadNotifications).not.toHaveBeenCalled();
+
+      await markThreadRead("acct-1", "t1", [], true);
+      await vi.waitFor(() => {
+        expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acct-1", "t1");
+      });
+    });
+
+    it("clears thread notifications when removing the INBOX label, but not other labels", async () => {
+      await executeEmailAction("acct-1", { type: "removeLabel", threadId: "t1", labelId: "Work" });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mockClearThreadNotifications).not.toHaveBeenCalled();
+
+      await executeEmailAction("acct-1", { type: "removeLabel", threadId: "t1", labelId: "INBOX" });
+      await vi.waitFor(() => {
+        expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acct-1", "t1");
+      });
+    });
+
+    it("passes SQLite message IMAP metadata when archiving on Android/iOS", async () => {
+      mockGetPlatform.mockReturnValue("android");
+      vi.mocked(getDb).mockResolvedValue({
+        execute: vi.fn(() => Promise.resolve()),
+        select: vi.fn(() =>
+          Promise.resolve([
+            { id: "m1", imap_folder: "INBOX", imap_uid: 42 },
+          ]),
+        ),
+      } as never);
+
+      await archiveThread("acct-1", "t1", ["m1", "m2"]);
+      await vi.waitFor(() => {
+        expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acct-1", "t1", [
+          { id: "m1", imap_folder: "INBOX", imap_uid: 42 },
+          { id: "m2" },
+        ]);
+      });
     });
   });
 });

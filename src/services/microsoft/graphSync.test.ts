@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { storeGraphPage } from "./graphSync";
+import { recomputeThread, storeGraphPage } from "./graphSync";
 import type { GraphMessageDto } from "./graphModel";
+import { getMessagesForThread } from "../db/messages";
+
+const mockClearThreadNotifications = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
+vi.mock("../notifications/notificationManager", () => ({
+  clearThreadNotifications: mockClearThreadNotifications,
+}));
 
 vi.mock("../db/accounts", () => ({
   getAccount: vi.fn(),
@@ -106,5 +113,36 @@ describe("storeGraphPage with focused inference classification", () => {
       "thread-1",
       ["INBOX"],
     );
+  });
+
+  it("clears thread notifications when a Graph/EWS thread is archived remotely", async () => {
+    const archivedMsg = { ...mockDbMessage, imap_folder: "folder-archive" };
+    vi.mocked(getMessagesForThread).mockResolvedValueOnce([archivedMsg] as never);
+    mockGetThreadLabelIds.mockResolvedValueOnce(["INBOX"]);
+    mockGetThreadById.mockResolvedValueOnce({ id: "thread-1", is_read: 0, is_important: 0, has_attachments: 0, is_filtered: 0 });
+
+    const folderMap = new Map([
+      ["folder-inbox", "INBOX"],
+      ["folder-archive", "Archive"],
+    ]);
+    await recomputeThread("acc-1", "thread-1", folderMap, false, false);
+
+    await vi.waitFor(() => {
+      expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acc-1", "thread-1", [archivedMsg]);
+    });
+  });
+
+  it("clears thread notifications when a Graph/EWS thread is marked read remotely", async () => {
+    const readMsg = { ...mockDbMessage, is_read: 1 };
+    vi.mocked(getMessagesForThread).mockResolvedValueOnce([readMsg] as never);
+    mockGetThreadLabelIds.mockResolvedValueOnce(["INBOX"]);
+    mockGetThreadById.mockResolvedValueOnce({ id: "thread-1", is_read: 0, is_important: 0, has_attachments: 0, is_filtered: 0 });
+
+    const folderMap = new Map([["folder-inbox", "INBOX"]]);
+    await recomputeThread("acc-1", "thread-1", folderMap, false, false);
+
+    await vi.waitFor(() => {
+      expect(mockClearThreadNotifications).toHaveBeenCalledExactlyOnceWith("acc-1", "thread-1", [readMsg]);
+    });
   });
 });

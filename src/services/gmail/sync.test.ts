@@ -68,9 +68,11 @@ vi.mock("@/services/db/pendingOperations", () => ({
 
 const mockNotify = vi.fn();
 const mockShouldNotify = vi.fn().mockReturnValue(true);
+const mockClearThreadNotifications = vi.fn();
 vi.mock("../notifications/notificationManager", () => ({
   queueNewEmailNotification: (...args: unknown[]) => mockNotify(...args),
   shouldNotifyForMessage: (...args: unknown[]) => mockShouldNotify(...args),
+  clearThreadNotifications: (...args: unknown[]) => mockClearThreadNotifications(...args),
 }));
 
 // Mock parseGmailMessage
@@ -340,6 +342,20 @@ describe("deltaSync incremental changes", () => {
     expect(client.getThreads).toHaveBeenNthCalledWith(1, ["T"], "minimal");
     expect(client.getThreads).toHaveBeenNthCalledWith(2, ["T"], "full");
     expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "unknown" }));
+  });
+
+  it("clears thread notifications when a thread is archived remotely during delta sync", async () => {
+    vi.mocked(getThreadMessageStates).mockResolvedValue([state("m1", { is_read: 0 })]);
+    vi.mocked(getThreadLabelIds).mockResolvedValueOnce(["INBOX", "UNREAD"]);
+    const client = createMockClient(
+      [{ labelsRemoved: [{ message: { id: "m1", threadId: "t-archived" }, labelIds: ["INBOX"] }] }],
+      () => null,
+    );
+
+    await deltaSync(client, "account-1", "99");
+    vi.mocked(getThreadMessageStates).mockResolvedValue([]);
+
+    expect(mockClearThreadNotifications).toHaveBeenCalledWith("account-1", "t-archived");
   });
 
   it("reports fetch progress during large delta syncs and stays quiet for small ones", async () => {
