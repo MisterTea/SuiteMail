@@ -91,13 +91,19 @@ describe("Android conversation gestures",()=>{
     expect(card.style.transform).toBe("");
     expect(card).not.toHaveAttribute("aria-disabled","true");
   });
-  it("slides the row out before archiving, even when the last drag exceeds the visual limit", async () => {
+  it("follows the finger past the action threshold and slides the row out before archiving", async () => {
     const open = vi.fn();
     render(<ThreadCard thread={thread} isSelected={false} onClick={open} />);
     const card = screen.getByRole("button", { name: /Unread email from/ });
-    fireEvent.touchStart(card, { touches: [{ clientX: 250, clientY: 200 }] });
-    fireEvent.touchMove(card, { touches: [{ clientX: 80, clientY: 200 }] });
-    expect(card).toHaveStyle({ transform: "translateX(-120px)" });
+    Object.defineProperty(card, "clientWidth", { value: 360, configurable: true });
+    fireEvent.touchStart(card, { touches: [{ clientX: 350, clientY: 200 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 180, clientY: 200 }] });
+    expect(card).toHaveStyle({ transform: "translateX(-170px)" });
+    fireEvent.touchMove(card, { touches: [{ clientX: 30, clientY: 200 }] });
+    expect(card).toHaveStyle({ transform: "translateX(-320px)" });
+    // Clamps at full row width if pointer moves past the row edge
+    fireEvent.touchMove(card, { touches: [{ clientX: -40, clientY: 200 }] });
+    expect(card).toHaveStyle({ transform: "translateX(-360px)" });
     fireEvent.touchEnd(card);
     expect(card).toHaveStyle({ transform: "translateX(-100%)" });
     expect(screen.getByText("Archive")).toBeInTheDocument();
@@ -114,12 +120,23 @@ describe("Android conversation gestures",()=>{
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(state.archive).toHaveBeenCalledTimes(1);
   });
-  it("slides a starred row back into place before unstarring it", async () => {
+  it("keeps the same swipe threshold when releasing before the threshold", () => {
+    render(<ThreadCard thread={thread} isSelected={false} onClick={vi.fn()} />);
+    const card = screen.getByRole("button", { name: /Unread email from/ });
+    fireEvent.touchStart(card, { touches: [{ clientX: 250, clientY: 200 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 146, clientY: 200 }] }); // -104px (at threshold, not past)
+    expect(card).toHaveStyle({ transform: "translateX(-104px)" });
+    fireEvent.touchEnd(card);
+    expect(state.archive).not.toHaveBeenCalled();
+    expect(card.style.transform).toBe("");
+  });
+  it("follows the finger past 120px when swiping right to star and slides back on release", async () => {
     render(<ThreadCard thread={{ ...thread, isStarred: true }} isSelected={false} onClick={vi.fn()} />);
     const card = screen.getByRole("button", { name: /Unread email from/ });
-    fireEvent.touchStart(card, { touches: [{ clientX: 100, clientY: 200 }] });
-    fireEvent.touchMove(card, { touches: [{ clientX: 210, clientY: 200 }] });
-    expect(card).toHaveStyle({ transform: "translateX(110px)" });
+    Object.defineProperty(card, "clientWidth", { value: 360, configurable: true });
+    fireEvent.touchStart(card, { touches: [{ clientX: 40, clientY: 200 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 280, clientY: 200 }] });
+    expect(card).toHaveStyle({ transform: "translateX(240px)" });
     fireEvent.touchEnd(card);
     expect(card).toHaveStyle({ transform: "translateX(0)" });
     expect(screen.getByText("Unstar")).toBeInTheDocument();

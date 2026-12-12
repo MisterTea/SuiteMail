@@ -134,7 +134,10 @@ export function useThreadSwipe({
       swipeAxisRef.current = "horizontal";
     }
 
-    const offset = Math.max(canSwipeToExit ? -120 : 0, Math.min(120, diff));
+    const maxOffset = e.currentTarget.clientWidth;
+    const minOffset = canSwipeToExit ? (maxOffset > 0 ? -maxOffset : -Infinity) : 0;
+    const upperOffset = maxOffset > 0 ? maxOffset : Infinity;
+    const offset = Math.max(minOffset, Math.min(upperOffset, diff));
     touchOffsetRef.current = offset;
     setTouchOffset(offset);
   };
