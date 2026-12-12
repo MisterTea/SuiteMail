@@ -222,8 +222,7 @@ jobs:
 
   ios:
     name: iOS simulator build
-    # This job cross-compiles without booting a simulator, so it can use the Intel runner pool.
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -231,10 +230,11 @@ jobs:
         with:
           submodules: true
 
-      # The runner's default Xcode 16.4 predates the app's iOS 26.0 deployment target.
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
           xcodebuild -version
 
       - name: Setup Node.js

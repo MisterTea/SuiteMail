@@ -273,17 +273,17 @@ jobs:
   ios:
     name: Build and upload iOS to TestFlight
     if: github.event_name != 'workflow_dispatch' || inputs.android_only != true
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         shell: bash
         run: |
-          if [ -d /Applications/Xcode_26.3.app ]; then
-            sudo xcode-select -s /Applications/Xcode_26.3.app
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
           fi
           xcodebuild -version
       - uses: actions/setup-node@v4
