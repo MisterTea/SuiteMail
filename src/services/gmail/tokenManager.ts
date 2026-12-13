@@ -34,6 +34,9 @@ export async function getGmailClient(
   const account = accounts.find((a) => a.id === accountId);
 
   if (!account) throw new Error(`Account ${accountId} not found`);
+  if (account.provider !== "gmail_api" && account.provider !== "gmail") {
+    throw new Error(`Account ${accountId} uses provider "${account.provider}", not Gmail`);
+  }
   if (isAndroidGoogle() || isIOS()) {
     const client = isIOS() ? iosClient(account) : androidClient(account);
     clients.set(accountId, client);
@@ -171,7 +174,12 @@ export async function initializeClients(): Promise<void> {
   }
 
   for (const account of accounts) {
-    if (account.is_active && account.access_token && account.refresh_token) {
+    if (
+      account.is_active &&
+      (account.provider === "gmail_api" || account.provider === "gmail") &&
+      account.access_token &&
+      account.refresh_token
+    ) {
       const client = new GmailClient(account.id, clientId, {
         accessToken: account.access_token,
         refreshToken: account.refresh_token,
@@ -192,6 +200,9 @@ export async function reauthorizeAccount(
 ): Promise<void> {
   const account = await getAccount(accountId);
   if (!account) throw new Error(`Account ${accountId} not found`);
+  if (account.provider !== "gmail_api" && account.provider !== "gmail") {
+    throw new Error(`Account ${accountId} uses provider "${account.provider}", not Gmail`);
+  }
 
   if (isIOS()) {
     await iosNative.authorizeGoogle({ email: account.email });

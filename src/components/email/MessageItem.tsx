@@ -6,6 +6,8 @@ import { AttachmentList, getAttachmentsForMessage } from "./AttachmentList";
 import type { DbMessage } from "@/services/db/messages";
 import type { DbAttachment } from "@/services/db/attachments";
 import { MailMinus, Languages, CheckCircle2, ChevronDown } from "lucide-react";
+import { useLongPressCopyEmail } from "@/hooks/useLongPressCopy";
+import { splitAddressList } from "@/utils/emailUtils";
 import { AuthBadge } from "./AuthBadge";
 import { AuthWarningBanner } from "./AuthWarningBanner";
 import { CalendarInviteBanner } from "./CalendarInviteBanner";
@@ -13,7 +15,8 @@ import { TrackingPixelBadge } from "./TrackingPixelBadge";
 import { PackageTrackingCard } from "./PackageTrackingCard";
 import { CalendarSuggestions } from "./CalendarSuggestions";
 import { CalendarReminderBanner } from "./CalendarReminderBanner";
-import { detectInviteFromMessage, hasIcsAttachment } from "@/services/calendar/inviteDetector";
+import { detectInviteFromMessage, detectInviteFromIcsAttachments, hasIcsAttachment } from "@/services/calendar/inviteDetector";
+import type { InviteDetails } from "@/services/calendar/types";
 import { getGoogleReminderEvent, isGoogleCalendarReminder } from "@/services/calendar/reminderDetector";
 import { detectShipmentsAndFlights } from "@/utils/trackingDetector";
 import { messageHasContract, stripContractMarkup } from "@/services/contracts/contractMessage";
@@ -46,17 +49,31 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
   const [authBannerDismissed, setAuthBannerDismissed] = useState(false);
   const [detectedTrackers, setDetectedTrackers] = useState<DetectedTracker[]>([]);
   const attachmentsLoadedRef = useRef(false);
+  const { getLongPressProps, consumeRecentLongPress } = useLongPressCopyEmail();
 
   const calendarReminder = isGoogleCalendarReminder(message);
   const reminderEvent = useMemo(
     () => expanded && calendarReminder ? getGoogleReminderEvent(message) : null,
     [expanded, calendarReminder, message],
   );
-  const calendarInvite = useMemo(
+  const inlineCalendarInvite = useMemo(
     () => calendarReminder ? null : detectInviteFromMessage(message, attachments),
     [calendarReminder, message, attachments],
   );
   const hasIcs = useMemo(() => hasIcsAttachment(attachments), [attachments]);
+  const [attachmentInvite, setAttachmentInvite] = useState<InviteDetails | null>(null);
+  useEffect(() => {
+    if (!expanded || calendarReminder || inlineCalendarInvite || !hasIcs) {
+      setAttachmentInvite(null);
+      return;
+    }
+    let cancelled = false;
+    void detectInviteFromIcsAttachments(attachments).then((parsed) => {
+      if (!cancelled) setAttachmentInvite(parsed);
+    });
+    return () => { cancelled = true; };
+  }, [expanded, calendarReminder, inlineCalendarInvite, hasIcs, attachments]);
+  const calendarInvite = inlineCalendarInvite ?? attachmentInvite;
 
   const trackingItems = useMemo(
     () => detectShipmentsAndFlights(message.body_text || message.snippet),
@@ -103,6 +120,7 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
   }, [focused, translating, showTranslation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleToggle = () => {
+    if (consumeRecentLongPress()) return;
     const willExpand = !expanded;
     setExpanded(willExpand);
     if (willExpand) {
@@ -124,6 +142,14 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
   }, [message.body_html]);
 
   const fromDisplay = message.from_name ?? message.from_address ?? "Unknown";
+  const recipientRows = useMemo(
+    () => [
+      { label: "to", addresses: splitAddressList(message.to_addresses) },
+      { label: "cc", addresses: splitAddressList(message.cc_addresses) },
+      { label: "bcc", addresses: splitAddressList(message.bcc_addresses) },
+    ].filter((row) => row.addresses.length > 0),
+    [message.to_addresses, message.cc_addresses, message.bcc_addresses],
+  );
 
   return (
     <div
@@ -150,11 +176,18 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
               <div data-message-sender-row className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 flex-1">
-                    <span className="text-sm font-semibold text-text-primary tracking-tight break-words">
+                    <span
+                      {...getLongPressProps(message.from_address)}
+                      className="text-sm font-semibold text-text-primary tracking-tight break-words"
+                    >
                       {fromDisplay}
                     </span>
                     {expanded && message.from_address && message.from_name && (
-                      <span data-message-address-inline className="hidden sm:inline text-xs text-text-tertiary font-normal break-all">
+                      <span
+                        data-message-address-inline
+                        {...getLongPressProps(message.from_address)}
+                        className="hidden sm:inline text-xs text-text-tertiary font-normal break-all"
+                      >
                         &lt;{message.from_address}&gt;
                       </span>
                     )}
@@ -165,7 +198,10 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
                   />
                 </div>
                 {expanded && message.from_address && message.from_name && (
-                  <span className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all">
+                  <span
+                    {...getLongPressProps(message.from_address)}
+                    className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all"
+                  >
                     &lt;{message.from_address}&gt;
                   </span>
                 )}
@@ -183,14 +219,20 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
                 </span>
               ) : (
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-text-tertiary flex-wrap">
-                  {message.to_addresses && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-text-tertiary/75 font-medium shrink-0">to</span>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-bg-tertiary/60 border border-border-secondary text-text-secondary text-[11px] font-mono max-w-full truncate">
-                        {message.to_addresses}
-                      </span>
+                  {recipientRows.map(({ label, addresses }) => (
+                    <div key={label} className="flex items-center gap-1.5 flex-wrap max-w-full">
+                      <span className="text-text-tertiary/75 font-medium shrink-0">{label}</span>
+                      {addresses.map((addr, idx) => (
+                        <span
+                          key={`${label}-${idx}-${addr}`}
+                          {...getLongPressProps(addr)}
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-bg-tertiary/60 border border-border-secondary text-text-secondary text-[11px] font-mono max-w-full truncate"
+                        >
+                          {addr}
+                        </span>
+                      ))}
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
             </div>

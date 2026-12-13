@@ -8,9 +8,16 @@ import {
   updateScheduledEmailStatus,
   type NewScheduledEmail,
 } from "../db/scheduledEmails";
-import { getGmailClient } from "../gmail/tokenManager";
-import { buildRawEmail, type EmailAttachment } from "@/utils/emailBuilder";
+import { getEmailProvider } from "../email/providerFactory";
+import {
+  buildRawEmail,
+  buildReplyThreadingHeaders,
+  normalizeMessageIdHeader,
+  type EmailAttachment,
+} from "@/utils/emailBuilder";
+import { splitAddressList } from "@/utils/emailUtils";
 import { getAccount } from "../db/accounts";
+import { getMessageById } from "../db/messages";
 import { createBackgroundChecker } from "../backgroundCheckers";
 import { hasNativeScheduledSend, runNativeScheduledSends } from "./nativeScheduledSend";
 
@@ -51,15 +58,38 @@ export function calculateNextScheduledOccurrence(
   return Math.floor(date.getTime() / 1000);
 }
 
-const splitAddresses = (value: string | null | undefined) =>
-  value ? value.split(",").map((a) => a.trim()).filter(Boolean) : undefined;
+const splitAddresses = (value: string | null | undefined) => {
+  const list = splitAddressList(value);
+  return list.length > 0 ? list : undefined;
+};
+
+async function resolveScheduledThreadingHeaders(
+  accountId: string,
+  replyToMessageId: string | null | undefined,
+): Promise<{ inReplyTo?: string; references?: string }> {
+  if (!replyToMessageId) return {};
+  try {
+    const parentMsg = await getMessageById(accountId, replyToMessageId);
+    if (parentMsg) {
+      return buildReplyThreadingHeaders(parentMsg);
+    }
+  } catch {
+    // Ignore in isolated unit tests where messages table or getMessageById may be absent.
+  }
+  const directMid = normalizeMessageIdHeader(replyToMessageId);
+  return directMid ? { inReplyTo: directMid, references: directMid } : {};
+}
 
 /**
  * Build the base64url MIME for a scheduled email. It is stored with the row so
  * the Android/iOS background jobs can send it without running JS; they replace
  * the Date and Message-ID headers at send time.
  */
-export function buildScheduledRawMime(email: NewScheduledEmail, accountEmail: string): string {
+export function buildScheduledRawMime(
+  email: NewScheduledEmail,
+  accountEmail: string,
+  threadingOverride?: { inReplyTo?: string; references?: string },
+): string {
   let attachments: EmailAttachment[] | undefined;
   if (email.attachmentPaths) {
     try {
@@ -68,6 +98,9 @@ export function buildScheduledRawMime(email: NewScheduledEmail, accountEmail: st
       console.warn("Failed to parse attachments for a scheduled email");
     }
   }
+  const fallbackMid = normalizeMessageIdHeader(email.replyToMessageId);
+  const inReplyTo = threadingOverride?.inReplyTo ?? fallbackMid ?? undefined;
+  const references = threadingOverride?.references ?? fallbackMid ?? undefined;
   return buildRawEmail({
     from: email.fromAddress ?? accountEmail,
     to: splitAddresses(email.toAddresses) ?? [],
@@ -76,7 +109,8 @@ export function buildScheduledRawMime(email: NewScheduledEmail, accountEmail: st
     subject: email.subject ?? "",
     htmlBody: email.bodyHtml,
     threadId: email.threadId ?? undefined,
-    inReplyTo: email.replyToMessageId ?? undefined,
+    inReplyTo,
+    references,
     attachments,
   });
 }
@@ -107,7 +141,8 @@ export async function prepareScheduledRawMime(): Promise<void> {
     const account = await getAccount(email.account_id);
     if (!account) continue;
     try {
-      await setScheduledEmailRawMime(email.id, buildScheduledRawMime(toNewScheduledEmail(email), account.email));
+      const threading = await resolveScheduledThreadingHeaders(email.account_id, email.reply_to_message_id);
+      await setScheduledEmailRawMime(email.id, buildScheduledRawMime(toNewScheduledEmail(email), account.email, threading));
     } catch (err) {
       console.warn(`Failed to prepare scheduled email ${email.id}:`, err);
     }
@@ -132,10 +167,11 @@ export async function checkScheduledEmails(): Promise<void> {
         continue;
       }
 
-      const client = await getGmailClient(email.account_id);
-      const raw = buildScheduledRawMime(toNewScheduledEmail(email), account.email);
+      const provider = await getEmailProvider(email.account_id);
+      const threading = await resolveScheduledThreadingHeaders(email.account_id, email.reply_to_message_id);
+      const raw = buildScheduledRawMime(toNewScheduledEmail(email), account.email, threading);
 
-      await client.sendMessage(raw, email.thread_id ?? undefined);
+      await provider.sendMessage(raw, email.thread_id ?? undefined);
       await updateScheduledEmailStatus(email.id, "sent");
 
       // Auto-schedule next occurrence if recurring
@@ -144,7 +180,7 @@ export async function checkScheduledEmails(): Promise<void> {
           ...toNewScheduledEmail(email),
           scheduledAt: calculateNextScheduledOccurrence(email.scheduled_at, email.recurrence_rule),
         };
-        await insertScheduledEmail({ ...next, rawMime: buildScheduledRawMime(next, account.email) });
+        await insertScheduledEmail({ ...next, rawMime: buildScheduledRawMime(next, account.email, threading) });
       }
     } catch (err) {
       console.error(`Failed to send scheduled email ${email.id}:`, err);

@@ -141,16 +141,22 @@ export class GmailApiProvider implements EmailProvider {
   async fetchRawMessage(messageId: string): Promise<string> {
     // Gmail API with format=raw returns a { raw: string } field (base64url-encoded RFC822)
     const resp = await this.client.getMessage(messageId, "raw") as unknown as { raw: string };
-    const base64 = resp.raw.replace(/-/g, "+").replace(/_/g, "/");
-    return atob(base64);
+    const normalized = resp.raw.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder("utf-8").decode(bytes);
   }
 
   async archive(threadId: string, _messageIds: string[]): Promise<void> {
-    await this.client.modifyThread(threadId, undefined, ["INBOX"]);
+    await this.client.modifyThread(threadId, undefined, ["INBOX", "TRASH", "SPAM"]);
   }
 
   async trash(threadId: string, _messageIds: string[]): Promise<void> {
-    await this.client.modifyThread(threadId, ["TRASH"], ["INBOX"]);
+    await this.client.modifyThread(threadId, ["TRASH"], ["INBOX", "SPAM"]);
   }
 
   async permanentDelete(_threadId: string, _messageIds: string[]): Promise<void> {
@@ -189,7 +195,7 @@ export class GmailApiProvider implements EmailProvider {
     await this.client.modifyThread(
       threadId,
       isSpam ? ["SPAM"] : ["INBOX"],
-      isSpam ? ["INBOX"] : ["SPAM"],
+      isSpam ? ["INBOX", "TRASH"] : ["SPAM", "TRASH"],
     );
   }
 

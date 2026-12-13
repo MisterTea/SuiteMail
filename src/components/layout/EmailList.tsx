@@ -1,6 +1,7 @@
 import { isIOS } from "@/platform/ios";
 import { IOSDrafts, useIOSDrafts } from "./IOSDrafts";
 import { openThreadDraft } from "@/services/draft/openThreadDraft";
+import { deleteDraftsForAccountThread } from "@/services/gmail/draftDeletion";
 import { mapDbThread } from "@/services/db/mapThread";
 import { useToastStore } from "@/stores/toastStore";
 import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from "react";
@@ -35,7 +36,7 @@ import { AICORE_READY_EVENT } from "@/services/ai/providers/aicoreProvider";
 import { MANUAL_MAIL_REFRESH_EVENT, refreshMail } from "@/services/gmail/refreshMail";
 import { archiveThread, trashThread, permanentDeleteThread, spamThread, markThreadRead, starThread } from "@/services/emailActions";
 import { isPendingInboxRemoval } from "@/services/sync/pendingInboxRemovals";
-import { setVisibleMailList } from "@/services/mailListCursor";
+import { clearVisibleMailList, setVisibleMailList } from "@/services/mailListCursor";
 import { BatchActionBar } from "../email/BatchActionBar";
 import { MoveToFolderDialog } from "../email/MoveToFolderDialog";
 import { X, Filter, ChevronRight, Package, FolderSearch, Pin, PenSquare, Menu, RotateCcw, Search, RefreshCw } from "lucide-react";
@@ -248,7 +249,10 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
 
   const handleThreadClick = useCallback((thread: Thread) => {
-    if (activeLabel === "drafts" || thread.labelIds.includes("DRAFT")) {
+    const isDraftOnlyThread =
+      thread.labelIds.includes("DRAFT") &&
+      !thread.labelIds.some((l) => l === "INBOX" || l === "SENT" || l === "TRASH" || l === "SPAM");
+    if (activeLabel === "drafts" || isDraftOnlyThread) {
       void openThreadDraft(thread);
     } else {
       navigateToThread(thread.id);
@@ -277,11 +281,19 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const handleBulkDelete = async () => {
     if (!activeAccountId || !canBulkDelete || multiSelectCount === 0) return;
     const isTrashView = activeLabel === "trash";
+    const isDraftsView = activeLabel === "drafts";
     const ids = [...selectedThreadIds];
     try {
-      await Promise.all(ids.map((id) => isTrashView
-        ? permanentDeleteThread(activeAccountId, id, [])
-        : trashThread(activeAccountId, id, [])));
+      await Promise.all(ids.map(async (id) => {
+        if (isTrashView) {
+          await permanentDeleteThread(activeAccountId, id, []);
+        } else if (isDraftsView) {
+          useThreadStore.getState().removeThread(id);
+          await deleteDraftsForAccountThread(activeAccountId, id);
+        } else {
+          await trashThread(activeAccountId, id, []);
+        }
+      }));
     } catch (err) {
       console.error("Bulk delete failed:", err);
     }
@@ -369,16 +381,24 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     [bundleRules],
   );
 
-  // Memoize visible threads (excludes bundled/held threads in "All" inbox view)
+  const showBundles = activeLabel === "inbox" && activeCategory === "All" && !searchQuery.trim();
+  const visibleBundleRules = useMemo(
+    () => (showBundles ? bundleRules.filter((r) => (bundleSummaries.get(r.category)?.count ?? 0) > 0) : []),
+    [showBundles, bundleRules, bundleSummaries],
+  );
+
+  // Memoize visible threads (excludes bundled/held threads in "All" inbox view when not searching)
   const visibleThreads = useMemo(() => {
     if (activeLabel !== "inbox" || activeCategory !== "All") return filteredThreads;
     return filteredThreads.filter((t) => {
-      const cat = categoryMap.get(t.id);
-      if (cat && bundledCategorySet.has(cat)) return false;
       if (heldThreadIds.has(t.id)) return false;
+      if (showBundles) {
+        const cat = categoryMap.get(t.id);
+        if (cat && bundledCategorySet.has(cat)) return false;
+      }
       return true;
     });
-  }, [filteredThreads, activeLabel, activeCategory, categoryMap, bundledCategorySet, heldThreadIds]);
+  }, [filteredThreads, activeLabel, activeCategory, showBundles, categoryMap, bundledCategorySet, heldThreadIds]);
 
   const pinnedCount = useMemo(
     () => visibleThreads.filter((t) => t.isPinned).length,
@@ -389,10 +409,14 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     [visibleThreads, pinnedCount],
   );
   const visibleIds = useMemo(() => visibleThreads.map((thread) => thread.id), [visibleThreads]);
+  const pruneSelection = useThreadStore((s) => s.pruneSelection);
   useEffect(() => {
     setVisibleMailList(visibleIds);
-    return () => setVisibleMailList([]);
-  }, [visibleIds]);
+    pruneSelection(visibleIds);
+  }, [visibleIds, pruneSelection]);
+  useEffect(() => {
+    return () => clearVisibleMailList();
+  }, []);
 
   const mapDbThreads = useCallback(async (dbThreads: Awaited<ReturnType<typeof getThreadsForAccount>>): Promise<Thread[]> => {
     return Promise.all(dbThreads.filter((thread) => thread.is_filtered == null || thread.is_filtered === 1).map(mapDbThread));
@@ -489,14 +513,67 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
       if ((isUnreadFolder || readFilter === "unread") && openedUnreadIds.size > 0) {
         const listedIds = new Set(mapped.map((thread) => thread.id));
         const currentThreads = useThreadStore.getState().threadMap;
-        const retainedRows = await Promise.all(
-          [...openedUnreadIds]
-            .filter((id) => !listedIds.has(id) && currentThreads.get(id)?.accountId === activeAccountId)
-            .map((id) => getThreadById(activeAccountId, id)),
+        const candidateIds = [...openedUnreadIds].filter(
+          (id) => !listedIds.has(id) && currentThreads.get(id)?.accountId === activeAccountId,
         );
-        const retained = await mapDbThreads(retainedRows.filter((row) => row !== undefined));
+        const retainedRows = await Promise.all(
+          candidateIds.map((id) => getThreadById(activeAccountId, id)),
+        );
+        const validRetainedRows = retainedRows.filter((row): row is NonNullable<typeof row> => row !== undefined);
+        const retainedRowById = new Map(validRetainedRows.map((row) => [row.id, row]));
+        const retained = await mapDbThreads(validRetainedRows);
+        let retainedCategories = new Map<string, string>();
+        if (activeLabel === "inbox" && activeCategory !== "All" && retained.length > 0) {
+          try {
+            retainedCategories = await getCategoriesForThreads(activeAccountId, retained.map((t) => t.id));
+          } catch {
+            // Keep empty map if category lookup fails in isolated tests.
+          }
+        }
+        const gmailLabels = gmailViewLabelIds(activeLabel);
+        const targetLabelId = LABEL_MAP[activeLabel] ?? activeLabel;
+        const threadMatchesCurrentView = (thread: Thread): boolean => {
+          const labels = new Set(thread.labelIds);
+          const isSnoozed = retainedRowById.get(thread.id)?.is_snoozed === 1;
+          if (activeLabel === "trash") {
+            if (!labels.has("TRASH")) return false;
+          } else if (activeLabel === "spam") {
+            if (!labels.has("SPAM")) return false;
+          } else if (labels.has("TRASH") || labels.has("SPAM")) {
+            return false;
+          }
+          if (activeLabel === "snoozed") {
+            if (!isSnoozed && !labels.has("SNOOZED")) return false;
+          } else if (activeLabel !== "trash" && activeLabel !== "spam" && activeLabel !== "drafts") {
+            if (isSnoozed || labels.has("SNOOZED")) return false;
+          }
+          if (isUnreadFolder) return true;
+          if (gmailLabels) return gmailLabels.every((lid) => labels.has(lid));
+          if (activeLabel === "focused") return labels.has("INBOX") && labels.has("FOCUSED");
+          if (activeLabel === "other") return labels.has("INBOX") && !labels.has("FOCUSED");
+          if (activeLabel === "inbox") {
+            if (!labels.has("INBOX")) return false;
+            if (activeCategory !== "All") {
+              const cat = retainedCategories.get(thread.id);
+              if (activeCategory === "Primary") return !cat || cat === "Primary";
+              return cat === activeCategory;
+            }
+            return true;
+          }
+          if (activeLabel === "starred") return thread.isStarred || labels.has("STARRED");
+          if (activeLabel === "all") return true;
+          if (targetLabelId) return labels.has(targetLabelId);
+          return true;
+        };
         const latestThreads = useThreadStore.getState().threadMap;
-        mapped.push(...retained.filter((thread) => latestThreads.get(thread.id)?.accountId === activeAccountId));
+        const validRetained = retained.filter(
+          (thread) => latestThreads.get(thread.id)?.accountId === activeAccountId && threadMatchesCurrentView(thread),
+        );
+        const validRetainedIds = new Set(validRetained.map((thread) => thread.id));
+        for (const id of candidateIds) {
+          if (!validRetainedIds.has(id)) openedUnreadIds.delete(id);
+        }
+        mapped.push(...validRetained);
       }
 
       if (isInboxLabelView(activeLabel)) {
@@ -513,7 +590,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     } finally {
       if (!background && request === threadLoadRequest.current) setLoading(false);
     }
-  }, [activeAccountId, activeLabel, isSmartFolder, activeSmartFolder, isUnreadFolder, readFilter, openedUnreadIds, fetchThreadPage, setThreads, setLoading, mapDbThreads]);
+  }, [activeAccountId, activeLabel, activeCategory, isSmartFolder, activeSmartFolder, isUnreadFolder, readFilter, openedUnreadIds, fetchThreadPage, setThreads, setLoading, mapDbThreads]);
 
   const loadMore = useCallback(async () => {
     if (!activeAccountId || isSmartFolder || loadingMoreRef.current || !hasMore) return;
@@ -624,7 +701,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
               setBundleRules(bundled);
               // Batch-fetch all summaries in 2 queries instead of 2N
               if (bundled.length > 0) {
-                const summaries = await getBundleSummaries(activeAccountId, bundled.map((r) => r.category)).catch(() => new Map());
+                const summaries = await getBundleSummaries(activeAccountId, bundled.map((r) => r.category), readFilter).catch(() => new Map());
                 if (!cancelled) setBundleSummaries(summaries);
               } else {
                 if (!cancelled) setBundleSummaries(new Map());
@@ -654,7 +731,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
 
     loadMetadata();
     return () => { cancelled = true; };
-  }, [threadIdKey, activeLabel, activeCategory, activeAccountId]);
+  }, [threadIdKey, activeLabel, activeCategory, activeAccountId, readFilter]);
 
   // Auto-scroll selected thread into view (triggered by keyboard navigation)
   useEffect(() => {
@@ -683,10 +760,12 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     };
     window.addEventListener("suitemail-sync-done", handler);
     window.addEventListener("suitemail-sync-progress", handler);
+    window.addEventListener("suitemail-thread-changed", handler);
     window.addEventListener(MANUAL_MAIL_REFRESH_EVENT, handleManualRefresh);
     return () => {
       window.removeEventListener("suitemail-sync-done", handler);
       window.removeEventListener("suitemail-sync-progress", handler);
+      window.removeEventListener("suitemail-thread-changed", handler);
       window.removeEventListener(MANUAL_MAIL_REFRESH_EVENT, handleManualRefresh);
       if (timer) clearTimeout(timer);
     };
@@ -844,7 +923,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         <IOSDrafts drafts={deviceDrafts} />
         {isLoading && threads.length === 0 && deviceDrafts.length === 0 ? (
           showInitialSyncReport ? null : <EmailListSkeleton />
-        ) : filteredThreads.length === 0 && bundleRules.length === 0 ? (
+        ) : visibleThreads.length === 0 && visibleBundleRules.length === 0 ? (
           deviceDrafts.length === 0 && !showInitialSyncReport && <EmptyStateForContext
             searchQuery={searchQuery}
             activeAccountId={activeAccountId}
@@ -857,13 +936,13 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
           />
         ) : (
           <>
-            {/* Bundle rows for "All" inbox view */}
-            {activeLabel === "inbox" && activeCategory === "All" && bundleRules.map((rule) => {
+            {/* Bundle rows for "All" inbox view (hidden during active search) */}
+            {visibleBundleRules.map((rule) => {
               const summary = bundleSummaries.get(rule.category);
               if (!summary || summary.count === 0) return null;
               const isExpanded = expandedBundles.has(rule.category);
               const bundledThreads = isExpanded
-                ? filteredThreads.filter((t) => categoryMap.get(t.id) === rule.category)
+                ? filteredThreads.filter((t) => categoryMap.get(t.id) === rule.category && !heldThreadIds.has(t.id))
                 : [];
               return (
                 <div key={`bundle-${rule.category}`}>
@@ -994,7 +1073,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
           <div className="pointer-events-auto max-w-full">
           <BatchActionBar
             selectedCount={multiSelectCount}
-            totalCount={filteredThreads.length}
+            totalCount={visibleThreads.length}
             allRead={allRead}
             allStarred={allStarred}
             isSpamView={activeLabel === "spam"}

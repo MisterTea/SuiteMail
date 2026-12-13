@@ -32,7 +32,8 @@ const PRIORITY_ORDER: Record<TaskPriority, number> = {
 
 export function TasksPage() {
   const accounts = useAccountStore((s) => s.accounts);
-  const activeAccount = accounts.find((a) => a.isActive);
+  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const activeAccount = accounts.find((a) => a.id === activeAccountId) ?? accounts.find((a) => a.isActive);
   const accountId = activeAccount?.id ?? null;
 
   const tasks = useTaskStore((s) => s.tasks);
@@ -53,13 +54,22 @@ export function TasksPage() {
 
   // Load tasks
   const loadTasks = useCallback(async () => {
-    if (!accountId) return;
+    if (!accountId) {
+      setTasks([]);
+      useTaskStore.getState().setIncompleteCount(0);
+      return;
+    }
     const includeCompleted = filterStatus !== "incomplete";
     const loaded = await getTasksForAccount(accountId, includeCompleted);
     setTasks(loaded);
     const count = await getIncompleteTaskCount(accountId);
     useTaskStore.getState().setIncompleteCount(count);
   }, [accountId, filterStatus, setTasks]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setSelectedTaskId(null);
+  }, [accountId, setSelectedTaskId]);
 
   useEffect(() => {
     loadTasks();

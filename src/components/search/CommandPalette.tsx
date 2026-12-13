@@ -2,9 +2,8 @@ import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { CSSTransition } from "react-transition-group";
 import { useUIStore } from "@/stores/uiStore";
 import { useComposerStore } from "@/stores/composerStore";
-import { useThreadStore } from "@/stores/threadStore";
 import { useAccountStore } from "@/stores/accountStore";
-import { getGmailClient } from "@/services/gmail/tokenManager";
+import { spamThread } from "@/services/emailActions";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { useActiveLabel } from "@/hooks/useRouteNavigation";
 import { navigateToLabel, navigateBack, getSelectedThreadId } from "@/router/navigate";
@@ -22,6 +21,33 @@ interface Command {
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
+}
+
+function resolveSelectedThreadTarget(
+  activeLabel: string,
+  selectedId: string | null,
+  fallbackAccountId: string | null,
+): { accountId: string; threadId: string } | null {
+  if (!selectedId) return null;
+  if (activeLabel === "unified" || selectedId.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(selectedId) as unknown;
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === "string" &&
+        typeof parsed[1] === "string" &&
+        parsed[0] &&
+        parsed[1]
+      ) {
+        return { accountId: parsed[0], threadId: parsed[1] };
+      }
+    } catch {
+      // Not a JSON tuple — fall back to raw selectedId
+    }
+  }
+  if (!fallbackAccountId) return null;
+  return { accountId: fallbackAccountId, threadId: selectedId };
 }
 
 export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
@@ -86,17 +112,14 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     { id: "deselect", label: "Close Thread", shortcut: "Esc", category: "Actions", action: () => { navigateBack(); onClose(); } },
     { id: "spam", label: activeLabel === "spam" ? "Not Spam" : "Report Spam", shortcut: "!", category: "Actions", action: async () => {
       onClose();
-      const selectedId = getSelectedThreadId();
-      const accountId = useAccountStore.getState().activeAccountId;
-      if (!selectedId || !accountId) return;
+      const target = resolveSelectedThreadTarget(
+        activeLabel,
+        getSelectedThreadId(),
+        useAccountStore.getState().activeAccountId,
+      );
+      if (!target) return;
       try {
-        const client = await getGmailClient(accountId);
-        if (activeLabel === "spam") {
-          await client.modifyThread(selectedId, ["INBOX"], ["SPAM"]);
-        } else {
-          await client.modifyThread(selectedId, ["SPAM"], ["INBOX"]);
-        }
-        useThreadStore.getState().removeThread(selectedId);
+        await spamThread(target.accountId, target.threadId, [], activeLabel !== "spam");
       } catch (err) {
         console.error("Spam action failed:", err);
       }
@@ -109,9 +132,13 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     } },
     { id: "task-extract", label: "Create Task from Email (AI)", shortcut: "t", category: "Tasks", action: () => {
       onClose();
-      const threadId = getSelectedThreadId();
-      if (threadId) {
-        window.dispatchEvent(new CustomEvent("suitemail-extract-task", { detail: { threadId } }));
+      const target = resolveSelectedThreadTarget(
+        activeLabel,
+        getSelectedThreadId(),
+        useAccountStore.getState().activeAccountId,
+      );
+      if (target) {
+        window.dispatchEvent(new CustomEvent("suitemail-extract-task", { detail: { threadId: target.threadId, accountId: target.accountId } }));
       }
     } },
     { id: "task-view", label: "View Tasks", shortcut: "g k", category: "Tasks", action: () => { navigateToLabel("tasks"); onClose(); } },

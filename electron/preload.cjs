@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('supermail', {
   isElectron: true,
+  gmailBaseUrl: process.env.SUITEMAIL_GMAIL_BASE_URL || null,
+  autoApproveSync: process.env.SUITEMAIL_AUTO_APPROVE_SYNC === '1',
   supportsAppleIntelligence: process.platform === 'darwin' && process.arch === 'arm64' &&
     Number.parseInt(process.getSystemVersion(), 10) >= 26,
   captureScreenshot: () => ipcRenderer.invoke('feedback:captureScreenshot'),

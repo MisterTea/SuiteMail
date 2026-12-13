@@ -7,6 +7,7 @@ import { sendEmail } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { getAccount } from "@/services/db/accounts";
 import { useAccountStore } from "@/stores/accountStore";
+import { useComposerStore } from "@/stores/composerStore";
 
 export interface MailMergeModalProps {
   isOpen: boolean;
@@ -23,7 +24,9 @@ export function MailMergeModal({
   bodyHtmlTemplate,
   onCampaignComplete,
 }: MailMergeModalProps) {
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const composerAccountId = useComposerStore((s) => s.accountId);
+  const viewedAccountId = useAccountStore((s) => s.activeAccountId);
+  const activeAccountId = composerAccountId ?? viewedAccountId;
   const [csvRaw, setCsvRaw] = useState("");
   const [previewIndex, setPreviewIndex] = useState(0);
   const [delayMs, setDelayMs] = useState(200);

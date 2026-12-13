@@ -348,11 +348,12 @@ fn response_failure(node: &Node) -> Option<String> {
 async fn ews_call(token: &str, anchor: &str, action: &str, body: String) -> Result<Node, String> {
     assert_token(token)?;
     let anchor = assert_anchor(anchor)?;
+    let endpoint = std::env::var("SUITEMAIL_EWS_URL").unwrap_or_else(|_| EWS_URL.to_string());
     let response = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|err| err.to_string())?
-        .post(EWS_URL)
+        .post(&endpoint)
         .header("Authorization", format!("Bearer {token}"))
         .header("Content-Type", "text/xml; charset=utf-8")
         .header("SOAPAction", format!("\"{SOAP_NS}/{action}\""))
@@ -686,6 +687,15 @@ fn message_from_node(node: &Node, fallback_folder: Option<&str>) -> Option<Graph
                             .and_then(|item| item.text.trim().parse().ok())
                             .unwrap_or(0),
                         is_inline: bool_text(child, "IsInline"),
+                        content_id: child
+                            .child("ContentId")
+                            .map(|item| {
+                                item.text
+                                    .trim()
+                                    .trim_matches(|c| c == '<' || c == '>')
+                                    .to_string()
+                            })
+                            .filter(|text| !text.is_empty()),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -706,6 +716,24 @@ fn message_from_node(node: &Node, fallback_folder: Option<&str>) -> Option<Graph
                 name: "References".to_string(),
                 value,
             });
+        }
+    }
+    if let Some(imh) = node.child("InternetMessageHeaders") {
+        for hdr in &imh.children {
+            if hdr.name != "InternetMessageHeader" {
+                continue;
+            }
+            let Some(name) = hdr.attr("HeaderName").map(|s| s.trim().to_string()) else {
+                continue;
+            };
+            let value = hdr.text.trim().to_string();
+            if name.is_empty() || value.is_empty() {
+                continue;
+            }
+            if headers.iter().any(|h| h.name.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            headers.push(GraphHeader { name, value });
         }
     }
     let flag = node
@@ -892,7 +920,7 @@ fn load_checkpoint(value: &str) -> Checkpoint {
 }
 
 fn item_shape() -> &'static str {
-    r#"<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:ConversationId"/><t:FieldURI FieldURI="item:Flag"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:InReplyTo"/><t:FieldURI FieldURI="message:References"/><t:FieldURI FieldURI="item:Importance"/><t:ExtendedFieldURI PropertyTag="0x1213" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="InferenceClassificationResult" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="OriginalInferenceClassification" PropertyType="Integer"/></t:AdditionalProperties></m:ItemShape>"#
+    r#"<m:ItemShape><t:BaseShape>Default</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:ConversationId"/><t:FieldURI FieldURI="item:Flag"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:InReplyTo"/><t:FieldURI FieldURI="message:References"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:InternetMessageHeaders"/><t:ExtendedFieldURI PropertyTag="0x1213" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="InferenceClassificationResult" PropertyType="Integer"/><t:ExtendedFieldURI PropertySetId="23239608-685d-4732-9c55-4c95cb4e8e33" PropertyName="OriginalInferenceClassification" PropertyType="Integer"/></t:AdditionalProperties></m:ItemShape>"#
 }
 
 async fn get_items(

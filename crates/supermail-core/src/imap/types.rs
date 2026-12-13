@@ -106,4 +106,10 @@ pub struct DeltaCheckResult {
     pub uidvalidity: u32,
     pub new_uids: Vec<u32>,
     pub uidvalidity_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_uids: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen_uids: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flagged_uids: Option<Vec<u32>>,
 }

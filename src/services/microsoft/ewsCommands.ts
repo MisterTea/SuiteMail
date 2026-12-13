@@ -27,7 +27,8 @@ async function call<T>(command: string, args: Record<string, unknown>): Promise<
 }
 
 export function isEwsSyncReset(err: unknown): boolean {
-  return asError(err).message.includes("EWS_SYNC_RESET");
+  const msg = asError(err).message;
+  return msg.includes("EWS_SYNC_RESET") || msg.includes("ErrorFolderNotFound");
 }
 
 export function ewsPing(token: string, anchor: string): Promise<void> {

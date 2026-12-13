@@ -74,6 +74,10 @@ export interface FakeGraphServerOptions extends AuthOptions {
   email?: string;
   displayName?: string;
   userId?: string;
+  /** Optional override for @odata.context / @odata.nextLink / @odata.deltaLink base URL (e.g. "https://graph.microsoft.com/v1.0"). */
+  odataBaseUrl?: string;
+  /** Optional multi-mailbox config routed by Bearer token or /users/{email}. */
+  mailboxes?: Array<{ email: string; displayName?: string; userId?: string; token?: string }>;
 }
 
 function jsonRes(status: number, body: unknown, extraHeaders: Record<string, string> = {}): FakeHttpResponse {
@@ -134,6 +138,9 @@ export class FakeGraphServer implements FakeHttpServerHandle {
   retryAfterSeconds = 5;
 
   private validTokens: Set<string> | null;
+  private odataBaseUrlOverride: string | null;
+  private childMailboxes = new Map<string, FakeGraphServer>();
+  private tokenToMailbox = new Map<string, FakeGraphServer>();
   private folderDeltas = new Map<string, DeltaEvent[]>();
   private globalDeltas: DeltaEvent[] = [];
   private folderMinSeq = new Map<string, number>();
@@ -148,6 +155,7 @@ export class FakeGraphServer implements FakeHttpServerHandle {
     this.email = options.email ?? "user@contoso.test";
     this.displayName = options.displayName ?? "Graph User";
     this.validTokens = options.validTokens ? new Set(options.validTokens) : null;
+    this.odataBaseUrlOverride = options.odataBaseUrl ? options.odataBaseUrl.replace(/\/+$/, "") : null;
 
     this.addFolderInternal("inbox", "Inbox", "msgfolderroot", "inbox");
     this.addFolderInternal("drafts", "Drafts", "msgfolderroot", "drafts");
@@ -156,6 +164,77 @@ export class FakeGraphServer implements FakeHttpServerHandle {
     this.addFolderInternal("junkemail", "Junk Email", "msgfolderroot", "junkemail");
     this.addFolderInternal("archive", "Archive", "msgfolderroot", "archive");
     this.addFolderInternal("outbox", "Outbox", "msgfolderroot", "outbox");
+
+    if (options.mailboxes?.length) {
+      for (const mb of options.mailboxes) {
+        this.addMailbox(mb);
+      }
+    }
+  }
+
+  addMailbox(config: { email: string; displayName?: string; userId?: string; token?: string }): FakeGraphServer {
+    const key = config.email.toLowerCase();
+    if (key === this.email.toLowerCase()) {
+      if (config.token) {
+        this.tokenToMailbox.set(config.token, this);
+        if (this.validTokens) this.validTokens.add(config.token);
+      }
+      return this;
+    }
+    let child = this.childMailboxes.get(key);
+    if (!child) {
+      child = new FakeGraphServer({
+        email: config.email,
+        displayName: config.displayName,
+        userId: config.userId ?? `user-${this.childMailboxes.size + 2}`,
+        ...(this.odataBaseUrlOverride ? { odataBaseUrl: this.odataBaseUrlOverride } : {}),
+      });
+      child._address = this._address;
+      this.childMailboxes.set(key, child);
+    }
+    if (config.token) {
+      this.tokenToMailbox.set(config.token, child);
+      if (this.validTokens) this.validTokens.add(config.token);
+    }
+    return child;
+  }
+
+  getMailbox(email: string): FakeGraphServer {
+    const key = email.toLowerCase();
+    if (key === this.email.toLowerCase()) return this;
+    const child = this.childMailboxes.get(key);
+    if (!child) throw new Error(`FakeGraphServer: unknown mailbox ${email}`);
+    return child;
+  }
+
+  deliverTo(
+    email: string,
+    folderIdOrWellKnown: string,
+    options: Omit<BuildMimeOptions, "from"> & {
+      from?: BuildMimeOptions["from"];
+      isRead?: boolean;
+      isDraft?: boolean;
+      categories?: string[];
+      flagStatus?: "notFlagged" | "flagged" | "complete";
+      importance?: "low" | "normal" | "high";
+      inferenceClassification?: "focused" | "other";
+      conversationId?: string;
+    },
+  ): GraphMessageRecord {
+    return this.getMailbox(email).deliver(folderIdOrWellKnown, options);
+  }
+
+  injectRawMessage(email: string, folderIdOrWellKnown: string, raw: Buffer): GraphMessageRecord {
+    const target = this.getMailbox(email);
+    const folder = target.resolveFolder(folderIdOrWellKnown) ?? target.resolveFolder("inbox")!;
+    return target.storeFromMime(folder.id, raw, {
+      isRead: false,
+      isDraft: false,
+      categories: [],
+      flagStatus: "notFlagged",
+      importance: "normal",
+      inferenceClassification: "focused",
+    });
   }
 
   get address(): FakeServerAddress | null {
@@ -163,11 +242,17 @@ export class FakeGraphServer implements FakeHttpServerHandle {
   }
 
   private baseUrl(): string {
+    if (this.odataBaseUrlOverride) return this.odataBaseUrlOverride;
     return this._address ? `${this._address.url}/v1.0` : "https://graph.microsoft.com/v1.0";
   }
 
   private allocId(prefix: string): string {
     return `${prefix}-${String(this.nextId++).padStart(6, "0")}`;
+  }
+
+  /** Programmatically create a top-level custom mail folder in the mailbox. */
+  createFolder(displayName: string): GraphFolderRecord {
+    return this.addFolderInternal(this.allocId("F"), displayName.trim(), "msgfolderroot");
   }
 
   private addFolderInternal(
@@ -737,6 +822,14 @@ export class FakeGraphServer implements FakeHttpServerHandle {
     // Strip optional /mailFolders/{fid} prefix for single-message routes
     const msgPath = rawPath.replace(/^\/me\/mailFolders(?:\('[^']+'\)|\/[^/]+)\/messages\//, "/me/messages/");
 
+    // Raw MIME content of a message: GET /me/messages/{id}/$value
+    match = msgPath.match(/^\/me\/messages\/([^/]+)\/\$value$/);
+    if (match && method === "GET") {
+      const msg = this.messages.get(decodeURIComponent(match[1]!));
+      if (!msg) return graphError(404, "ErrorItemNotFound", "Message not found.");
+      return { status: 200, headers: { "content-type": "text/plain; charset=utf-8" }, body: msg.raw };
+    }
+
     // Attachments on a message
     match = msgPath.match(/^\/me\/messages\/([^/]+)\/attachments\/([^/]+)\/\$value$/);
     if (match && method === "GET") {
@@ -1018,15 +1111,31 @@ export class FakeGraphServer implements FakeHttpServerHandle {
       });
     }
 
+    const auth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
+    const bearer = auth.match(/^Bearer\s+(.+)$/i)?.[1];
     if (this.validTokens) {
-      const auth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
-      const m = auth.match(/^Bearer\s+(.+)$/i);
-      if (!m || !this.validTokens.has(m[1]!)) {
+      if (!bearer || !this.validTokens.has(bearer)) {
         return graphError(401, "InvalidAuthenticationToken", "Access token is missing or invalid.");
       }
     }
 
+    if (bearer) {
+      const byToken = this.tokenToMailbox.get(bearer);
+      if (byToken && byToken !== this) {
+        byToken._address = this._address;
+        return byToken.handle(method, urlStr, headers, body);
+      }
+    }
     const url = new URL(urlStr, this.baseUrl());
+    const userMatch = url.pathname.match(/^\/v1\.0\/users\/([^/]+)/);
+    if (userMatch && userMatch[1]) {
+      const byUser = this.childMailboxes.get(decodeURIComponent(userMatch[1]).toLowerCase());
+      if (byUser && byUser !== this) {
+        byUser._address = this._address;
+        return byUser.handle(method, urlStr, headers, body);
+      }
+    }
+
     if (method.toUpperCase() === "POST" && (url.pathname === "/v1.0/$batch" || url.pathname === "/$batch")) {
       return this.handleBatch(body, headers);
     }

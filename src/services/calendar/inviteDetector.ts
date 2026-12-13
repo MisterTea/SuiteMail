@@ -5,6 +5,8 @@ import type { DbAttachment } from "@/services/db/attachments";
 import { getDb } from "@/services/db/connection";
 import { upsertCalendarEvent } from "@/services/db/calendarEvents";
 import { buildRawEmail } from "@/utils/emailBuilder";
+import { escapeHtml } from "@/utils/sanitize";
+import { readAttachmentBytes } from "@/services/attachments/readAttachmentBytes";
 import { sendEmail } from "@/services/emailActions";
 
 /**
@@ -83,6 +85,33 @@ export function detectInviteFromMessage(
     icalData: rawIcal,
     method,
   };
+}
+
+/**
+ * Fetch and parse standard RFC 6047 `.ics` / `text/calendar` attachments when no inline
+ * VCALENDAR block was present in the message body.
+ */
+export async function detectInviteFromIcsAttachments(
+  attachments: DbAttachment[],
+): Promise<InviteDetails | null> {
+  const icsAttachments = attachments.filter(
+    (a) =>
+      a.mime_type?.toLowerCase().includes("text/calendar") ||
+      a.mime_type?.toLowerCase().includes("application/ics") ||
+      a.filename?.trim().toLowerCase().endsWith(".ics"),
+  );
+  for (const att of icsAttachments) {
+    try {
+      const bytes = await readAttachmentBytes(att);
+      if (!bytes || bytes.byteLength === 0) continue;
+      const text = new TextDecoder("utf-8").decode(bytes);
+      const parsed = detectInviteFromMessage({ body_text: text }, attachments);
+      if (parsed) return parsed;
+    } catch {
+      // Try next .ics attachment if present
+    }
+  }
+  return null;
 }
 
 /**
@@ -211,8 +240,11 @@ export async function respondToInvite({
             : "Tentative";
 
       const subject = `${actionWord}: ${invite.summary}`;
-      const htmlBody = `<p>${userDisplayName || userEmail} has <strong>${responseStatus}</strong> this invitation: <em>${invite.summary}</em>.</p>${
-        comment ? `<p>Note: ${comment}</p>` : ""
+      const safeResponder = escapeHtml(userDisplayName || userEmail);
+      const safeSummary = escapeHtml(invite.summary);
+      const safeComment = comment ? escapeHtml(comment) : "";
+      const htmlBody = `<p>${safeResponder} has <strong>${escapeHtml(responseStatus)}</strong> this invitation: <em>${safeSummary}</em>.</p>${
+        safeComment ? `<p>Note: ${safeComment}</p>` : ""
       }`;
 
       // Base64 encode reply ICS
@@ -223,12 +255,17 @@ export async function respondToInvite({
       }
       const base64Ics = btoa(binary);
 
+      const rawMsgId = message.message_id_header?.trim();
+      const inReplyTo = rawMsgId
+        ? (rawMsgId.startsWith("<") && rawMsgId.endsWith(">") ? rawMsgId : `<${rawMsgId}>`)
+        : undefined;
+
       const raw = buildRawEmail({
         from: userEmail,
         to: [invite.organizerEmail],
         subject,
         htmlBody,
-        inReplyTo: message.id,
+        inReplyTo,
         threadId: message.thread_id,
         attachments: [
           {
@@ -239,7 +276,10 @@ export async function respondToInvite({
         ],
       });
 
-      await sendEmail(accountId, raw, message.thread_id);
+      const sendResult = await sendEmail(accountId, raw, message.thread_id);
+      if (sendResult && !sendResult.success) {
+        return { success: false, error: sendResult.error || "Failed to send calendar RSVP" };
+      }
     }
 
     return { success: true };

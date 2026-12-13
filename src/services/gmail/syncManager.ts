@@ -2,7 +2,7 @@ import { isIOS } from "@/platform/ios";
 import { notifyNewlySyncedMail } from "../notifications/newMail";
 import { importBackgroundMail } from "./androidBackgroundSync";
 import { getGmailClient } from "./tokenManager";
-import { initialSync, deltaSync, syncInitialChanges, backfillBodies, filterUnfilteredThreads, BODY_PREFETCH_DAYS, type SyncProgress } from "./sync";
+import { initialSync, deltaSync, syncInitialChanges, syncLabels, backfillBodies, filterUnfilteredThreads, BODY_PREFETCH_DAYS, type SyncProgress } from "./sync";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
 import { setSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
@@ -127,14 +127,14 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
     return marked;
   };
   // Historical backfill runs silently — don't mix older mail into the header's "X messages synced" counter.
-  const backfill = async (reportProgress = false) => {
+  const backfill = async (reportProgress = false, pruneMissingThreads = false) => {
     await filterStored();
     await initialSync(client, accountId, syncDays, reportProgress ? (progress) => {
       statusCallback?.(accountId, "syncing", {
         ...progress,
         phase: progress.phase === "messages" ? "threads" : progress.phase,
       });
-    } : undefined, { deadline, shouldStop, onMessagesStored: noteStored });
+    } : undefined, { deadline, shouldStop, onMessagesStored: noteStored, ...(pruneMissingThreads ? { pruneMissingThreads: true } : {}) });
   };
 
   const started = Date.now();
@@ -149,6 +149,11 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
     // Delta sync
     try {
       if (!hasRecentDelta(accountId) && canCheckMail(accountId)) {
+        if (typeof client.listLabels === "function") {
+          await syncLabels(client, accountId).catch((err) => {
+            console.warn(`[syncManager] Could not refresh Gmail labels for ${accountId}:`, err);
+          });
+        }
         await deltaSync(client, accountId, account.history_id, undefined, onMessagesStored, (progress) => {
           if (progress.total > 0) reportedDeltaTotal = true;
           statusCallback?.(accountId, "syncing", progress);
@@ -160,9 +165,12 @@ async function syncGmailAccount(accountId: string): Promise<{ hasCursor: boolean
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err ?? "");
       if (message === "HISTORY_EXPIRED") {
+        // Persist prune intent BEFORE clearing the cursor so a transient error during
+        // getProfile()/listThreads() cannot lose pruneMissingThreads on the next retry.
+        await setSetting(`gmail_needs_prune:${accountId}`, "1", { skipNotify: true });
         // Clear the expired account cursor so subsequent cycles can poll live changes during backfill.
         await clearAccountHistoryId(accountId);
-        await backfill();
+        await backfill(false, true);
       } else {
         throw err;
       }
@@ -712,7 +720,10 @@ export function stopBackgroundSync(): void {
  * Waits for completion even if a background sync is in progress.
  */
 export async function triggerSync(accountIds: string[]): Promise<void> {
-  for (const id of accountIds) recentDeltas.delete(id);
+  for (const id of accountIds) {
+    recentDeltas.delete(id);
+    fastRetryAt.delete(id);
+  }
   await runSync(accountIds);
 }
 

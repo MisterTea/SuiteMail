@@ -9,9 +9,8 @@ import { useUIStore } from "@/stores/uiStore";
 import { MESSAGE_ACTIONS, type MessageActionId } from "@/constants/messageActions";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, removeThreadAndAdvance } from "@/services/emailActions";
 import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
-import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
+import { deleteDraftsForAccountThread } from "@/services/gmail/draftDeletion";
 import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
-import { getGmailClient } from "@/services/gmail/tokenManager";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { MessageMetadataPopover } from "./MessageMetadataPopover";
@@ -163,8 +162,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     } else if (isDraftsView) {
       removeThread(thread.id);
       try {
-        const client = await getGmailClient(activeAccountId);
-        await deleteDraftsForThread(client, activeAccountId, thread.id);
+        await deleteDraftsForAccountThread(activeAccountId, thread.id);
       } catch (err) {
         console.error("Failed to delete drafts:", err);
       }
@@ -189,8 +187,14 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       : targetDate.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
     const targetLabel = `${dayStr}, ${timeStr}`;
 
+    const hadInbox = thread.labelIds.includes("INBOX");
+
     // Immediate optimistic removal from view
-    removeThreadAndAdvance(thread.id);
+    removeThreadAndAdvance(thread.id, activeAccountId);
+
+    const snoozePromise = snoozeThread(activeAccountId, thread.id, until).catch((err) => {
+      console.error("Failed to snooze:", err);
+    });
 
     // Immediate action feedback toast with one-tap Undo
     useToastStore.getState().showToast({
@@ -202,7 +206,8 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
         onClick: async () => {
           try {
             useToastStore.getState().dismissToast();
-            await unsnoozeThread(activeAccountId, thread.id);
+            await snoozePromise;
+            await unsnoozeThread(activeAccountId, thread.id, { restoreInbox: hadInbox });
           } catch (err) {
             console.error("Failed to undo snooze:", err);
           }
@@ -210,11 +215,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       },
     });
 
-    try {
-      await snoozeThread(activeAccountId, thread.id, until);
-    } catch (err) {
-      console.error("Failed to snooze:", err);
-    }
+    await snoozePromise;
   };
 
   const handleSpam = async () => {
@@ -261,9 +262,22 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
         } catch {
           // ignore filter insert failure
         }
-        // Auto-archive after successful unsubscribe
-        await archiveThread(activeAccountId, thread.id, []);
-        if (androidMobile) useToastStore.getState().showToast({message:"Unsubscribe request accepted. Conversation archived.",duration:8000});
+        // Auto-archive after successful unsubscribe only if the thread is in Inbox (never strip SPAM/TRASH)
+        const shouldArchive =
+          thread.labelIds.includes("INBOX") &&
+          !thread.labelIds.includes("SPAM") &&
+          !thread.labelIds.includes("TRASH");
+        if (shouldArchive) {
+          await archiveThread(activeAccountId, thread.id, []);
+        }
+        if (androidMobile) {
+          useToastStore.getState().showToast({
+            message: shouldArchive
+              ? "Unsubscribe request accepted. Conversation archived."
+              : "Unsubscribe request accepted.",
+            duration: 8000,
+          });
+        }
       } else {
         if (androidMobile) useToastStore.getState().showToast({message:"Couldn’t unsubscribe. Try again from the message actions.",duration:8000});
         setUnsubscribeStatus("idle");
@@ -303,11 +317,17 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     if (!activeAccountId) return;
     const newMuted = !thread.isMuted;
     if (newMuted) {
-      // Mute: mark as muted and archive
+      // Mute: mark as muted and archive only if the thread is in Inbox (never strip SPAM/TRASH)
+      const shouldArchive =
+        thread.labelIds.includes("INBOX") &&
+        !thread.labelIds.includes("SPAM") &&
+        !thread.labelIds.includes("TRASH");
       updateThread(thread.id, { isMuted: true });
       try {
         await muteThreadDb(activeAccountId, thread.id);
-        await archiveThread(activeAccountId, thread.id, []);
+        if (shouldArchive) {
+          await archiveThread(activeAccountId, thread.id, []);
+        }
       } catch (err) {
         console.error("Failed to mute:", err);
         await unmuteThreadDb(activeAccountId, thread.id);
@@ -379,10 +399,14 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
       label: thread.isPinned ? "Unpin from top" : "Pin to top",
       run: handleTogglePin,
     },
-    snooze: { title: "Snooze (h)", run: () => setShowSnooze(true) },
+    snooze: {
+      title: "Snooze (h)",
+      run: () => setShowSnooze(true),
+      available: activeLabel !== "trash" && activeLabel !== "spam" && !thread.labelIds.includes("TRASH") && !thread.labelIds.includes("SPAM"),
+    },
     move: {
       title: "Move to folder (v)",
-      run: () => { window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [thread.id] } })); },
+      run: () => { window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [thread.id], accountId: thread.accountId } })); },
     },
     spam: {
       title: isSpamView ? "Not Spam (!)" : "Report Spam (!)",
@@ -653,14 +677,16 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
               : "hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-500/10"
           }`}
         />
-        <Button
-          variant="secondary"
-          iconOnly
-          icon={<Clock size={16} />}
-          onClick={() => setShowSnooze(true)}
-          title="Snooze (h)"
-          className="w-12 h-12 min-w-[48px] min-h-[48px] sm:w-auto sm:h-auto sm:min-w-0 sm:min-h-0 transition-all duration-150 active:scale-95 touch-manipulation shrink-0"
-        />
+        {activeLabel !== "trash" && activeLabel !== "spam" && !thread.labelIds.includes("TRASH") && !thread.labelIds.includes("SPAM") && (
+          <Button
+            variant="secondary"
+            iconOnly
+            icon={<Clock size={16} />}
+            onClick={() => setShowSnooze(true)}
+            title="Snooze (h)"
+            className="w-12 h-12 min-w-[48px] min-h-[48px] sm:w-auto sm:h-auto sm:min-w-0 sm:min-h-0 transition-all duration-150 active:scale-95 touch-manipulation shrink-0"
+          />
+        )}
         <Button
           variant="secondary"
           iconOnly
@@ -680,7 +706,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           icon={<FolderInput size={16} />}
           onClick={() => {
             if (!activeAccountId) return;
-            window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [thread.id] } }));
+            window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [thread.id], accountId: thread.accountId } }));
           }}
           title="Move to folder (v)"
           aria-label="Move to folder"

@@ -5,6 +5,65 @@ interface BuiltQuery {
   params: unknown[];
 }
 
+const FTS5_RESERVED = new Set(["AND", "OR", "NOT", "NEAR"]);
+
+/**
+ * Sanitize user-entered free text for safe SQLite FTS5 `MATCH` execution.
+ * - Preserves plain alphanumeric words as bare tokens (e.g. `"hello world"`).
+ * - Preserves balanced double-quoted phrases.
+ * - Quotes tokens containing FTS5 special syntax (`@`, `-`, `:`, `.`, `*`, etc.)
+ *   or reserved FTS5 keywords (`AND`/`OR`/`NOT`/`NEAR`) so everyday queries like
+ *   email addresses (`user@example.com`), hyphenated IDs (`INV-2026-W24`), and
+ *   `Re:` subjects match cleanly instead of throwing FTS5 syntax errors.
+ * - Strips unmatched quotes and pure-punctuation tokens.
+ */
+export function sanitizeFts5Query(raw: string): string {
+  const input = raw.trim();
+  if (!input) return "";
+
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < input.length) {
+    // Skip whitespace
+    while (i < input.length && /\s/.test(input[i]!)) i++;
+    if (i >= input.length) break;
+
+    if (input[i] === '"') {
+      const closeIdx = input.indexOf('"', i + 1);
+      if (closeIdx !== -1) {
+        const phrase = input.slice(i + 1, closeIdx).trim();
+        i = closeIdx + 1;
+        if (phrase && /[\p{L}\p{N}]/u.test(phrase)) {
+          out.push(`"${phrase.replace(/"/g, '""')}"`);
+        }
+        continue;
+      }
+      // Unclosed quote: skip the stray quote and tokenize the rest normally
+      i++;
+      continue;
+    }
+
+    let end = i;
+    while (end < input.length && !/\s/.test(input[end]!) && input[end] !== '"') {
+      end++;
+    }
+    const token = input.slice(i, end);
+    i = end;
+
+    // Skip pure-punctuation tokens (e.g. "---", "***") that carry no FTS5 indexable terms
+    if (!/[\p{L}\p{N}]/u.test(token)) continue;
+
+    if (/^[\p{L}\p{N}_]+$/u.test(token) && !FTS5_RESERVED.has(token)) {
+      out.push(token);
+    } else {
+      out.push(`"${token.replace(/"/g, '""')}"`);
+    }
+  }
+
+  return out.join(" ");
+}
+
 /**
  * Build a parameterized SQL query from a parsed search query.
  * Returns { sql, params } for safe execution.
@@ -24,11 +83,12 @@ export function buildSearchQuery(
   let fromClause = "FROM messages m";
 
   // Free text search via FTS5
-  if (parsed.freeText) {
+  const safeFts = parsed.freeText ? sanitizeFts5Query(parsed.freeText) : "";
+  if (safeFts) {
     needsFts = true;
     fromClause = "FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid";
     whereClauses.push(`messages_fts MATCH $${paramIdx}`);
-    params.push(parsed.freeText);
+    params.push(safeFts);
     paramIdx++;
   }
 
@@ -103,6 +163,24 @@ export function buildSearchQuery(
     );
     params.push(parsed.label);
     paramIdx++;
+  }
+
+  // Exclude Trash, Spam, and Snoozed threads unless explicitly requested via label:
+  const requestedLabel = parsed.label?.trim().toLowerCase();
+  const excludedLabels: string[] = [];
+  if (requestedLabel !== "trash" && requestedLabel !== "deleted" && requestedLabel !== "deleted items") {
+    excludedLabels.push("'TRASH'");
+  }
+  if (requestedLabel !== "spam" && requestedLabel !== "junk" && requestedLabel !== "junk email") {
+    excludedLabels.push("'SPAM'");
+  }
+  if (requestedLabel !== "snoozed") {
+    excludedLabels.push("'SNOOZED'");
+  }
+  if (excludedLabels.length > 0) {
+    whereClauses.push(
+      `NOT EXISTS (SELECT 1 FROM thread_labels excluded WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id AND excluded.label_id IN (${excludedLabels.join(", ")}))`,
+    );
   }
 
   const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";

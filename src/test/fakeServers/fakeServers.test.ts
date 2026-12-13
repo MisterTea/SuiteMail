@@ -8,6 +8,7 @@ import {
   FakeGmailServer,
   FakeGraphServer,
   FakeImapServer,
+  FakeSmtpServer,
   parseXml,
   toBase64Url,
 } from "./index";
@@ -630,5 +631,68 @@ describe("FakeGraphServer", () => {
     expect(batchRes.responses[0]?.status).toBe(200);
     expect(batchRes.responses[1]?.status).toBe(200);
     expect((batchRes.responses[1]?.body.value as Array<{ name: string }>)[0]?.name).toBe("contract.txt");
+  });
+});
+
+// ============================================================================
+// 5. Multi-mailbox isolation, Proton profile, and FakeSmtpServer
+// ============================================================================
+describe("Multi-mailbox isolation, Proton profile, and FakeSmtpServer", () => {
+  it("isolates two mailboxes per server across Gmail, IMAP (Proton), EWS, Graph, and accepts SMTP", async () => {
+    const gmail = new FakeGmailServer({
+      email: "a@g.test",
+      validTokens: ["t1", "t2"],
+      mailboxes: [
+        { email: "a@g.test", token: "t1" },
+        { email: "b@g.test", token: "t2" },
+      ],
+    });
+    gmail.deliverTo("a@g.test", { subject: "Only for A" });
+    gmail.deliverTo("b@g.test", { subject: "Only for B" });
+    const gAddr = await gmail.start(0);
+    try {
+      const aList = (await (await fetch(`${gAddr.url}/gmail/v1/users/me/messages`, { headers: { Authorization: "Bearer t1" } })).json()) as { resultSizeEstimate: number };
+      const bList = (await (await fetch(`${gAddr.url}/gmail/v1/users/me/messages`, { headers: { Authorization: "Bearer t2" } })).json()) as { resultSizeEstimate: number };
+      expect(aList.resultSizeEstimate).toBe(1);
+      expect(bList.resultSizeEstimate).toBe(1);
+    } finally {
+      await gmail.stop();
+    }
+
+    const proton = new FakeImapServer({
+      profile: "proton",
+      users: { "a@p.test": { password: "p1" }, "b@p.test": { password: "p2" } },
+    });
+    proton.deliverTo("a@p.test", "INBOX", { subject: "Proton A" });
+    expect(proton.getUserMailboxes("a@p.test").get("INBOX")!.messages).toHaveLength(1);
+    expect(proton.getUserMailboxes("a@p.test").get("All Mail")!.messages).toHaveLength(1);
+    expect(proton.getUserMailboxes("b@p.test").get("INBOX")!.messages).toHaveLength(0);
+    const oldVal = proton.getUserMailboxes("a@p.test").get("INBOX")!.uidValidity;
+    expect(proton.bumpUidValidity("a@p.test", "INBOX")).toBeGreaterThan(oldVal);
+
+    const smtp = new FakeSmtpServer({ users: { "a@p.test": "p1" } });
+    const sAddr = await smtp.start(0);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const sock = net.createConnection({ host: sAddr.host, port: sAddr.port });
+        let step = 0;
+        const b64 = Buffer.from("\x00a@p.test\x00p1", "utf8").toString("base64");
+        sock.on("data", (d: Buffer) => {
+          const t = d.toString("utf8");
+          if (step === 0 && t.startsWith("220")) { step = 1; sock.write("EHLO test\r\n"); }
+          else if (step === 1 && t.includes("250 ")) { step = 2; sock.write(`AUTH PLAIN ${b64}\r\n`); }
+          else if (step === 2 && t.startsWith("235")) { step = 3; sock.write("MAIL FROM:<a@p.test>\r\n"); }
+          else if (step === 3 && t.startsWith("250")) { step = 4; sock.write("RCPT TO:<b@p.test>\r\n"); }
+          else if (step === 4 && t.startsWith("250")) { step = 5; sock.write("DATA\r\n"); }
+          else if (step === 5 && t.startsWith("354")) { step = 6; sock.write("Subject: SMTP Hi\r\n\r\nHello!\r\n.\r\n"); }
+          else if (step === 6 && t.startsWith("250")) { step = 7; sock.write("QUIT\r\n"); sock.end(); resolve(); }
+        });
+        sock.on("error", reject);
+      });
+      expect(smtp.receivedMessages).toHaveLength(1);
+      expect(smtp.receivedMessages[0]?.parsed.subject).toBe("SMTP Hi");
+    } finally {
+      await smtp.stop();
+    }
   });
 });

@@ -60,6 +60,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTaskStore } from "@/stores/taskStore";
+import { getIncompleteTaskCount } from "@/services/db/tasks";
 import { getDraftCountForAccount, getSnoozedCount, getStarredCount, getUnreadInboxCountForAccount, getUnreadInboxCountsForLabels, getUnreadFocusedInboxCount, getUnreadOtherInboxCount } from "@/services/db/threads";
 import { refreshMail } from "@/services/gmail/refreshMail";
 import { GMAIL_NAV_SPECS, gmailNavSpec, insertGmailNavIds, isGmailProvider } from "@/constants/gmailSidebar";
@@ -426,6 +427,9 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
       getUnreadInboxCountForAccount(activeAccountId).then((c) => {
         if (!cancelled) setInboxUnreadCount(c);
       }).catch(() => {});
+      getIncompleteTaskCount(activeAccountId).then((c) => {
+        if (!cancelled) useTaskStore.getState().setIncompleteCount(c);
+      }).catch(() => {});
       if (isEwsAccount) {
         getUnreadFocusedInboxCount(activeAccountId).then((c) => {
           if (!cancelled) setFocusedUnreadCount(c);
@@ -441,6 +445,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
       setInboxUnreadCount(0);
       setFocusedUnreadCount(0);
       setOtherUnreadCount(0);
+      useTaskStore.getState().setIncompleteCount(0);
     }
     return () => {
       cancelled = true;
@@ -478,6 +483,9 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
     const unreadHandler = () => {
       if (activeAccountId) {
         getUnreadInboxCountForAccount(activeAccountId).then(setInboxUnreadCount).catch(() => {});
+        getDraftCountForAccount(activeAccountId).then(setDraftCount).catch(() => {});
+        getStarredCount(activeAccountId).then(setStarredCount).catch(() => {});
+        getSnoozedCount(activeAccountId).then(setSnoozedCount).catch(() => {});
         if (isEwsAccount) {
           getUnreadFocusedInboxCount(activeAccountId).then(setFocusedUnreadCount).catch(() => {});
           getUnreadOtherInboxCount(activeAccountId).then(setOtherUnreadCount).catch(() => {});
@@ -490,11 +498,13 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
     window.addEventListener("suitemail-sync-progress", handler);
     window.addEventListener("draft-count-changed", draftHandler);
     window.addEventListener("unread-count-changed", unreadHandler);
+    window.addEventListener("suitemail-thread-changed", unreadHandler);
     return () => {
       window.removeEventListener("suitemail-sync-done", handler);
       window.removeEventListener("suitemail-sync-progress", handler);
       window.removeEventListener("draft-count-changed", draftHandler);
       window.removeEventListener("unread-count-changed", unreadHandler);
+      window.removeEventListener("suitemail-thread-changed", unreadHandler);
       if (timer) clearTimeout(timer);
     };
   }, [activeAccountId, loadLabels, refreshSmartFolderCounts]);
@@ -523,11 +533,13 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
     window.addEventListener("suitemail-sync-done", load);
     window.addEventListener("suitemail-sync-progress", load);
     window.addEventListener("unread-count-changed", load);
+    window.addEventListener("suitemail-thread-changed", load);
     return () => {
       cancelled = true;
       window.removeEventListener("suitemail-sync-done", load);
       window.removeEventListener("suitemail-sync-progress", load);
       window.removeEventListener("unread-count-changed", load);
+      window.removeEventListener("suitemail-thread-changed", load);
     };
   }, [activeAccountId, isGmailAccount]);
 

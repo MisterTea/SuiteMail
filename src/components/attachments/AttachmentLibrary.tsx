@@ -137,13 +137,17 @@ export function AttachmentLibrary() {
     }
   }, [accountId, loadData]);
 
-  // Refresh on sync
+  // Refresh on sync or thread mutations (e.g., trash / spam / untrash)
   useEffect(() => {
     const handler = () => {
       if (accountId) loadData(accountId);
     };
     window.addEventListener("suitemail-sync-done", handler);
-    return () => window.removeEventListener("suitemail-sync-done", handler);
+    window.addEventListener("suitemail-thread-changed", handler);
+    return () => {
+      window.removeEventListener("suitemail-sync-done", handler);
+      window.removeEventListener("suitemail-thread-changed", handler);
+    };
   }, [accountId, loadData]);
 
   useEffect(() => {

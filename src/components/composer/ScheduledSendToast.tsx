@@ -44,16 +44,23 @@ export function ScheduledSendToast() {
 
     if (toastData.savedDraft) {
       openComposer({
+        accountId: toastData.savedDraft.accountId,
+        mode: toastData.savedDraft.mode,
         to: toastData.savedDraft.to,
         cc: toastData.savedDraft.cc,
         bcc: toastData.savedDraft.bcc,
         subject: toastData.savedDraft.subject,
         bodyHtml: toastData.savedDraft.bodyHtml,
+        quotedHtml: toastData.savedDraft.quotedHtml,
+        attachments: toastData.savedDraft.attachments,
         threadId: toastData.savedDraft.threadId,
         inReplyToMessageId: toastData.savedDraft.inReplyToMessageId,
         contractActive: toastData.savedDraft.contractActive,
         contractText: toastData.savedDraft.contractText,
       });
+      if (toastData.savedDraft.fromEmail !== undefined) {
+        useComposerStore.getState().setFromEmail(toastData.savedDraft.fromEmail);
+      }
     }
   };
 

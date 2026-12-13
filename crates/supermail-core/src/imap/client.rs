@@ -797,29 +797,57 @@ pub async fn delta_check_folders(
                 uidvalidity: current_uidvalidity,
                 new_uids: vec![],
                 uidvalidity_changed: true,
+                existing_uids: None,
+                unseen_uids: None,
+                flagged_uids: None,
             });
             continue;
         }
 
-        // RFC 3501 §6.4.4: UID SEARCH requires the "UID" keyword to match by UID rather than sequence number.
+        // Query all live UIDs within the sync window in a single UID SEARCH so we both
+        // discover new UIDs (> last_uid) and reconcile server-side expunges (<= last_uid).
         let query = match req.since_date.as_deref() {
-            Some(date) => format!("UID {}:* SINCE {date}", req.last_uid + 1),
-            None => format!("UID {}:*", req.last_uid + 1),
+            Some(date) => format!("SINCE {date}"),
+            None => "ALL".to_string(),
         };
-        let new_uids = match tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query)).await {
+        let (new_uids, existing_uids) = match tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query)).await {
             Ok(Ok(uids)) => {
-                let mut result: Vec<u32> = uids.into_iter().filter(|&u| u > req.last_uid).collect();
-                result.sort();
-                result
+                let mut all: Vec<u32> = uids.into_iter().collect();
+                all.sort();
+                let new: Vec<u32> = all.iter().copied().filter(|&u| u > req.last_uid).collect();
+                (new, Some(all))
             }
             Ok(Err(e)) => {
                 log::warn!("delta_check: UID SEARCH {} failed: {e}", req.folder);
-                vec![]
+                (vec![], None)
             }
             Err(_) => {
                 log::warn!("delta_check: UID SEARCH {} timed out after {}s", req.folder, IMAP_SEARCH_TIMEOUT.as_secs());
-                vec![]
+                (vec![], None)
             }
+        };
+
+        // Reconcile server-side \Seen and \Flagged state on already-synced UIDs
+        let (unseen_uids, flagged_uids) = if existing_uids.as_ref().map_or(false, |v| !v.is_empty()) {
+            let unseen_q = match req.since_date.as_deref() {
+                Some(date) => format!("UNSEEN SINCE {date}"),
+                None => "UNSEEN".to_string(),
+            };
+            let flagged_q = match req.since_date.as_deref() {
+                Some(date) => format!("FLAGGED SINCE {date}"),
+                None => "FLAGGED".to_string(),
+            };
+            let unseen = match tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&unseen_q)).await {
+                Ok(Ok(uids)) => Some(uids.into_iter().collect()),
+                _ => None,
+            };
+            let flagged = match tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&flagged_q)).await {
+                Ok(Ok(uids)) => Some(uids.into_iter().collect()),
+                _ => None,
+            };
+            (unseen, flagged)
+        } else {
+            (Some(vec![]), Some(vec![]))
         };
 
         results.push(DeltaCheckResult {
@@ -827,6 +855,9 @@ pub async fn delta_check_folders(
             uidvalidity: current_uidvalidity,
             new_uids,
             uidvalidity_changed: false,
+            existing_uids,
+            unseen_uids,
+            flagged_uids,
         });
     }
 
@@ -1739,11 +1770,14 @@ fn parse_message(
         }
     });
 
-    // List-Unsubscribe headers
-    let list_unsubscribe = extract_header_text(message.header(mail_parser::HeaderName::ListUnsubscribe));
+    // List-Unsubscribe headers (mail-parser parses `<...>` URIs as HeaderValue::Address or TextList,
+    // so fall back to raw RFC 5322 header extraction when needed to preserve `<mailto:...>, <https://...>` verbatim).
+    let list_unsubscribe = extract_raw_header(raw, "list-unsubscribe")
+        .or_else(|| extract_header_text(message.header(mail_parser::HeaderName::ListUnsubscribe)));
     let list_unsubscribe_post = extract_header_text(
         message.header(mail_parser::HeaderName::Other("List-Unsubscribe-Post".into())),
-    );
+    )
+    .or_else(|| extract_raw_header(raw, "list-unsubscribe-post"));
 
     // Authentication-Results header
     let auth_results = extract_header_text(
@@ -1878,12 +1912,58 @@ fn build_imap_section_map(message: &mail_parser::Message) -> std::collections::H
     map
 }
 
+/// Extract a raw unfolded RFC 5322 header value by case-insensitive header name.
+fn extract_raw_header(raw: &[u8], header_name_lower: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(raw);
+    let header_block = text
+        .split("\r\n\r\n")
+        .next()
+        .or_else(|| text.split("\n\n").next())
+        .unwrap_or(&text);
+    let mut collecting = false;
+    let mut value = String::new();
+    for line in header_block.lines() {
+        let trimmed_cr = line.trim_end_matches('\r');
+        if collecting {
+            if trimmed_cr.starts_with(' ') || trimmed_cr.starts_with('\t') {
+                value.push(' ');
+                value.push_str(trimmed_cr.trim());
+                continue;
+            }
+            break;
+        }
+        if let Some((name, rest)) = trimmed_cr.split_once(':') {
+            if name.trim().eq_ignore_ascii_case(header_name_lower) {
+                collecting = true;
+                value.push_str(rest.trim());
+            }
+        }
+    }
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 /// Extract a text value from a HeaderValue, if present.
 fn extract_header_text(hv: Option<&mail_parser::HeaderValue>) -> Option<String> {
     match hv {
         Some(mail_parser::HeaderValue::Text(t)) => Some(t.to_string()),
         Some(mail_parser::HeaderValue::TextList(list)) => {
             Some(list.iter().map(|s| s.as_ref()).collect::<Vec<_>>().join(", "))
+        }
+        Some(mail_parser::HeaderValue::Address(addr)) => {
+            let formatted: Vec<String> = addr
+                .iter()
+                .filter_map(|a| a.address.as_ref().map(|s| format!("<{s}>")))
+                .collect();
+            if formatted.is_empty() {
+                None
+            } else {
+                Some(formatted.join(", "))
+            }
         }
         _ => None,
     }
@@ -1907,6 +1987,26 @@ fn extract_first_address(
     }
 }
 
+/// Quote an RFC 5322 display name when it contains special characters (commas, quotes, etc.).
+fn format_display_name(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        return trimmed.to_string();
+    }
+    let needs_quotes = trimmed.chars().any(|c| {
+        matches!(
+            c,
+            '"' | '\\' | ',' | ';' | '<' | '>' | '(' | ')' | ':' | '@' | '[' | ']' | '.'
+        )
+    });
+    if needs_quotes {
+        let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Format an address list as a comma-separated string of "Name <email>" or "email".
 fn format_address_list(addr: Option<&mail_parser::Address>) -> Option<String> {
     let addr = match addr {
@@ -1918,8 +2018,10 @@ fn format_address_list(addr: Option<&mail_parser::Address>) -> Option<String> {
         .iter()
         .map(|a| {
             let email = a.address.as_deref().unwrap_or("");
-            match a.name.as_deref() {
-                Some(name) if !name.is_empty() => format!("{name} <{email}>"),
+            match a.name.as_deref().map(str::trim) {
+                Some(name) if !name.is_empty() && !name.eq_ignore_ascii_case(email) => {
+                    format!("{} <{email}>", format_display_name(name))
+                }
                 _ => email.to_string(),
             }
         })

@@ -40,6 +40,8 @@ export interface FakeImapServerOptions {
   users?: Record<string, { password?: string; oauthToken?: string }>;
   /** Initial delimiter, defaults to "/" */
   delimiter?: string;
+  /** Folder profile: "standard" (default) or "proton" (Proton Mail Bridge layout with All Mail, Spam, Labels/, Folders/). */
+  profile?: "standard" | "proton";
 }
 
 const CAPABILITIES = [
@@ -255,8 +257,12 @@ interface ImapSession {
 }
 
 export class FakeImapServer {
-  readonly mailboxes = new Map<string, ImapMailbox>();
+  /** Default (primary) user's mailbox map for backwards compatibility. */
+  readonly mailboxes: Map<string, ImapMailbox>;
+  readonly userMailboxes = new Map<string, Map<string, ImapMailbox>>();
   readonly delimiter: string;
+  readonly profile: "standard" | "proton";
+  private defaultUser: string;
   private users: Record<string, { password?: string; oauthToken?: string }> | null;
   private nextUidValidity = 1000;
   private server: net.Server | null = null;
@@ -265,14 +271,80 @@ export class FakeImapServer {
 
   constructor(options: FakeImapServerOptions = {}) {
     this.delimiter = options.delimiter ?? "/";
-    this.users = options.users ?? null;
+    this.profile = options.profile ?? "standard";
+    this.users = options.users ? { ...options.users } : null;
+    const initialUsers = options.users ? Object.keys(options.users) : [];
+    this.defaultUser = initialUsers[0] ?? "__default__";
 
-    this.createMailboxInternal("INBOX", undefined, true);
-    this.createMailboxInternal("Sent", "\\Sent", true);
-    this.createMailboxInternal("Drafts", "\\Drafts", true);
-    this.createMailboxInternal("Trash", "\\Trash", true);
-    this.createMailboxInternal("Junk", "\\Junk", true);
-    this.createMailboxInternal("Archive", "\\Archive", true);
+    if (initialUsers.length > 0) {
+      for (const u of initialUsers) {
+        this.initUserMailboxes(u);
+      }
+      this.mailboxes = this.userMailboxes.get(this.defaultUser)!;
+    } else {
+      this.mailboxes = this.initUserMailboxes(this.defaultUser);
+    }
+  }
+
+  private initUserMailboxes(username: string): Map<string, ImapMailbox> {
+    const existing = this.userMailboxes.get(username);
+    if (existing) return existing;
+    const map = new Map<string, ImapMailbox>();
+    this.userMailboxes.set(username, map);
+    this.createMailboxIn(map, "INBOX", undefined, true);
+    this.createMailboxIn(map, "Sent", "\\Sent", true);
+    this.createMailboxIn(map, "Drafts", "\\Drafts", true);
+    this.createMailboxIn(map, "Trash", "\\Trash", true);
+    if (this.profile === "proton") {
+      this.createMailboxIn(map, "Spam", "\\Junk", true);
+      this.createMailboxIn(map, "Archive", "\\Archive", true);
+      this.createMailboxIn(map, "All Mail", "\\All", true);
+      this.createMailboxIn(map, "Labels/Work", undefined, true);
+      this.createMailboxIn(map, "Folders/Receipts", undefined, true);
+    } else {
+      this.createMailboxIn(map, "Junk", "\\Junk", true);
+      this.createMailboxIn(map, "Archive", "\\Archive", true);
+    }
+    return map;
+  }
+
+  addUser(username: string, creds: { password?: string; oauthToken?: string }): Map<string, ImapMailbox> {
+    if (!this.users) this.users = {};
+    this.users[username] = creds;
+    return this.initUserMailboxes(username);
+  }
+
+  getUserMailboxes(username: string): Map<string, ImapMailbox> {
+    return this.initUserMailboxes(username);
+  }
+
+  private mailboxesFor(user: string | null): Map<string, ImapMailbox> {
+    if (!user) return this.mailboxes;
+    return this.initUserMailboxes(user);
+  }
+
+  /** Chaos helper: increment UIDVALIDITY on a user's mailbox to force client full resync. */
+  bumpUidValidity(username: string, mailboxName: string): number {
+    const map = this.getUserMailboxes(username);
+    const key = this.normalizeMailboxName(mailboxName);
+    const mb = map.get(key);
+    if (!mb) throw new Error(`Unknown mailbox ${mailboxName} for ${username}`);
+    mb.uidValidity = this.nextUidValidity++;
+    mb.highestModSeq += 1;
+    return mb.uidValidity;
+  }
+
+  /** Chaos helper: abruptly destroy active TCP connections (for a specific user or all sessions). */
+  dropConnections(username?: string): number {
+    let count = 0;
+    for (const s of [...this.sessions]) {
+      if (!username || s.user === username) {
+        s.socket.destroy();
+        this.sessions.delete(s);
+        count++;
+      }
+    }
+    return count;
   }
 
   get address(): { host: string; port: number } | null {
@@ -283,9 +355,9 @@ export class FakeImapServer {
     return name.toUpperCase() === "INBOX" ? "INBOX" : name;
   }
 
-  private createMailboxInternal(name: string, specialUse?: string, subscribed = true): ImapMailbox {
+  private createMailboxIn(map: Map<string, ImapMailbox>, name: string, specialUse?: string, subscribed = true): ImapMailbox {
     const key = this.normalizeMailboxName(name);
-    const existing = this.mailboxes.get(key);
+    const existing = map.get(key);
     if (existing) return existing;
     const mb: ImapMailbox = {
       name: key,
@@ -296,12 +368,25 @@ export class FakeImapServer {
       highestModSeq: 1,
       messages: [],
     };
-    this.mailboxes.set(key, mb);
+    map.set(key, mb);
     return mb;
   }
 
-  /** Programmatically deliver a message into a mailbox (also notifies IDLE sessions). */
+  /** Programmatically deliver a message into the primary user's mailbox (notifies IDLE sessions). */
   deliver(
+    mailboxName: string,
+    options: Omit<BuildMimeOptions, "from"> & {
+      from?: BuildMimeOptions["from"];
+      flags?: string[];
+      internalDate?: Date;
+    },
+  ): ImapMessageRecord {
+    return this.deliverTo(this.defaultUser, mailboxName, options);
+  }
+
+  /** Programmatically deliver a message into a specific user's mailbox. */
+  deliverTo(
+    username: string,
     mailboxName: string,
     options: Omit<BuildMimeOptions, "from"> & {
       from?: BuildMimeOptions["from"];
@@ -312,14 +397,25 @@ export class FakeImapServer {
     const raw = buildMimeMessage({
       ...options,
       from: options.from ?? "Sender <sender@example.com>",
-      to: options.to ?? ["user@imap.test"],
+      to: options.to ?? [username],
     });
-    return this.appendRaw(mailboxName, raw, options.flags ?? [], options.internalDate ?? options.date ?? new Date());
+    return this.appendRawTo(username, mailboxName, raw, options.flags ?? [], options.internalDate ?? options.date ?? new Date());
   }
 
   appendRaw(mailboxName: string, raw: Buffer, flags: string[] = [], internalDate = new Date()): ImapMessageRecord {
+    return this.appendRawTo(this.defaultUser, mailboxName, raw, flags, internalDate);
+  }
+
+  appendRawTo(
+    username: string,
+    mailboxName: string,
+    raw: Buffer,
+    flags: string[] = [],
+    internalDate = new Date(),
+  ): ImapMessageRecord {
+    const map = this.getUserMailboxes(username);
     const key = this.normalizeMailboxName(mailboxName);
-    const mb = this.mailboxes.get(key) ?? this.createMailboxInternal(key);
+    const mb = map.get(key) ?? this.createMailboxIn(map, key);
     const uid = mb.uidNext++;
     const modSeq = ++mb.highestModSeq;
     const rec: ImapMessageRecord = {
@@ -331,14 +427,32 @@ export class FakeImapServer {
       parsed: parseMimeMessage(raw),
     };
     mb.messages.push(rec);
-    this.notifyMailbox(key, `* ${mb.messages.length} EXISTS\r\n* 1 RECENT\r\n`);
+    this.notifyMailbox(username, key, `* ${mb.messages.length} EXISTS\r\n* 1 RECENT\r\n`);
+    // Proton Bridge mirrors non-All-Mail messages into All Mail
+    if (this.profile === "proton" && key !== "All Mail" && key !== "Trash" && key !== "Spam") {
+      const allMail = map.get("All Mail");
+      if (allMail) {
+        const amUid = allMail.uidNext++;
+        const amModSeq = ++allMail.highestModSeq;
+        allMail.messages.push({
+          uid: amUid,
+          flags: new Set(flags),
+          internalDate,
+          modSeq: amModSeq,
+          raw: Buffer.from(raw),
+          parsed: rec.parsed,
+        });
+        this.notifyMailbox(username, "All Mail", `* ${allMail.messages.length} EXISTS\r\n* 1 RECENT\r\n`);
+      }
+    }
     return rec;
   }
 
-  private notifyMailbox(mailboxName: string, data: string, exclude?: ImapSession): void {
+  private notifyMailbox(username: string | null, mailboxName: string, data: string, exclude?: ImapSession): void {
     for (const s of this.sessions) {
       if (s === exclude) continue;
-      if (s.state === "SELECTED" && s.selectedMailbox === mailboxName && s.idling) {
+      const sameUser = !username || username === "__default__" || s.user === username;
+      if (sameUser && s.state === "SELECTED" && s.selectedMailbox === mailboxName && s.idling) {
         s.socket.write(data);
       }
     }
@@ -533,7 +647,8 @@ export class FakeImapServer {
       return;
     }
     const mailboxName = this.normalizeMailboxName(tokens[1]);
-    const mb = this.mailboxes.get(mailboxName);
+    const userMbs = this.mailboxesFor(session.user);
+    const mb = userMbs.get(mailboxName);
     if (!mb) {
       this.write(session, `${tag} NO [TRYCREATE] Mailbox does not exist\r\n`);
       return;
@@ -550,7 +665,7 @@ export class FakeImapServer {
       }
     }
 
-    const rec = this.appendRaw(mailboxName, literalData, flags, date);
+    const rec = this.appendRawTo(session.user ?? this.defaultUser, mailboxName, literalData, flags, date);
     this.write(session, `${tag} OK [APPENDUID ${mb.uidValidity} ${rec.uid}] APPEND completed\r\n`);
   }
 
@@ -622,6 +737,7 @@ export class FakeImapServer {
     }
 
     // Authenticated-state commands
+    const userMbs = this.mailboxesFor(session.user);
     if (rawCmd === "ENABLE") {
       const caps = argStr.toUpperCase().split(/\s+/).filter(Boolean);
       const enabled: string[] = [];
@@ -645,10 +761,10 @@ export class FakeImapServer {
         return;
       }
       const fullPattern = ref ? `${ref}${pattern}` : pattern;
-      for (const mb of this.mailboxes.values()) {
+      for (const mb of userMbs.values()) {
         if (rawCmd === "LSUB" && !mb.subscribed) continue;
         if (!matchListPattern(mb.name, fullPattern, this.delimiter)) continue;
-        const hasChildren = [...this.mailboxes.keys()].some(
+        const hasChildren = [...userMbs.keys()].some(
           (other) => other !== mb.name && other.startsWith(`${mb.name}${this.delimiter}`),
         );
         const attrs = [hasChildren ? "\\HasChildren" : "\\HasNoChildren"];
@@ -660,7 +776,7 @@ export class FakeImapServer {
     }
     if (rawCmd === "SUBSCRIBE" || rawCmd === "UNSUBSCRIBE") {
       const name = this.normalizeMailboxName(tokenizeArgs(argStr)[0] ?? "");
-      const mb = this.mailboxes.get(name);
+      const mb = userMbs.get(name);
       if (!mb) {
         this.write(session, `${tag} NO Mailbox does not exist\r\n`);
         return;
@@ -675,21 +791,29 @@ export class FakeImapServer {
         this.write(session, `${tag} BAD Mailbox name required\r\n`);
         return;
       }
-      if (this.mailboxes.has(name)) {
+      if (userMbs.has(name)) {
         this.write(session, `${tag} NO [ALREADYEXISTS] Mailbox already exists\r\n`);
         return;
       }
-      this.createMailboxInternal(name);
+      this.createMailboxIn(userMbs, name);
       this.write(session, `${tag} OK CREATE completed\r\n`);
       return;
     }
     if (rawCmd === "DELETE") {
       const name = this.normalizeMailboxName(tokenizeArgs(argStr)[0] ?? "");
-      if (name === "INBOX" || !this.mailboxes.has(name)) {
+      if (name === "INBOX" || !userMbs.has(name)) {
         this.write(session, `${tag} NO Cannot delete mailbox\r\n`);
         return;
       }
-      this.mailboxes.delete(name);
+      const doomed = userMbs.get(name)!;
+      if (this.profile === "proton" && name !== "All Mail") {
+        const allMail = userMbs.get("All Mail");
+        if (allMail && doomed.messages.length > 0) {
+          const doomedMsgIds = new Set(doomed.messages.map((m) => m.parsed.messageId));
+          allMail.messages = allMail.messages.filter((m) => !doomedMsgIds.has(m.parsed.messageId));
+        }
+      }
+      userMbs.delete(name);
       this.write(session, `${tag} OK DELETE completed\r\n`);
       return;
     }
@@ -697,19 +821,19 @@ export class FakeImapServer {
       const args = tokenizeArgs(argStr);
       const from = this.normalizeMailboxName(args[0] ?? "");
       const to = this.normalizeMailboxName(args[1] ?? "");
-      const mb = this.mailboxes.get(from);
-      if (!mb || !to || this.mailboxes.has(to)) {
+      const mb = userMbs.get(from);
+      if (!mb || !to || userMbs.has(to)) {
         this.write(session, `${tag} NO Cannot rename mailbox\r\n`);
         return;
       }
       if (from === "INBOX") {
-        const dest = this.createMailboxInternal(to);
+        const dest = this.createMailboxIn(userMbs, to);
         dest.messages.push(...mb.messages);
         mb.messages = [];
       } else {
-        this.mailboxes.delete(from);
+        userMbs.delete(from);
         mb.name = to;
-        this.mailboxes.set(to, mb);
+        userMbs.set(to, mb);
       }
       this.write(session, `${tag} OK RENAME completed\r\n`);
       return;
@@ -717,7 +841,7 @@ export class FakeImapServer {
     if (rawCmd === "STATUS") {
       const args = tokenizeArgs(argStr);
       const name = this.normalizeMailboxName(args[0] ?? "");
-      const mb = this.mailboxes.get(name);
+      const mb = userMbs.get(name);
       if (!mb) {
         this.write(session, `${tag} NO Mailbox does not exist\r\n`);
         return;
@@ -738,7 +862,7 @@ export class FakeImapServer {
     if (rawCmd === "SELECT" || rawCmd === "EXAMINE") {
       const args = tokenizeArgs(argStr);
       const name = this.normalizeMailboxName(args[0] ?? "");
-      const mb = this.mailboxes.get(name);
+      const mb = userMbs.get(name);
       if (!mb) {
         this.write(session, `${tag} NO [NONEXISTENT] Mailbox does not exist\r\n`);
         return;
@@ -772,7 +896,7 @@ export class FakeImapServer {
       this.write(session, `${tag} BAD Command ${rawCmd} requires a selected mailbox\r\n`);
       return;
     }
-    const mb = this.mailboxes.get(session.selectedMailbox);
+    const mb = userMbs.get(session.selectedMailbox);
     if (!mb) {
       this.write(session, `${tag} NO Selected mailbox no longer exists\r\n`);
       return;
@@ -864,17 +988,34 @@ export class FakeImapServer {
 
   private doExpunge(session: ImapSession, mb: ImapMailbox, tag: string, uidRanges: Array<[number, number]> | null): void {
     let resp = "";
+    const expungedMessageIds: string[] = [];
     let i = 0;
     while (i < mb.messages.length) {
       const msg = mb.messages[i]!;
       if (msg.flags.has("\\Deleted") && (!uidRanges || inSequenceSet(msg.uid, uidRanges))) {
         mb.messages.splice(i, 1);
+        if (msg.parsed.messageId) expungedMessageIds.push(msg.parsed.messageId);
         resp += `* ${i + 1} EXPUNGE\r\n`;
       } else {
         i++;
       }
     }
-    if (resp) this.notifyMailbox(mb.name, resp, session);
+    // In Proton Bridge, expunging from Drafts or Trash permanently deletes the message from All Mail as well.
+    if (
+      this.profile === "proton" &&
+      (mb.name === "Drafts" || mb.name === "Trash") &&
+      expungedMessageIds.length > 0 &&
+      session.user
+    ) {
+      const allMail = this.getUserMailboxes(session.user).get("All Mail");
+      if (allMail) {
+        const expungedSet = new Set(expungedMessageIds);
+        allMail.messages = allMail.messages.filter(
+          (m) => !m.parsed.messageId || !expungedSet.has(m.parsed.messageId),
+        );
+      }
+    }
+    if (resp) this.notifyMailbox(session.user, mb.name, resp, session);
     this.write(session, `${resp}${tag} OK EXPUNGE completed\r\n`);
   }
 
@@ -1187,7 +1328,7 @@ export class FakeImapServer {
 
       const update = `* ${i + 1} FETCH (${useUid ? `UID ${msg.uid} ` : ""}FLAGS (${[...msg.flags].join(" ")})${session.condstoreEnabled ? ` MODSEQ (${msg.modSeq})` : ""})\r\n`;
       if (!silent) this.write(session, update);
-      this.notifyMailbox(mb.name, update, session);
+      this.notifyMailbox(session.user, mb.name, update, session);
     }
 
     if (modifiedFail.length > 0) {
@@ -1208,7 +1349,8 @@ export class FakeImapServer {
     const tokens = tokenizeArgs(argStr);
     const setSpec = tokens[0] ?? "";
     const destName = this.normalizeMailboxName(tokens[1] ?? "");
-    const dest = this.mailboxes.get(destName);
+    const userMbs = this.mailboxesFor(session.user);
+    const dest = userMbs.get(destName);
     if (!dest) {
       this.write(session, `${tag} NO [TRYCREATE] Destination mailbox does not exist\r\n`);
       return;
@@ -1226,7 +1368,7 @@ export class FakeImapServer {
       if (!inSequenceSet(idVal, ranges)) continue;
       matchedIndices.push(i);
       srcUids.push(msg.uid);
-      const copied = this.appendRaw(dest.name, Buffer.from(msg.raw), [...msg.flags], new Date(msg.internalDate));
+      const copied = this.appendRawTo(session.user ?? this.defaultUser, dest.name, Buffer.from(msg.raw), [...msg.flags], new Date(msg.internalDate));
       dstUids.push(copied.uid);
     }
 
@@ -1249,7 +1391,7 @@ export class FakeImapServer {
       }
       if (expungeResp) {
         this.write(session, expungeResp);
-        this.notifyMailbox(mb.name, expungeResp, session);
+        this.notifyMailbox(session.user, mb.name, expungeResp, session);
       }
       this.write(session, `${tag} OK ${useUid ? "UID " : ""}MOVE completed\r\n`);
     } else {

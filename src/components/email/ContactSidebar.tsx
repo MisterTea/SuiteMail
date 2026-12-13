@@ -81,7 +81,7 @@ export function ContactSidebar({ email, name, accountId, onClose }: ContactSideb
     let cancelled = false;
 
     // Load contact + avatar
-    getContactByEmail(email).then((c) => {
+    getContactByEmail(email, accountId).then((c) => {
       if (cancelled) return;
       setContact(c);
       setNotes(c?.notes ?? "");
@@ -95,22 +95,22 @@ export function ContactSidebar({ email, name, accountId, onClose }: ContactSideb
     });
 
     // Load stats
-    getContactStats(email).then((s) => { if (!cancelled) setStats(s); });
+    getContactStats(email, accountId).then((s) => { if (!cancelled) setStats(s); });
 
     // Load recent threads
-    getRecentThreadsWithContact(email).then((t) => { if (!cancelled) setRecentThreads(t); });
+    getRecentThreadsWithContact(email, 5, accountId).then((t) => { if (!cancelled) setRecentThreads(t); });
 
     // Load VIP status
     isVipSender(accountId, email).then((v) => { if (!cancelled) setIsVip(v); });
 
     // Load attachments from contact
-    getAttachmentsFromContact(email).then((a) => { if (!cancelled) setAttachments(a); });
+    getAttachmentsFromContact(email, 5, accountId).then((a) => { if (!cancelled) setAttachments(a); });
 
     // Load same-domain contacts
-    getContactsFromSameDomain(email).then((c) => { if (!cancelled) setSameDomainContacts(c); });
+    getContactsFromSameDomain(email, 5, accountId).then((c) => { if (!cancelled) setSameDomainContacts(c); });
 
     // Load auth results
-    getLatestAuthResult(email).then((r) => { if (!cancelled) setAuthResults(r); });
+    getLatestAuthResult(email, accountId).then((r) => { if (!cancelled) setAuthResults(r); });
 
     return () => { cancelled = true; };
   }, [email, accountId]);
@@ -118,8 +118,8 @@ export function ContactSidebar({ email, name, accountId, onClose }: ContactSideb
   // -- Event handlers --
 
   const handleCompose = useCallback(() => {
-    useComposerStore.getState().openComposer({ mode: "new", to: [email] });
-  }, [email]);
+    useComposerStore.getState().openComposer({ mode: "new", accountId, to: [email] });
+  }, [accountId, email]);
 
   const handleCopyEmail = useCallback(() => {
     navigator.clipboard.writeText(email);

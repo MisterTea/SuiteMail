@@ -108,3 +108,13 @@ describe("upgradeHttpImageSources", () => {
     expect(upgradeHttpImageSources(html)).toBe(html);
   });
 });
+
+describe("WHATWG URL tab/newline obfuscation and '>' in attributes", () => {
+  it("blocks img src and CSS url() obfuscated with ASCII tab/newline or > in alt", () => {
+    const html = `<img alt="a > b" src="ht\ntp://evil.test/a.png"><img src="http:\t//evil.test/b.png"><div style="background-image: url('http:\t//evil.test/c.png')"></div>`;
+    const stripped = stripRemoteImages(html);
+    expect(hasBlockedImages(stripped)).toBe(true);
+    expect(stripped).not.toMatch(/\ssrc="[^"]+evil\.test/);
+    expect(stripped).not.toContain("evil.test/c.png");
+  });
+});

@@ -30,15 +30,19 @@ describe("contacts service", () => {
 
       expect(mockDb.execute).toHaveBeenCalledWith(
         expect.stringContaining("INSERT OR IGNORE INTO contacts"),
+        undefined,
       );
       expect(mockDb.execute).toHaveBeenCalledWith(
         expect.stringContaining("FROM messages"),
+        undefined,
       );
       expect(mockDb.execute).toHaveBeenCalledWith(
         expect.stringContaining("hidden_recipient_suggestions"),
+        undefined,
       );
       expect(mockDb.execute).toHaveBeenCalledWith(
-        expect.stringContaining("label_id = 'SPAM'"),
+        expect.stringContaining("label_id IN ('SPAM', 'TRASH')"),
+        undefined,
       );
     });
   });

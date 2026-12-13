@@ -6,5 +6,6 @@ export * from "./types";
 export * from "./mime";
 export * from "./gmailServer";
 export * from "./imapServer";
+export * from "./smtpServer";
 export * from "./ewsServer";
 export * from "./graphServer";

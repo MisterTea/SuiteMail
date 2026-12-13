@@ -31,6 +31,21 @@ export function ReadingPane() {
 
   useEffect(() => {
     if (!accountId || !selectedThreadId || listed?.accountId === accountId) return;
+    const bumpReload = (event: Event) => {
+      const eventAccountId = event instanceof CustomEvent ? event.detail?.accountId : undefined;
+      if (eventAccountId && eventAccountId !== accountId) return;
+      setReload((value) => value + 1);
+    };
+    window.addEventListener("suitemail-thread-changed", bumpReload);
+    window.addEventListener("suitemail-sync-done", bumpReload);
+    return () => {
+      window.removeEventListener("suitemail-thread-changed", bumpReload);
+      window.removeEventListener("suitemail-sync-done", bumpReload);
+    };
+  }, [accountId, selectedThreadId, listed?.accountId]);
+
+  useEffect(() => {
+    if (!accountId || !selectedThreadId || listed?.accountId === accountId) return;
     let current = true;
     const key = JSON.stringify([accountId, selectedThreadId]);
     void getThreadForReading(accountId, selectedThreadId).then(async (row) => {
@@ -43,6 +58,7 @@ export function ReadingPane() {
     }).then((thread) => {
       if (!current) return;
       if (thread) setDirect({ key, thread });
+      else setDirect((prev) => (prev?.key === key ? null : prev));
       setLookup({ key, status: thread ? "found" : "missing" });
     }).catch(() => { if (current) setLookup({ key, status: "missing" }); });
     return () => { current = false; };

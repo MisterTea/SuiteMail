@@ -173,6 +173,8 @@ interface FolderSyncEvent {
 export interface FakeEwsServerOptions extends AuthOptions {
   email?: string;
   displayName?: string;
+  /** Optional multi-mailbox config routed by Bearer token or X-AnchorMailbox header. */
+  mailboxes?: Array<{ email: string; displayName?: string; token?: string }>;
 }
 
 const SOAP_NS_S = "http://schemas.xmlsoap.org/soap/envelope/";
@@ -233,7 +235,13 @@ export class FakeEwsServer implements FakeHttpServerHandle {
   readonly items = new Map<string, EwsItemRecord>();
   readonly sentItems: EwsItemRecord[] = [];
 
+  /** Fault injection: fail the next N requests with failResponseStatus. */
+  failNextResponses = 0;
+  failResponseStatus = 503;
+
   private validTokens: Set<string> | null;
+  private childMailboxes = new Map<string, FakeEwsServer>();
+  private tokenToMailbox = new Map<string, FakeEwsServer>();
   private folderEvents = new Map<string, FolderSyncEvent[]>();
   private folderMinSeq = new Map<string, number>();
   private nextSeq = 1;
@@ -255,6 +263,71 @@ export class FakeEwsServer implements FakeHttpServerHandle {
     this.addFolderInternal("archive", root.id, "Archive", "IPF.Note", "archive");
     this.addFolderInternal("outbox", root.id, "Outbox", "IPF.Note", "outbox");
     this.addFolderInternal("calendar", root.id, "Calendar", "IPF.Appointment", "calendar");
+
+    if (options.mailboxes?.length) {
+      for (const mb of options.mailboxes) {
+        this.addMailbox(mb);
+      }
+    }
+  }
+
+  addMailbox(config: { email: string; displayName?: string; token?: string }): FakeEwsServer {
+    const key = config.email.toLowerCase();
+    if (key === this.email.toLowerCase()) {
+      if (config.token) {
+        this.tokenToMailbox.set(config.token, this);
+        if (this.validTokens) this.validTokens.add(config.token);
+      }
+      return this;
+    }
+    let child = this.childMailboxes.get(key);
+    if (!child) {
+      child = new FakeEwsServer({ email: config.email, displayName: config.displayName });
+      this.childMailboxes.set(key, child);
+    }
+    if (config.token) {
+      this.tokenToMailbox.set(config.token, child);
+      if (this.validTokens) this.validTokens.add(config.token);
+    }
+    return child;
+  }
+
+  getMailbox(email: string): FakeEwsServer {
+    const key = email.toLowerCase();
+    if (key === this.email.toLowerCase()) return this;
+    const child = this.childMailboxes.get(key);
+    if (!child) throw new Error(`FakeEwsServer: unknown mailbox ${email}`);
+    return child;
+  }
+
+  deliverTo(
+    email: string,
+    folderIdOrDistinguished: string,
+    options: Omit<BuildMimeOptions, "from"> & {
+      from?: BuildMimeOptions["from"];
+      isRead?: boolean;
+      isDraft?: boolean;
+      categories?: string[];
+      flagStatus?: "NotFlagged" | "Flagged" | "Complete";
+      importance?: "Low" | "Normal" | "High";
+      conversationId?: string;
+      extendedProperties?: EwsExtendedProperty[];
+    },
+  ): EwsItemRecord {
+    return this.getMailbox(email).deliver(folderIdOrDistinguished, options);
+  }
+
+  injectRawItem(email: string, folderIdOrDistinguished: string, raw: Buffer): EwsItemRecord {
+    const target = this.getMailbox(email);
+    const folder = target.resolveFolder(folderIdOrDistinguished) ?? target.resolveFolder("inbox")!;
+    return target.storeItemFromMime(folder.id, raw, {
+      isRead: false,
+      isDraft: false,
+      categories: [],
+      flagStatus: "NotFlagged",
+      importance: "Normal",
+      extendedProperties: [],
+    });
   }
 
   get address(): FakeServerAddress | null {
@@ -267,6 +340,12 @@ export class FakeEwsServer implements FakeHttpServerHandle {
 
   private nextChangeKey(): string {
     return `CK_${this.nextSeq++}`;
+  }
+
+  /** Programmatically create a custom mail folder under msgfolderroot. */
+  createFolder(displayName: string): EwsFolderRecord {
+    const root = this.resolveFolder("msgfolderroot")!;
+    return this.addFolderInternal(this.allocId("F"), root.id, displayName.trim(), "IPF.Note");
   }
 
   private addFolderInternal(
@@ -1098,11 +1177,30 @@ export class FakeEwsServer implements FakeHttpServerHandle {
   }
 
   handle(method: string, _url: string, headers: Record<string, string> = {}, body = ""): FakeHttpResponse {
+    if (this.failNextResponses > 0) {
+      this.failNextResponses -= 1;
+      return soapFault(this.failResponseStatus, "s:Server", "The server is temporarily unavailable.");
+    }
+
+    const auth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
+    const bearer = auth.match(/^Bearer\s+(.+)$/i)?.[1];
     if (this.validTokens) {
-      const auth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
-      const match = auth.match(/^Bearer\s+(.+)$/i);
-      if (!match || !this.validTokens.has(match[1]!)) {
+      if (!bearer || !this.validTokens.has(bearer)) {
         return soapFault(401, "s:Client", "Unauthorized");
+      }
+    }
+
+    if (bearer) {
+      const byToken = this.tokenToMailbox.get(bearer);
+      if (byToken && byToken !== this) {
+        return byToken.handle(method, _url, headers, body);
+      }
+    }
+    const anchor = Object.entries(headers).find(([k]) => k.toLowerCase() === "x-anchormailbox")?.[1]?.trim();
+    if (anchor) {
+      const byAnchor = this.childMailboxes.get(anchor.toLowerCase());
+      if (byAnchor && byAnchor !== this) {
+        return byAnchor.handle(method, _url, headers, body);
       }
     }
 

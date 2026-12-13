@@ -74,16 +74,17 @@ export function generateVEventReply(input: EventReplyInput): string {
   const partStat = input.responseStatus.toUpperCase();
   const cnParam = input.userDisplayName ? `;CN=${escapeICalText(input.userDisplayName)}` : "";
 
+  const stripCrLf = (s: string) => s.replace(/[\r\n]+/g, "");
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//SuiteMail//Calendar Client//EN",
     "METHOD:REPLY",
     "BEGIN:VEVENT",
-    `UID:${input.uid}`,
+    `UID:${stripCrLf(input.uid)}`,
     `DTSTAMP:${now}`,
-    `ORGANIZER:mailto:${input.organizerEmail}`,
-    `ATTENDEE;PARTSTAT=${partStat}${cnParam}:mailto:${input.userEmail}`,
+    `ORGANIZER:mailto:${stripCrLf(input.organizerEmail)}`,
+    `ATTENDEE;PARTSTAT=${partStat}${cnParam}:mailto:${stripCrLf(input.userEmail)}`,
     `SUMMARY:${escapeICalText(input.summary)}`,
   ];
 

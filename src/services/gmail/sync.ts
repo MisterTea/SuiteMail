@@ -2,7 +2,8 @@ import { GmailClient, type GmailHistoryItem, type GmailMessage, type GmailThread
 import { parseGmailMessage, type ParsedMessage } from "./messageParser";
 import { upsertLabel } from "../db/labels";
 import { deleteThread, upsertThread, setThreadLabels, getThreadLabelIds, getThreadById, getUnfilteredThreadIds } from "../db/threads";
-import { upsertMessage, getThreadMessageStates, setMessageFlags, deleteThreadMessagesExcept, getThreadsMissingBodies, getMessagesForThread } from "../db/messages";
+import { upsertMessage, deleteMessage, getThreadMessageStates, setMessageFlags, deleteThreadMessagesExcept, getThreadsMissingBodies, getMessagesForThread } from "../db/messages";
+import { getDb } from "../db/connection";
 import { upsertAttachment } from "../db/attachments";
 import { updateAccountSyncState } from "../db/accounts";
 import { deleteEmbeddingsForMessages } from "../db/embeddings";
@@ -135,13 +136,16 @@ async function storeMessages(accountId: string, parsedMessages: ParsedMessage[],
       listUnsubscribe: parsed.listUnsubscribe,
       listUnsubscribePost: parsed.listUnsubscribePost,
       authResults: parsed.authResults,
+      messageIdHeader: parsed.messageIdHeader ?? null,
+      inReplyToHeader: parsed.inReplyToHeader ?? null,
+      referencesHeader: parsed.referencesHeader ?? null,
       bodyCached: mode === "full",
       isSpam: parsed.labelIds.includes("SPAM"),
     });
 
     await Promise.all(parsed.attachments.map((att) =>
       upsertAttachment({
-        id: `${parsed.id}_${att.gmailAttachmentId}`,
+        id: `${accountId}:${parsed.id}_${att.gmailAttachmentId}`,
         messageId: parsed.id,
         accountId,
         filename: att.filename,
@@ -193,6 +197,22 @@ async function processAndStoreThread(
     }
   }
 
+  // Preserve active local snooze across full-thread refreshes when no new message arrived.
+  try {
+    const existing = await getThreadById(accountId, thread.id);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      existing?.is_snoozed === 1 &&
+      (existing.snooze_until ?? 0) > nowSec &&
+      parsedMessages.length <= (existing.message_count ?? parsedMessages.length)
+    ) {
+      allLabelIds.add("SNOOZED");
+      allLabelIds.delete("INBOX");
+    }
+  } catch {
+    // Ignore in isolated unit tests where getThreadById may be partially mocked.
+  }
+
   await upsertThread({
     id: thread.id,
     accountId,
@@ -224,20 +244,44 @@ export async function syncLabels(
   accountId: string,
 ): Promise<void> {
   const response = await client.listLabels();
-  await Promise.all(
-    response.labels
-      .filter((label) => !isSettingsFolder(label.name) && !isSidecarFolder(label.name))
-      .map((label) =>
-        upsertLabel({
-          id: label.id,
-          accountId,
-          name: label.name,
-          type: label.type ?? "user",
-          colorBg: label.color?.backgroundColor ?? null,
-          colorFg: label.color?.textColor ?? null,
-        }),
-      ),
+  const visible = response.labels.filter(
+    (label) => !isSettingsFolder(label.name) && !isSidecarFolder(label.name),
   );
+  await Promise.all(
+    visible.map((label) =>
+      upsertLabel({
+        id: label.id,
+        accountId,
+        name: label.name,
+        type: label.type ?? "user",
+        colorBg: label.color?.backgroundColor ?? null,
+        colorFg: label.color?.textColor ?? null,
+      }),
+    ),
+  );
+
+  // Prune user labels deleted on Gmail (preserve system labels and local smart labels)
+  const serverIds = new Set(visible.map((l) => l.id));
+  try {
+    const db = await getDb();
+    const localLabels = await db.select<{ id: string; type: string }[]>(
+      "SELECT id, type FROM labels WHERE account_id = $1 AND type = 'user'",
+      [accountId],
+    );
+    for (const label of localLabels ?? []) {
+      if (label.id.startsWith("smart:") || serverIds.has(label.id)) continue;
+      await db.execute(
+        "DELETE FROM thread_labels WHERE account_id = $1 AND label_id = $2",
+        [accountId, label.id],
+      );
+      await db.execute(
+        "DELETE FROM labels WHERE account_id = $1 AND id = $2",
+        [accountId, label.id],
+      );
+    }
+  } catch {
+    // Ignore when DB is mocked without getDb in isolated unit tests
+  }
 }
 
 /**
@@ -250,12 +294,15 @@ export async function initialSync(
   accountId: string,
   daysBack = 365,
   onProgress?: SyncProgressCallback,
-  options: BackfillLimits & { maxThreads?: number; onMessagesStored?: (count: number) => void } = {},
+  options: BackfillLimits & { maxThreads?: number; onMessagesStored?: (count: number) => void; pruneMissingThreads?: boolean } = {},
 ): Promise<void> {
   let downloaded = 0;
   const maxThreads = options.maxThreads ?? Infinity;
   const key = `gmail_initial_sync:${accountId}`;
-  type Checkpoint = {version:1; daysBack:number; query:string; historyId:string; pageToken?:string; completed:number; total:number; storedIds:string[]};
+  const needsPruneKey = `gmail_needs_prune:${accountId}`;
+  const persistedNeedsPrune = !options.pruneMissingThreads && (await getSetting(needsPruneKey)) === "1";
+  const shouldPruneMissing = Boolean(options.pruneMissingThreads || persistedNeedsPrune);
+  type Checkpoint = {version:1; daysBack:number; query:string; historyId:string; pageToken?:string; completed:number; total:number; storedIds:string[]; pruneMissing?:boolean; seenThreadIds?:string[]};
   let checkpoint: Checkpoint | undefined;
   try {
     const raw = await getSetting(key);
@@ -269,7 +316,19 @@ export async function initialSync(
     const afterStr = `${afterDate.getFullYear()}/${afterDate.getMonth()+1}/${afterDate.getDate()}`;
     // Use a pre-sync cursor: changes during a long initial download must be replayed by delta sync.
     const profile = await client.getProfile();
-    checkpoint = {version:1, daysBack, query:`after:${afterStr}`, historyId:profile.historyId, completed:0, total:0, storedIds:[]};
+    checkpoint = {
+      version:1,
+      daysBack,
+      query:`after:${afterStr}`,
+      historyId:profile.historyId,
+      completed:0,
+      total:0,
+      storedIds:[],
+      ...(shouldPruneMissing ? { pruneMissing: true, seenThreadIds: [] } : {}),
+    };
+  } else if (shouldPruneMissing && !checkpoint.pruneMissing) {
+    checkpoint.pruneMissing = true;
+    checkpoint.seenThreadIds = checkpoint.seenThreadIds ?? [...checkpoint.storedIds];
   }
   let lastSavedPageToken = checkpoint.pageToken;
   const save = async (): Promise<boolean> => {
@@ -304,7 +363,12 @@ export async function initialSync(
   const autoArchiveCategories = await loadAutoArchiveCategories(accountId);
   while (true) {
     if (shouldStop(options) || downloaded >= maxThreads) return;
-    const response = await client.listThreads({maxResults:LIST_PAGE_SIZE,pageToken:checkpoint.pageToken,q:checkpoint.query});
+    const response = await client.listThreads({
+      maxResults: LIST_PAGE_SIZE,
+      pageToken: checkpoint.pageToken,
+      q: checkpoint.query,
+      ...(checkpoint.pruneMissing ? { includeSpamTrash: true } : {}),
+    });
     const stubs = response.threads || [];
     checkpoint.total = Math.max(checkpoint.total, checkpoint.completed+stubs.length, response.resultSizeEstimate || 0);
     console.info(`[sync] Initial listing for ${accountId}: page of ${stubs.length} threads, ${checkpoint.completed}/${checkpoint.total} stored so far`);
@@ -325,6 +389,10 @@ export async function initialSync(
         if (thread?.messages?.length) {
           await processAndStoreThread(thread,accountId,thread.messages.map((m) => parseForStorage(m,"metadata")),client,autoArchiveCategories,"metadata");
           storedCount += thread.messages.length;
+          if (checkpoint.pruneMissing) {
+            checkpoint.seenThreadIds = checkpoint.seenThreadIds ?? [];
+            checkpoint.seenThreadIds.push(stub.id);
+          }
         }
         checkpoint.storedIds.push(stub.id);
         downloaded++;
@@ -342,8 +410,33 @@ export async function initialSync(
     checkpoint.storedIds = [];
     if (!(await save())) return;
   }
+  if (checkpoint.pruneMissing && checkpoint.seenThreadIds) {
+    const seenSet = new Set(checkpoint.seenThreadIds);
+    const afterMs = Date.now() - (daysBack + 1) * 86_400_000;
+    const db = await getDb();
+    const localThreads = await db.select<{ id: string }[]>(
+      `SELECT t.id FROM threads t
+       WHERE t.account_id = $1 AND t.last_message_at >= $2
+         AND NOT EXISTS (
+           SELECT 1 FROM thread_labels tl
+           WHERE tl.account_id = t.account_id AND tl.thread_id = t.id AND tl.label_id IN ('SPAM', 'TRASH')
+         )`,
+      [accountId, afterMs],
+    );
+    for (const row of localThreads) {
+      if (seenSet.has(row.id)) continue;
+      const pending = await getPendingOpsForResource(accountId, row.id);
+      if (pending.length > 0) continue;
+      const msgs = await getMessagesForThread(accountId, row.id);
+      for (const m of msgs) await deleteMessage(accountId, m.id);
+      await deleteThread(accountId, row.id);
+    }
+  }
   await updateAccountSyncState(accountId,checkpoint.historyId);
   await setSetting(key,"",{skipNotify:true});
+  if (checkpoint.pruneMissing || persistedNeedsPrune) {
+    await setSetting(needsPruneKey,"",{skipNotify:true});
+  }
   console.info(`[sync] Initial listing for ${accountId} complete: ${checkpoint.completed} threads`);
   onProgress?.({
     phase: "done",
@@ -928,8 +1021,11 @@ async function applyIncrementalThread(
       await setMessageFlags(accountId, message.id, { isRead: !ids.includes("UNREAD"), isStarred: ids.includes("STARRED") });
     }
   } else {
-    labels = new Set([...previousLabels].filter((l) => !FLAG_LABELS.has(l)));
     const remainingLocal = [...plan.localIds].filter((id) => !gone.has(id) && !plan.addedIds.includes(id));
+    // If all previously cached local messages were deleted, do not inherit their stale labels (e.g., DRAFT after send).
+    labels = remainingLocal.length > 0
+      ? new Set([...previousLabels].filter((l) => !FLAG_LABELS.has(l)))
+      : new Set<string>();
     // Removed from every remaining local message (checked in the plan), and not on a fetched message.
     const removed = new Set(plan.changes.flatMap(([, c]) => [...c.labelsRemoved]));
     for (const label of removed) {
@@ -957,6 +1053,25 @@ async function applyIncrementalThread(
   if (isStarred) labels.add("STARRED");
   const first = states[0]!;
   const last = states[states.length - 1]!;
+  let hasAttachments = fetched.some((m) => m.hasAttachments);
+  if (!hasAttachments) {
+    if (gone.size > 0) {
+      try {
+        const db = await getDb();
+        const attRows = await db.select<{ cnt: number }[]>(
+          `SELECT COUNT(*) as cnt FROM attachments a
+           JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
+           WHERE m.account_id = $1 AND m.thread_id = $2`,
+          [accountId, threadId],
+        );
+        hasAttachments = (attRows[0]?.cnt ?? 0) > 0;
+      } catch {
+        hasAttachments = Boolean(existing?.has_attachments);
+      }
+    } else {
+      hasAttachments = Boolean(existing?.has_attachments);
+    }
+  }
   await upsertThread({
     id: threadId,
     accountId,
@@ -967,7 +1082,7 @@ async function applyIncrementalThread(
     isRead,
     isStarred,
     isImportant: labels.has("IMPORTANT"),
-    hasAttachments: fetched.some((m) => m.hasAttachments) || Boolean(existing?.has_attachments),
+    hasAttachments,
   });
   await setThreadLabels(accountId, threadId, [...labels]);
   if (

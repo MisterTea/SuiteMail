@@ -8,8 +8,7 @@ import { useComposerStore } from "@/stores/composerStore";
 import { useLabelStore } from "@/stores/labelStore";
 import { archiveThread, trashThread, permanentDeleteThread, markThreadRead, starThread, spamThread, addThreadLabel, removeThreadLabel, removeThreadAndAdvance } from "@/services/emailActions";
 import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
-import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
-import { getGmailClient } from "@/services/gmail/tokenManager";
+import { deleteDraftsForAccountThread } from "@/services/gmail/draftDeletion";
 import { getMessagesForThread } from "@/services/db/messages";
 import { snoozeThread, unsnoozeThread } from "@/services/snooze/snoozeManager";
 import { getEnabledQuickStepsForAccount, type DbQuickStep } from "@/services/db/quickSteps";
@@ -18,6 +17,7 @@ import type { QuickStep, QuickStepAction } from "@/services/quickSteps/types";
 import { SnoozeDialog } from "../email/SnoozeDialog";
 import { useToastStore } from "@/stores/toastStore";
 import { buildForwardQuote } from "@/utils/forwardQuoteBuilder";
+import { loadForwardAttachments } from "@/services/attachments/loadForwardAttachments";
 import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { stripContractMarkup } from "@/services/contracts/contractMessage";
 import { contractReplyFields } from "@/services/contracts/contractReply";
@@ -47,13 +47,19 @@ import {
 import { refreshMail } from "@/services/gmail/refreshMail";
 import { useUIStore } from "@/stores/uiStore";
 import { setThreadCategory, ALL_CATEGORIES } from "@/services/db/threadCategories";
+import { escapeHtml, sanitizeHtml } from "@/utils/sanitize";
 
 function buildQuote(msg: { from_name: string | null; from_address: string | null; date: string | number; body_html: string | null; body_text: string | null }): string {
-  const date = new Date(msg.date).toLocaleString();
-  const from = msg.from_name
-    ? `${msg.from_name} &lt;${msg.from_address}&gt;`
-    : (msg.from_address ?? "Unknown");
-  const body = stripContractMarkup(msg.body_html ?? msg.body_text ?? "");
+  const normalizedDate = typeof msg.date === "number" && msg.date > 0 && msg.date < 1e12
+    ? msg.date * 1000
+    : msg.date;
+  const date = escapeHtml(new Date(normalizedDate).toLocaleString());
+  const safeName = msg.from_name ? escapeHtml(msg.from_name) : "";
+  const safeAddress = escapeHtml(msg.from_address ?? "Unknown");
+  const from = safeName ? `${safeName} &lt;${safeAddress}&gt;` : safeAddress;
+  const body = msg.body_html
+    ? sanitizeHtml(stripContractMarkup(msg.body_html))
+    : escapeHtml(stripContractMarkup(msg.body_text ?? "")).replace(/\r?\n/g, "<br>");
   return `<br><br><div style="border-left:2px solid #ccc;padding-left:12px;margin-left:0;color:#666">On ${date}, ${from} wrote:<br>${body}</div>`;
 }
 
@@ -68,9 +74,13 @@ export function ContextMenuPortal() {
     if (!snoozeTarget) return;
     const target = snoozeTarget;
     setSnoozeTarget(null);
+    const threadMap = useThreadStore.getState().threadMap;
+    const hadInboxById = new Map<string, boolean>();
     for (const id of target.threadIds) {
+      const existing = threadMap.get(id);
+      hadInboxById.set(id, existing ? existing.labelIds.includes("INBOX") : true);
       await snoozeThread(target.accountId, id, until);
-      removeThreadAndAdvance(id);
+      removeThreadAndAdvance(id, target.accountId);
     }
     const targetDate = new Date(until * 1000);
     const today = new Date();
@@ -93,7 +103,7 @@ export function ContextMenuPortal() {
           try {
             useToastStore.getState().dismissToast();
             for (const id of target.threadIds) {
-              await unsnoozeThread(target.accountId, id);
+              await unsnoozeThread(target.accountId, id, { restoreInbox: hadInboxById.get(id) ?? true });
             }
           } catch (err) {
             console.error("Failed to undo snooze:", err);
@@ -276,17 +286,21 @@ function ThreadMenu({
   const isPinned = isMulti ? false : thread.isPinned;
   const isMuted = isMulti ? false : thread.isMuted;
 
+  const threadAccountId = thread.accountId || activeAccountId;
+
   const handleReply = async () => {
-    const messages = await getMessagesForThread(activeAccountId, thread.id);
+    const messages = await getMessagesForThread(threadAccountId, thread.id);
     const lastMessage = messages[messages.length - 1];
     if (!lastMessage) return;
     const replyTo = lastMessage.reply_to ?? lastMessage.from_address;
     const contract = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
     openComposer({
+      accountId: threadAccountId,
       mode: "reply",
       to: replyTo ? [replyTo] : [],
       subject: `Re: ${lastMessage.subject ?? ""}`,
-      bodyHtml: buildQuote(lastMessage),
+      bodyHtml: "",
+      quotedHtml: buildQuote(lastMessage),
       threadId: lastMessage.thread_id,
       inReplyToMessageId: lastMessage.id,
       contractActive: contract.contractActive,
@@ -295,10 +309,10 @@ function ThreadMenu({
   };
 
   const handleReplyAll = async () => {
-    const messages = await getMessagesForThread(activeAccountId, thread.id);
+    const messages = await getMessagesForThread(threadAccountId, thread.id);
     const lastMessage = messages[messages.length - 1];
     if (!lastMessage) return;
-    const accountEmail = accounts.find((a) => a.id === (thread.accountId || activeAccountId))?.email ?? null;
+    const accountEmail = accounts.find((a) => a.id === threadAccountId)?.email ?? null;
     const { to, cc } = buildReplyAllRecipients({
       replyTo: lastMessage.reply_to,
       fromAddress: lastMessage.from_address,
@@ -308,11 +322,13 @@ function ThreadMenu({
     });
     const contract = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
     openComposer({
+      accountId: threadAccountId,
       mode: "replyAll",
       to,
       cc,
       subject: `Re: ${lastMessage.subject ?? ""}`,
-      bodyHtml: buildQuote(lastMessage),
+      bodyHtml: "",
+      quotedHtml: buildQuote(lastMessage),
       threadId: lastMessage.thread_id,
       inReplyToMessageId: lastMessage.id,
       contractActive: contract.contractActive,
@@ -321,16 +337,25 @@ function ThreadMenu({
   };
 
   const handleForward = async () => {
-    const messages = await getMessagesForThread(activeAccountId, thread.id);
+    const messages = await getMessagesForThread(threadAccountId, thread.id);
     const lastMessage = messages[messages.length - 1];
     if (!lastMessage) return;
+    let initialAttachments = [] as Awaited<ReturnType<typeof loadForwardAttachments>>;
+    try {
+      initialAttachments = await loadForwardAttachments(threadAccountId, lastMessage.id);
+    } catch (err) {
+      console.error("Failed to load attachments for forward:", err);
+    }
+    const rawSub = lastMessage.subject ?? "";
     openComposer({
+      accountId: threadAccountId,
       mode: "forward",
       to: [],
-      subject: `Fwd: ${lastMessage.subject ?? ""}`,
-      quotedHtml: buildForwardQuote(lastMessage),
+      subject: rawSub.startsWith("Fwd:") ? rawSub : `Fwd: ${rawSub}`,
+      quotedHtml: buildForwardQuote({ ...lastMessage, attachments: initialAttachments }),
       threadId: lastMessage.thread_id,
       inReplyToMessageId: lastMessage.id,
+      attachments: initialAttachments,
     });
   };
 
@@ -348,8 +373,7 @@ function ThreadMenu({
       } else if (isDraftsView) {
         useThreadStore.getState().removeThread(id);
         try {
-          const client = await getGmailClient(activeAccountId);
-          await deleteDraftsForThread(client, activeAccountId, id);
+          await deleteDraftsForAccountThread(activeAccountId, id);
         } catch (err) {
           console.error("Failed to delete drafts:", err);
         }
@@ -425,8 +449,15 @@ function ThreadMenu({
       if (!t) continue;
       const newMuted = !t.isMuted;
       if (newMuted) {
+        const shouldArchive =
+          t.labelIds.includes("INBOX") &&
+          !t.labelIds.includes("SPAM") &&
+          !t.labelIds.includes("TRASH");
         await muteThreadDb(activeAccountId, id);
-        await archiveThread(activeAccountId, id, []);
+        useThreadStore.getState().updateThread(id, { isMuted: true });
+        if (shouldArchive) {
+          await archiveThread(activeAccountId, id, []);
+        }
       } else {
         await unmuteThreadDb(activeAccountId, id);
         useThreadStore.getState().updateThread(id, { isMuted: false });
@@ -534,13 +565,15 @@ function ThreadMenu({
       action: handleToggleStar,
     },
     { id: "sep-2", label: "", separator: true },
-    {
-      id: "snooze",
-      label: "Snooze...",
-      icon: Clock,
-      shortcut: "h",
-      action: handleSnooze,
-    },
+    ...(activeLabel !== "trash" && activeLabel !== "spam"
+      ? [{
+          id: "snooze",
+          label: "Snooze...",
+          icon: Clock,
+          shortcut: "h",
+          action: handleSnooze,
+        }]
+      : []),
     {
       id: "toggle-pin",
       label: isPinned ? "Unpin" : "Pin",
@@ -577,7 +610,7 @@ function ThreadMenu({
       icon: FolderInput,
       shortcut: "v",
       action: () => {
-        window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [...targetIds] } }));
+        window.dispatchEvent(new CustomEvent("suitemail-move-to-folder", { detail: { threadIds: [...targetIds], accountId: thread.accountId || activeAccountId } }));
       },
     },
     {
@@ -675,10 +708,12 @@ function MessageMenu({
     const replyAddr = replyTo ?? fromAddress;
     const contract = await contractReplyFields(bodyHtml, bodyText);
     openComposer({
+      accountId: accountId ?? activeAccountId,
       mode: "reply",
       to: replyAddr ? [replyAddr] : [],
       subject: `Re: ${subject ?? ""}`,
-      bodyHtml: buildQuote(msg),
+      bodyHtml: "",
+      quotedHtml: buildQuote(msg),
       threadId,
       inReplyToMessageId: messageId,
       contractActive: contract.contractActive,
@@ -697,11 +732,13 @@ function MessageMenu({
     });
     const contract = await contractReplyFields(bodyHtml, bodyText);
     openComposer({
+      accountId: accountId ?? activeAccountId,
       mode: "replyAll",
       to,
       cc,
       subject: `Re: ${subject ?? ""}`,
-      bodyHtml: buildQuote(msg),
+      bodyHtml: "",
+      quotedHtml: buildQuote(msg),
       threadId,
       inReplyToMessageId: messageId,
       contractActive: contract.contractActive,
@@ -709,14 +746,26 @@ function MessageMenu({
     });
   };
 
-  const handleForward = () => {
+  const handleForward = async () => {
+    const targetAccountId = accountId ?? activeAccountId;
+    let initialAttachments = [] as Awaited<ReturnType<typeof loadForwardAttachments>>;
+    if (targetAccountId && messageId) {
+      try {
+        initialAttachments = await loadForwardAttachments(targetAccountId, messageId);
+      } catch (err) {
+        console.error("Failed to load attachments for forward:", err);
+      }
+    }
+    const rawSub = subject ?? "";
     openComposer({
+      accountId: targetAccountId,
       mode: "forward",
       to: [],
-      subject: `Fwd: ${subject ?? ""}`,
-      quotedHtml: buildForwardQuote(msg),
+      subject: rawSub.startsWith("Fwd:") ? rawSub : `Fwd: ${rawSub}`,
+      quotedHtml: buildForwardQuote({ ...msg, attachments: initialAttachments }),
       threadId,
       inReplyToMessageId: messageId,
+      attachments: initialAttachments,
     });
   };
 

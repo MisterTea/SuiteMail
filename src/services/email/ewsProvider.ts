@@ -52,7 +52,10 @@ export class EwsProvider implements EmailProvider {
     const folderId = await ewsFolderIdForLabel(this.accountId, onlyLabelId);
     if (!folderId) return chosen.map((row) => row.id);
     const inFolder = chosen.filter((row) => row.imap_folder === folderId);
-    return (inFolder.length > 0 ? inFolder : chosen).map((row) => row.id);
+    if (inFolder.length > 0) return inFolder.map((row) => row.id);
+    // Do not yank messages that are already known to live in another folder (e.g. Trash or a custom folder)
+    if (chosen.every((row) => Boolean(row.imap_folder))) return [];
+    return chosen.map((row) => row.id);
   }
 
   private async moveAll(messageIds: string[], destination: string): Promise<void> {
@@ -191,7 +194,7 @@ export class EwsProvider implements EmailProvider {
   }
 
   async trash(threadId: string, messageIds: string[]): Promise<void> {
-    const ids = await this.messageIds(threadId, messageIds, "INBOX");
+    const ids = await this.messageIds(threadId, messageIds);
     await this.moveAll(ids, "deleteditems");
   }
 
@@ -217,7 +220,7 @@ export class EwsProvider implements EmailProvider {
   }
 
   async spam(threadId: string, messageIds: string[], isSpam: boolean): Promise<void> {
-    const ids = await this.messageIds(threadId, messageIds, isSpam ? "INBOX" : "SPAM");
+    const ids = await this.messageIds(threadId, messageIds, isSpam ? undefined : "SPAM");
     await this.moveAll(ids, isSpam ? "junkemail" : "inbox");
   }
 
@@ -286,6 +289,11 @@ export class EwsProvider implements EmailProvider {
     }
     if (labelId === "INBOX") {
       await this.archive(threadId, []);
+      return;
+    }
+    if (labelId === "TRASH" || labelId === "SPAM") {
+      const ids = await this.messageIds(threadId, [], labelId);
+      await this.moveAll(ids, "archive");
     }
   }
 

@@ -139,23 +139,26 @@ export function UnifiedMailbox() {
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState(false);
   const [openedThread, setOpenedThread] = useState<Thread | null>(null);
-  const selected = threads.find((thread) => mailboxThreadKey(thread) === selectedKey && mailAccounts.some((account) => account.id === thread.accountId))
+  const listedSelected = threads.find((thread) => mailboxThreadKey(thread) === selectedKey && mailAccounts.some((account) => account.id === thread.accountId)) ?? null;
+  const selected = listedSelected
     ?? (openedThread && mailboxThreadKey(openedThread) === selectedKey && mailAccounts.some((account) => account.id === openedThread.accountId) ? openedThread : null);
   const readingPane = useUIStore((s) => s.readingPanePosition);
 
   useEffect(() => {
-    if (!selectedKey || selected) return;
+    if (!selectedKey || listedSelected) return;
     let target: unknown;
     try { target = JSON.parse(selectedKey); } catch { return; }
     if (!Array.isArray(target) || target.length !== 2 || typeof target[1] !== "string") return;
     const [accountId, threadId] = target;
     if (!mailAccounts.some((account) => account.id === accountId)) return;
     let current = true;
-    void getThreadById(accountId, threadId).then((row) => row && mapDbThread(row)).then((thread) => {
-      if (current && thread) setOpenedThread(thread);
+    void getThreadById(accountId, threadId).then((row) => (row ? mapDbThread(row) : null)).then((thread) => {
+      if (!current) return;
+      if (thread) setOpenedThread(thread);
+      else setOpenedThread((prev) => (prev && mailboxThreadKey(prev) === selectedKey ? null : prev));
     }).catch(() => {});
     return () => { current = false; };
-  }, [mailAccounts, selectedKey, selected]);
+  }, [mailAccounts, selectedKey, listedSelected, revision]);
 
   useEffect(() => {
     if (mailAccounts.length < 2) navigateToLabel("inbox");
@@ -270,7 +273,10 @@ export function UnifiedMailbox() {
                 activeLabel={activeSwipeLabel}
                 resetOnArchive={!leavesViewOnArchive}
                 onSelect={(selectedThread) => {
-                  if (selectedThread.labelIds.includes("DRAFT")) {
+                  const isDraftOnlyThread =
+                    selectedThread.labelIds.includes("DRAFT") &&
+                    !selectedThread.labelIds.some((l) => l === "INBOX" || l === "SENT" || l === "TRASH" || l === "SPAM");
+                  if (label === "DRAFT" || isDraftOnlyThread) {
                     void openThreadDraft(selectedThread);
                   } else {
                     setOpenedThread(selectedThread);

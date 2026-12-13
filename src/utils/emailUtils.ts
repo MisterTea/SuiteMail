@@ -53,7 +53,25 @@ export function splitAddressList(raw?: string | null): string[] {
 
   const trimmed = current.trim();
   if (trimmed) results.push(trimmed);
-  return results;
+
+  // Defense-in-depth for legacy DB rows with unquoted "Last, First <email>" entries:
+  // merge a bare non-email fragment into the immediately following "<email>" fragment.
+  const merged: string[] = [];
+  for (let i = 0; i < results.length; i++) {
+    const item = results[i]!;
+    const next = results[i + 1];
+    if (!item.includes("@") && !item.includes("<") && next && /<[^<>@]+@[^<>]+>/.test(next)) {
+      const ltIdx = next.indexOf("<");
+      const namePart = `${item}, ${next.slice(0, ltIdx).trim()}`.trim();
+      const addrPart = next.slice(ltIdx).trim();
+      const escaped = namePart.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      merged.push(`"${escaped}" ${addrPart}`);
+      i += 1;
+      continue;
+    }
+    merged.push(item);
+  }
+  return merged;
 }
 
 export interface ReplyAllRecipientsInput {

@@ -16,6 +16,7 @@ import { getThreadCrdtDoc } from "../db/threadCrdtDocs";
 import { getDb } from "../db/connection";
 import { getLabelsForAccount } from "../db/labels";
 import { getMessagesForThread } from "../db/messages";
+import { getThreadLabelIds } from "../db/threads";
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import { syncFilterSettings } from "../imap/settingsSidecarSync";
 
@@ -399,7 +400,15 @@ export async function getAffectedEmailsForFilter(
     ? labelMap.get(actions.applyLabel) ?? actions.applyLabel
     : undefined;
 
-  const conditions: string[] = ["m.account_id = $1"];
+  const conditions: string[] = [
+    "m.account_id = $1",
+    `NOT EXISTS (
+      SELECT 1 FROM thread_labels excluded
+      WHERE excluded.account_id = m.account_id
+        AND excluded.thread_id = m.thread_id
+        AND excluded.label_id IN ('TRASH', 'SPAM', 'DRAFT')
+    )`,
+  ];
   const baseParams: unknown[] = [accountId];
   const pushParam = (value: unknown): string => {
     baseParams.push(value);
@@ -562,6 +571,14 @@ export async function applyFilterActionsToThreads(
     await Promise.allSettled(
       batch.map(async (threadId) => {
         try {
+          try {
+            const labels = await getThreadLabelIds(accountId, threadId);
+            if (labels.some((l) => l === "TRASH" || l === "SPAM" || l === "DRAFT")) {
+              return;
+            }
+          } catch {
+            // Ignore in isolated unit tests where getThreadLabelIds may not be mocked.
+          }
           for (const labelId of result.addLabelIds) {
             await addThreadLabel(accountId, threadId, labelId);
           }

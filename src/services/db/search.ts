@@ -1,6 +1,6 @@
 import { getDb } from "./connection";
 import { parseSearchQuery, hasSearchOperators } from "../search/searchParser";
-import { buildSearchQuery } from "../search/searchQueryBuilder";
+import { buildSearchQuery, sanitizeFts5Query } from "../search/searchQueryBuilder";
 
 export interface SearchResult {
   message_id: string;
@@ -42,6 +42,9 @@ export async function searchMessages(
   }
 
   // Fall through to standard FTS5 search
+  const safeFtsQuery = sanitizeFts5Query(ftsQuery);
+  if (!safeFtsQuery) return [];
+
   if (accountId) {
     return db.select<SearchResult[]>(
       `SELECT
@@ -57,9 +60,14 @@ export async function searchMessages(
       FROM messages_fts
       JOIN messages m ON m.rowid = messages_fts.rowid
       WHERE messages_fts MATCH $1 AND m.account_id = $2
+        AND NOT EXISTS (
+          SELECT 1 FROM thread_labels excluded
+          WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+            AND excluded.label_id IN ('TRASH', 'SPAM')
+        )
       ORDER BY rank
       LIMIT $3`,
-      [ftsQuery, accountId, limit],
+      [safeFtsQuery, accountId, limit],
     );
   }
 
@@ -77,8 +85,13 @@ export async function searchMessages(
     FROM messages_fts
     JOIN messages m ON m.rowid = messages_fts.rowid
     WHERE messages_fts MATCH $1
+      AND NOT EXISTS (
+        SELECT 1 FROM thread_labels excluded
+        WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+          AND excluded.label_id IN ('TRASH', 'SPAM')
+      )
     ORDER BY rank
     LIMIT $2`,
-    [ftsQuery, limit],
+    [safeFtsQuery, limit],
   );
 }

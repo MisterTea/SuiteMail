@@ -76,11 +76,27 @@ export async function deleteLabelsForAccount(
   await db.execute("DELETE FROM labels WHERE account_id = $1", [accountId]);
 }
 
+export async function getThreadIdsWithLabel(
+  accountId: string,
+  labelId: string,
+): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.select<{ thread_id: string }[]>(
+    "SELECT thread_id FROM thread_labels WHERE account_id = $1 AND label_id = $2",
+    [accountId, labelId],
+  );
+  return rows.map((row) => row.thread_id);
+}
+
 export async function deleteLabel(
   accountId: string,
   labelId: string,
 ): Promise<void> {
   const db = await getDb();
+  await db.execute(
+    "DELETE FROM thread_labels WHERE account_id = $1 AND label_id = $2",
+    [accountId, labelId],
+  );
   await db.execute(
     "DELETE FROM labels WHERE account_id = $1 AND id = $2",
     [accountId, labelId],

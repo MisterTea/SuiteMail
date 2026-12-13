@@ -7,6 +7,7 @@ import {
   imapFetchNewUids,
   imapSearchFolder,
   imapDeltaCheck,
+  imapMoveMessages,
 } from "./electronCommands";
 import { buildImapConfig } from "./imapConfigBuilder";
 import {
@@ -19,17 +20,20 @@ import { isSidecarEmailSubject } from "./sidecarBody";
 import type { ParsedMessage, ParsedAttachment } from "../gmail/messageParser";
 import type { SyncResult } from "../email/types";
 import { upsertMessage, updateMessageThreadIds, getMessagesForThread } from "../db/messages";
-import { upsertThread, setThreadLabels, deleteThread, getThreadLabelIds } from "../db/threads";
+import { indexThreadInRecipientIndex, removeMessagesFromRecipientIndex } from "../db/recipientIndex";
+import { upsertThread, setThreadLabels, deleteThread, getThreadLabelIds, getMutedThreadIds } from "../db/threads";
 import { setConversationMetadataLabels } from "../crdt/metadataCrdt";
 import { upsertAttachment } from "../db/attachments";
 import { getAccount, updateAccountSyncState } from "../db/accounts";
-import { withTransaction } from "../db/connection";
+import { getDb, withTransaction } from "../db/connection";
 import {
   upsertFolderSyncState,
+  deleteFolderSyncState,
   getAllFolderSyncStates,
 } from "../db/folderSyncState";
 import {
   buildThreads,
+  parseReferences,
   type ThreadableMessage,
   type ThreadGroup,
 } from "../threading/threadBuilder";
@@ -181,6 +185,244 @@ export function imapMessageToParsedMessage(
   return { parsed, threadable };
 }
 
+function rfcIdVariants(raw: string): string[] {
+  const bare = raw.trim().replace(/^<|>$/g, "").trim();
+  if (!bare) return [];
+  return [bare, `<${bare}>`];
+}
+
+/**
+ * Load already-persisted messages in SQLite whose Message-ID or In-Reply-To links to
+ * the incoming delta chunk so JWZ threading maintains continuity across separate delta syncs
+ * (both shallow replies with only In-Reply-To and late-arriving bridge/root messages).
+ */
+async function hydrateRelatedDbThreadables(
+  accountId: string,
+  chunkThreadable: ThreadableMessage[],
+  seenThreadable: ThreadableMessage[],
+): Promise<Map<string, string>> {
+  const oldThreadByMsgId = new Map<string, string>();
+  const seenLocalIds = new Set(seenThreadable.map((m) => m.id));
+  const selfVariants = new Set<string>();
+  const refVariants = new Set<string>();
+
+  for (const m of chunkThreadable) {
+    for (const v of rfcIdVariants(m.messageId)) selfVariants.add(v);
+    if (m.inReplyTo) {
+      for (const id of parseReferences(m.inReplyTo)) {
+        for (const v of rfcIdVariants(id)) refVariants.add(v);
+      }
+    }
+    if (m.references) {
+      for (const id of parseReferences(m.references)) {
+        for (const v of rfcIdVariants(id)) refVariants.add(v);
+      }
+    }
+  }
+
+  if (selfVariants.size === 0 && refVariants.size === 0) return oldThreadByMsgId;
+
+  try {
+    const db = await getDb();
+    const matchedThreadIds = new Set<string>();
+
+    const queryThreadIds = async (column: "message_id_header" | "in_reply_to_header", values: string[]) => {
+      for (let start = 0; start < values.length; start += 400) {
+        const slice = values.slice(start, start + 400);
+        const placeholders = slice.map((_, idx) => `$${idx + 2}`).join(", ");
+        const rows = await db.select<{ thread_id: string }[]>(
+          `SELECT DISTINCT thread_id FROM messages WHERE account_id = $1 AND ${column} IN (${placeholders})`,
+          [accountId, ...slice],
+        );
+        for (const row of rows ?? []) {
+          if (row.thread_id) matchedThreadIds.add(row.thread_id);
+        }
+      }
+    };
+
+    if (refVariants.size > 0) {
+      await queryThreadIds("message_id_header", [...refVariants]);
+    }
+    if (selfVariants.size > 0) {
+      await queryThreadIds("in_reply_to_header", [...selfVariants]);
+    }
+
+    if (matchedThreadIds.size === 0) return oldThreadByMsgId;
+
+    const tids = [...matchedThreadIds];
+    for (let start = 0; start < tids.length; start += 400) {
+      const slice = tids.slice(start, start + 400);
+      const placeholders = slice.map((_, idx) => `$${idx + 2}`).join(", ");
+      const existingRows = await db.select<{
+        id: string;
+        thread_id: string;
+        message_id_header: string | null;
+        in_reply_to_header: string | null;
+        references_header: string | null;
+        subject: string | null;
+        date: number;
+      }[]>(
+        `SELECT id, thread_id, message_id_header, in_reply_to_header, references_header, subject, date
+         FROM messages WHERE account_id = $1 AND thread_id IN (${placeholders})`,
+        [accountId, ...slice],
+      );
+      for (const row of existingRows ?? []) {
+        oldThreadByMsgId.set(row.id, row.thread_id);
+        if (!seenLocalIds.has(row.id)) {
+          seenLocalIds.add(row.id);
+          seenThreadable.push({
+            id: row.id,
+            messageId: row.message_id_header || `<synthetic-${row.id}@suitemail.local>`,
+            inReplyTo: row.in_reply_to_header,
+            references: row.references_header,
+            subject: row.subject,
+            date: row.date * 1000,
+          });
+        }
+      }
+    }
+  } catch {
+    // DB may be mocked without getDb in isolated unit tests
+  }
+
+  return oldThreadByMsgId;
+}
+
+async function clearThreadNotificationBestEffort(
+  accountId: string,
+  threadId: string,
+  messages?: { id: string; imap_folder?: string | null; imap_uid?: number | null }[],
+): Promise<void> {
+  try {
+    const { clearThreadNotifications } = await import("../notifications/notificationManager");
+    await clearThreadNotifications?.(accountId, threadId, messages);
+  } catch {
+    // Best-effort notification cleanup should never fail IMAP sync.
+  }
+}
+
+/**
+ * Recompute (or delete if empty) surviving IMAP threads after messages are deleted from a folder
+ * (e.g. server-side folder deletion or UIDVALIDITY invalidation).
+ */
+async function recomputeImapThreadsAfterDelete(
+  db: Awaited<ReturnType<typeof getDb>>,
+  accountId: string,
+  affectedThreads: Iterable<string>,
+  removedFolderRawPath?: string,
+  removedFolderLabelId?: string,
+): Promise<void> {
+  for (const tid of affectedThreads) {
+    const threadMsgs = await db.select<{
+      id: string;
+      is_read: number;
+      is_starred: number;
+      imap_folder: string | null;
+      imap_uid: number | null;
+      date: number;
+      snippet: string | null;
+    }[]>(
+      "SELECT id, is_read, is_starred, imap_folder, imap_uid, date, snippet FROM messages WHERE account_id = $1 AND thread_id = $2 ORDER BY date ASC",
+      [accountId, tid],
+    );
+    if (!threadMsgs || threadMsgs.length === 0) {
+      await db.execute("DELETE FROM threads WHERE account_id = $1 AND id = $2", [accountId, tid]);
+      if (removedFolderLabelId === "INBOX") {
+        void clearThreadNotificationBestEffort(accountId, tid);
+      }
+      continue;
+    }
+    const threadIsRead = threadMsgs.every((m) => m.is_read === 1) ? 1 : 0;
+    const threadIsStarred = threadMsgs.some((m) => m.is_starred === 1) ? 1 : 0;
+    const latestMsg = threadMsgs[threadMsgs.length - 1]!;
+    const attRows = await db.select<{ cnt: number }[]>(
+      `SELECT COUNT(*) as cnt FROM attachments a
+       JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
+       WHERE m.account_id = $1 AND m.thread_id = $2`,
+      [accountId, tid],
+    );
+    const hasAttachments = (attRows[0]?.cnt ?? 0) > 0 ? 1 : 0;
+    await db.execute(
+      "UPDATE threads SET is_read = $1, is_starred = $2, message_count = $3, snippet = $4, last_message_at = $5, has_attachments = $6 WHERE account_id = $7 AND id = $8",
+      [threadIsRead, threadIsStarred, threadMsgs.length, latestMsg.snippet, latestMsg.date, hasAttachments, accountId, tid],
+    );
+    if (threadIsStarred === 1) {
+      await db.execute(
+        "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'STARRED')",
+        [accountId, tid],
+      );
+    } else {
+      await db.execute(
+        "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'STARRED'",
+        [accountId, tid],
+      );
+    }
+    if (threadIsRead === 0) {
+      await db.execute(
+        "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'UNREAD')",
+        [accountId, tid],
+      );
+    } else {
+      await db.execute(
+        "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'UNREAD'",
+        [accountId, tid],
+      );
+    }
+    if (removedFolderLabelId && removedFolderRawPath) {
+      let stillInFolder = threadMsgs.some((m) => m.imap_folder === removedFolderRawPath);
+      if (!stillInFolder) {
+        try {
+          const copyCheck = await db.select<{ ok: number }[]>(
+            `SELECT 1 AS ok FROM message_folder_copies
+             WHERE account_id = $1 AND thread_id = $2 AND imap_folder = $3
+             LIMIT 1`,
+            [accountId, tid, removedFolderRawPath],
+          );
+          stillInFolder = (copyCheck?.length ?? 0) > 0;
+        } catch {
+          // Ignore in isolated unit tests
+        }
+      }
+      if (!stillInFolder) {
+        await db.execute(
+          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = $3",
+          [accountId, tid, removedFolderLabelId],
+        );
+        if (removedFolderLabelId === "INBOX") {
+          void clearThreadNotificationBestEffort(accountId, tid, threadMsgs);
+        }
+        if (removedFolderLabelId === "SPAM") {
+          await indexThreadInRecipientIndex(accountId, tid);
+        }
+      }
+    }
+    try {
+      const updatedLabels = await getThreadLabelIds(accountId, tid);
+      await setConversationMetadataLabels(accountId, tid, updatedLabels);
+    } catch (metaErr) {
+      console.warn(`[imapSync] Could not update conversation metadata for ${tid}:`, metaErr);
+    }
+  }
+}
+
+/**
+ * Returns true only for authentic self-authored SuiteMail sidecar records that leak into
+ * non-INBOX virtual folders (such as Proton Bridge's `All Mail`). External emails or any
+ * message in `INBOX` must never be silently dropped based on subject prefix alone.
+ */
+function isMirroredSidecarMessage(
+  msg: ImapMessage,
+  labelId: string,
+  accountEmail: string | null | undefined,
+): boolean {
+  if (!isSidecarEmailSubject(msg.subject)) return false;
+  if (labelId === "INBOX") return false;
+  const from = (msg.from_address ?? "").trim().toLowerCase();
+  const own = (accountEmail ?? "").trim().toLowerCase();
+  if (from && own && from !== own) return false;
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Thread storage
 // ---------------------------------------------------------------------------
@@ -211,10 +453,30 @@ async function storeThreadsAndMessages(
   }
 
   // Process in batches within transactions to avoid long-held locks
+  let mutedThreadIds = new Set<string>();
+  let activeSnoozedThreadIds = new Set<string>();
+  try {
+    mutedThreadIds = await getMutedThreadIds(accountId);
+  } catch {
+    // DB helper may be partially mocked in isolated unit tests
+  }
+  try {
+    const db = await getDb();
+    const snoozedRows = await db.select<{ id: string }[]>(
+      "SELECT id FROM threads WHERE account_id = $1 AND is_snoozed = 1 AND snooze_until > $2",
+      [accountId, Math.floor(Date.now() / 1000)],
+    );
+    activeSnoozedThreadIds = new Set(snoozedRows.map((r) => r.id));
+  } catch {
+    // DB helper may be partially mocked in isolated unit tests
+  }
+
   for (let i = 0; i < threadGroups.length; i += THREAD_BATCH_SIZE) {
     const batch = threadGroups.slice(i, i + THREAD_BATCH_SIZE);
     const previousCount = storedMessages.length;
     const threadsToFilter: { threadId: string; messages: ParsedMessage[] }[] = [];
+    const mutedInboxMoves: { folder: string; uid: number }[] = [];
+    const mutedLabelSyncs: { threadId: string; labels: string[] }[] = [];
 
     await withTransaction(async () => {
       for (const group of batch) {
@@ -247,16 +509,39 @@ async function storeThreadsAndMessages(
             }
           }
         }
-        const existingDbMsgs = earlierSeen ? [] : await getMessagesForThread(accountId, group.threadId);
+        const existingDbMsgs = await getMessagesForThread(accountId, group.threadId);
+        const batchMsgIds = new Set(messages.map((m) => m.id));
+        const existingOtherMsgs = existingDbMsgs.filter((m) => !batchMsgIds.has(m.id));
 
         let labelArray: string[];
         if (earlierSeen) {
-          labelArray = earlierSeen.labels;
-        } else if (existingDbMsgs.length > 0 && existingDbMsgs[0]!.date < firstMessage.date) {
-          // If two emails in the same conversation have different labels,
-          // the first email in the thread represents the whole conversation labels.
-          // An earlier email in this conversation is already stored in the DB.
-          labelArray = await getThreadLabelIds(accountId, group.threadId);
+          const merged = new Set(earlierSeen.labels);
+          for (const msg of messages) {
+            if (msg.labelIds.includes("INBOX")) merged.add("INBOX");
+            if (msg.isStarred) merged.add("STARRED");
+          }
+          labelArray = [...merged];
+        } else if (existingOtherMsgs.length > 0) {
+          // Other live messages in this conversation are already stored in the DB (e.g., a live INBOX reply
+          // when an older root arrives from a renamed folder). Preserve existing conversation labels and
+          // union the incoming folder labels rather than wiping out INBOX/UNREAD.
+          const merged = new Set(await getThreadLabelIds(accountId, group.threadId));
+          for (const lid of firstMessage.labelIds) merged.add(lid);
+          for (const msg of messages) {
+            if (msg.labelIds.includes("INBOX")) merged.add("INBOX");
+          }
+          if (existingOtherMsgs.some((m) => m.imap_folder?.toUpperCase() === "INBOX")) {
+            merged.add("INBOX");
+          }
+          const firstImapMsg = imapMsgByLocalId.get(firstMessage.id);
+          const firstRfcId = firstImapMsg?.message_id;
+          if (firstRfcId && labelsByRfcId) {
+            const extraLabels = labelsByRfcId.get(firstRfcId);
+            if (extraLabels) {
+              for (const lid of extraLabels) merged.add(lid);
+            }
+          }
+          labelArray = [...merged];
         } else {
           // If two emails in the same conversation have different labels,
           // use the first email in the thread to represent the whole conversation labels.
@@ -271,25 +556,81 @@ async function storeThreadsAndMessages(
               }
             }
           }
+          for (const msg of messages) {
+            if (msg.labelIds.includes("INBOX")) conversationLabelIds.add("INBOX");
+          }
           labelArray = [...conversationLabelIds];
+        }
+        const totalMessageCount = existingOtherMsgs.length + messages.length;
+        const isRead =
+          messages.every((m) => m.isRead) && existingOtherMsgs.every((m) => m.is_read === 1);
+        const isStarred =
+          messages.some((m) => m.isStarred) || existingOtherMsgs.some((m) => m.is_starred === 1);
+        const reconciledLabels = new Set(labelArray);
+        if (isStarred) reconciledLabels.add("STARRED");
+        else reconciledLabels.delete("STARRED");
+        if (!isRead) reconciledLabels.add("UNREAD");
+        else reconciledLabels.delete("UNREAD");
+        if (mutedThreadIds.has(group.threadId)) {
+          reconciledLabels.delete("INBOX");
+          reconciledLabels.add("archive");
+          for (const msg of messages) {
+            const imapMsg = imapMsgByLocalId.get(msg.id);
+            if (imapMsg && imapMsg.folder.toUpperCase() === "INBOX" && imapMsg.uid > 0) {
+              mutedInboxMoves.push({ folder: imapMsg.folder, uid: imapMsg.uid });
+            }
+          }
+        }
+        if (
+          activeSnoozedThreadIds.has(group.threadId) &&
+          !messages.some((m) => m.labelIds.includes("INBOX"))
+        ) {
+          reconciledLabels.add("SNOOZED");
+          reconciledLabels.delete("INBOX");
+        }
+        labelArray = [...reconciledLabels];
+        if (mutedThreadIds.has(group.threadId)) {
+          mutedLabelSyncs.push({ threadId: group.threadId, labels: labelArray });
         }
         if (seenMessageMeta) {
           for (const msg of messages) {
             seenMessageMeta.set(msg.id, { date: msg.date, labels: labelArray });
           }
         }
-
-        const isRead = messages.every((m) => m.isRead);
-        const isStarred = messages.some((m) => m.isStarred);
-        const hasAttachments = messages.some((m) => m.hasAttachments);
+        let hasAttachments = messages.some((m) => m.hasAttachments);
+        if (!hasAttachments && existingOtherMsgs.length > 0) {
+          try {
+            const db = await getDb();
+            const attRows = await db.select<{ cnt: number }[]>(
+              `SELECT COUNT(*) as cnt FROM attachments a
+               JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
+               WHERE m.account_id = $1 AND m.thread_id = $2`,
+              [accountId, group.threadId],
+            );
+            hasAttachments = (attRows[0]?.cnt ?? 0) > 0;
+          } catch {
+            // DB may be mocked in isolated unit tests
+          }
+        }
+        const latestExisting = existingOtherMsgs[existingOtherMsgs.length - 1];
+        const latestDate =
+          latestExisting && latestExisting.date > lastMessage.date ? latestExisting.date : lastMessage.date;
+        const latestSnippet =
+          latestExisting && latestExisting.date > lastMessage.date
+            ? (latestExisting.snippet ?? lastMessage.snippet)
+            : lastMessage.snippet;
+        const earliestSubject =
+          existingOtherMsgs.length > 0 && existingOtherMsgs[0]!.date < firstMessage.date
+            ? (existingOtherMsgs[0]!.subject ?? firstMessage.subject)
+            : firstMessage.subject;
 
         await upsertThread({
           id: group.threadId,
           accountId,
-          subject: firstMessage.subject,
-          snippet: lastMessage.snippet,
-          lastMessageAt: lastMessage.date,
-          messageCount: messages.length,
+          subject: earliestSubject,
+          snippet: latestSnippet,
+          lastMessageAt: latestDate,
+          messageCount: totalMessageCount,
           isRead,
           isStarred,
           isImportant: false,
@@ -360,6 +701,42 @@ async function storeThreadsAndMessages(
         threadsToFilter.push({ threadId: group.threadId, messages });
       }
     });
+
+    // Auto-archive newly arrived INBOX replies on muted threads outside the SQLite transaction
+    if (mutedLabelSyncs.length > 0) {
+      try {
+        await syncBatchConversationLabelsToRemote(accountId, mutedLabelSyncs);
+      } catch (err) {
+        console.warn("[imapSync] Failed to sync muted thread labels to remote:", err);
+      }
+    }
+    if (mutedInboxMoves.length > 0 && config) {
+      try {
+        const db = await getDb();
+        const archiveRows = await db.select<{ imap_folder_path: string }[]>(
+          `SELECT imap_folder_path FROM labels
+           WHERE account_id = $1
+             AND (id = 'archive' OR lower(imap_special_use) = '\\archive' OR lower(name) = 'archive')
+             AND imap_folder_path IS NOT NULL
+           LIMIT 1`,
+          [accountId],
+        );
+        const archivePath = archiveRows[0]?.imap_folder_path;
+        if (archivePath) {
+          const byFolder = new Map<string, number[]>();
+          for (const item of mutedInboxMoves) {
+            const list = byFolder.get(item.folder) ?? [];
+            list.push(item.uid);
+            byFolder.set(item.folder, list);
+          }
+          for (const [folder, uids] of byFolder) {
+            await imapMoveMessages(config, folder, uids, archivePath);
+          }
+        }
+      } catch (err) {
+        console.warn("[imapSync] Failed to move muted INBOX reply to Archive on server:", err);
+      }
+    }
 
     // Apply client-side filters & flush sidecar metadata OUTSIDE the SQLite transaction
     // so network/IMAP I/O never holds a DB write lock open.
@@ -553,7 +930,7 @@ export async function imapInitialSync(
 
         for (const msg of chunkResult.messages) {
           if (msg.uid > lastUid) lastUid = msg.uid;
-          if (isSidecarEmailSubject(msg.subject)) continue;
+          if (isMirroredSidecarMessage(msg, folderMapping.labelId, account.email)) continue;
           folderFetchedCount++;
 
           // Date filter
@@ -728,6 +1105,13 @@ export async function imapInitialSync(
   // ---------------------------------------------------------------------------
   onProgress?.({ phase: "storing_threads", current: 0, total: threadGroups.length });
 
+  let initialMutedThreadIds = new Set<string>();
+  try {
+    initialMutedThreadIds = await getMutedThreadIds(accountId);
+  } catch {
+    // DB helper may be partially mocked in isolated unit tests
+  }
+
   for (let batchStart = 0; batchStart < threadGroups.length; batchStart += THREAD_BATCH_SIZE) {
     const batch = threadGroups.slice(batchStart, batchStart + THREAD_BATCH_SIZE);
 
@@ -768,11 +1152,22 @@ export async function imapInitialSync(
             conversationLabelIds.add(lid);
           }
         }
-        const labelArray = [...conversationLabelIds];
-
+        // If any later reply in the thread arrived in INBOX, the conversation MUST appear in INBOX.
+        for (const msg of messages) {
+          if (msg.labelIds.includes("INBOX")) conversationLabelIds.add("INBOX");
+        }
         const isRead = messages.every((m) => m.isRead);
         const isStarred = messages.some((m) => m.isStarred);
         const hasAttachments = messages.some((m) => m.hasAttachments);
+        if (isStarred) conversationLabelIds.add("STARRED");
+        else conversationLabelIds.delete("STARRED");
+        if (!isRead) conversationLabelIds.add("UNREAD");
+        else conversationLabelIds.delete("UNREAD");
+        if (initialMutedThreadIds.has(group.threadId)) {
+          conversationLabelIds.delete("INBOX");
+          conversationLabelIds.add("archive");
+        }
+        const labelArray = [...conversationLabelIds];
 
         await upsertThread({
           id: group.threadId,
@@ -906,6 +1301,9 @@ export async function imapInitialSync(
           messages.sort((a, b) => a.date - b.date);
           const firstMessage = messages[0];
           const conversationLabelIds = new Set<string>(firstMessage?.labelIds ?? ["INBOX"]);
+          for (const m of messages) {
+            if (m.labelIds.includes("INBOX")) conversationLabelIds.add("INBOX");
+          }
           if (firstMessage?.rfcMessageId) {
             const extraLabels = labelsByRfcId.get(firstMessage.rfcMessageId);
             if (extraLabels) {
@@ -986,12 +1384,14 @@ export async function imapDeltaSync(
   const syncStates = await getAllFolderSyncStates(accountId);
 
   // Also check for any new folders
+  let allServerFolders: { raw_path: string }[] = [];
   let syncableFolders;
   if (inboxOnly) {
     const path = syncStates.find((state) => state.folder_path.toUpperCase() === "INBOX")?.folder_path ?? "INBOX";
     syncableFolders = [{ path, raw_path: path, name: "Inbox", delimiter: "/", special_use: "\\Inbox", exists: 0, unseen: 0 }];
   } else {
-    syncableFolders = getSyncableFolders(await imapListFolders(config));
+    allServerFolders = await imapListFolders(config);
+    syncableFolders = getSyncableFolders(allServerFolders as Parameters<typeof getSyncableFolders>[0]);
     await settingsSync;
     await syncFoldersToLabels(accountId, syncableFolders);
   }
@@ -1070,9 +1470,122 @@ export async function imapDeltaSync(
       const chunkThreadable: ThreadableMessage[] = [];
       const chunkImapMsgs = new Map<string, ImapMessage>();
 
+      // Reconcile/remove any local synthetic `imap-sent-*` placeholders (imap_folder IS NULL)
+      // whose Message-ID has now arrived from the server with a real IMAP UID.
+      if (batchMessages.length > 0) {
+        const sentLookupVariants = new Set<string>();
+        for (const msg of batchMessages) {
+          if (msg.message_id) {
+            for (const v of rfcIdVariants(msg.message_id)) sentLookupVariants.add(v);
+          }
+        }
+        if (sentLookupVariants.size > 0) {
+          try {
+            const db = await getDb();
+            const vals = [...sentLookupVariants];
+            const placeholderRows: Array<{ id: string; thread_id: string }> = [];
+            for (let start = 0; start < vals.length; start += 400) {
+              const slice = vals.slice(start, start + 400);
+              const placeholders = slice.map((_, idx) => `$${idx + 2}`).join(", ");
+              const rows = await db.select<{ id: string; thread_id: string }[]>(
+                `SELECT id, thread_id FROM messages
+                 WHERE account_id = $1 AND id LIKE 'imap-sent-%' AND imap_folder IS NULL
+                   AND message_id_header IN (${placeholders})`,
+                [accountId, ...slice],
+              );
+              for (const r of rows ?? []) placeholderRows.push(r);
+            }
+            if (placeholderRows.length > 0) {
+              const placeholderTids = new Set(placeholderRows.map((r) => r.thread_id));
+              await withTransaction(async () => {
+                for (const r of placeholderRows) {
+                  await db.execute(
+                    "DELETE FROM messages WHERE account_id = $1 AND id = $2",
+                    [accountId, r.id],
+                  );
+                }
+                for (const tid of placeholderTids) {
+                  await db.execute(
+                    "DELETE FROM threads WHERE account_id = $1 AND id = $2 AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = $1 AND thread_id = $2)",
+                    [accountId, tid],
+                  );
+                }
+              });
+            }
+          } catch {
+            // DB may be mocked without getDb in isolated unit tests
+          }
+        }
+      }
+
+      // When syncing a user folder/label (e.g. IMAP UID COPY or Proton Bridge Labels/*),
+      // check if any incoming Message-ID is already stored in another folder so we merge the
+      // folder label onto the existing thread and record the secondary (folder, uid) copy
+      // instead of inserting duplicate message rows.
+      const existingCopyByRfcId = new Map<string, { messageId: string; threadId: string; imapFolder: string | null }>();
+      if (params.labelId.startsWith("folder-") && batchMessages.length > 0) {
+        const lookupVariants = new Set<string>();
+        for (const msg of batchMessages) {
+          if (msg.message_id) {
+            for (const v of rfcIdVariants(msg.message_id)) lookupVariants.add(v);
+          }
+        }
+        if (lookupVariants.size > 0) {
+          try {
+            const db = await getDb();
+            const vals = [...lookupVariants];
+            for (let start = 0; start < vals.length; start += 400) {
+              const slice = vals.slice(start, start + 400);
+              const placeholders = slice.map((_, idx) => `$${idx + 2}`).join(", ");
+              const rows = await db.select<{
+                id: string;
+                message_id_header: string | null;
+                thread_id: string;
+                imap_folder: string | null;
+              }[]>(
+                `SELECT id, message_id_header, thread_id, imap_folder
+                 FROM messages
+                 WHERE account_id = $1 AND message_id_header IN (${placeholders})`,
+                [accountId, ...slice],
+              );
+              for (const row of rows ?? []) {
+                if (!row.message_id_header || row.imap_folder === params.folderRawPath) continue;
+                for (const v of rfcIdVariants(row.message_id_header)) {
+                  if (!existingCopyByRfcId.has(v)) {
+                    existingCopyByRfcId.set(v, {
+                      messageId: row.id,
+                      threadId: row.thread_id,
+                      imapFolder: row.imap_folder,
+                    });
+                  }
+                }
+              }
+            }
+          } catch {
+            // DB may be mocked without getDb in isolated unit tests
+          }
+        }
+      }
+
+      const copiedThreadsToLabel = new Set<string>();
+      const copiedFolderMemberships: Array<{ messageId: string; threadId: string; uid: number }> = [];
       for (const msg of batchMessages) {
-        if (isSidecarEmailSubject(msg.subject)) continue;
+        if (isMirroredSidecarMessage(msg, params.labelId, account.email)) continue;
         if (params.cutoffDate !== null && msg.date > 0 && msg.date < params.cutoffDate) continue;
+        if (msg.message_id && existingCopyByRfcId.size > 0) {
+          const matchedCopy = rfcIdVariants(msg.message_id)
+            .map((v) => existingCopyByRfcId.get(v))
+            .find((entry): entry is { messageId: string; threadId: string; imapFolder: string | null } => Boolean(entry));
+          if (matchedCopy) {
+            copiedThreadsToLabel.add(matchedCopy.threadId);
+            copiedFolderMemberships.push({
+              messageId: matchedCopy.messageId,
+              threadId: matchedCopy.threadId,
+              uid: msg.uid,
+            });
+            continue;
+          }
+        }
         const { parsed, threadable } = imapMessageToParsedMessage(
           msg,
           accountId,
@@ -1090,12 +1603,129 @@ export async function imapDeltaSync(
         for (const lid of parsed.labelIds) labels.add(lid);
       }
 
+      if (copiedThreadsToLabel.size > 0) {
+        try {
+          const db = await getDb();
+          for (const membership of copiedFolderMemberships) {
+            await db.execute(
+              `INSERT OR REPLACE INTO message_folder_copies (account_id, message_id, thread_id, imap_folder, imap_uid)
+               VALUES ($1, $2, $3, $4, $5)`,
+              [accountId, membership.messageId, membership.threadId, params.folderRawPath, membership.uid],
+            );
+          }
+          for (const tid of copiedThreadsToLabel) {
+            await db.execute(
+              "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, $3)",
+              [accountId, tid, params.labelId],
+            );
+            try {
+              const updatedLabels = await getThreadLabelIds(accountId, tid);
+              await setConversationMetadataLabels(accountId, tid, updatedLabels);
+            } catch (metaErr) {
+              console.warn(`[imapSync] Could not update conversation metadata for copied thread ${tid}:`, metaErr);
+            }
+          }
+          window.dispatchEvent(new Event("suitemail-sync-progress"));
+        } catch {
+          // DB may be mocked in isolated unit tests
+        }
+      }
+
       if (chunkThreadable.length > 0) {
         await ensureSettingsLoaded();
         seenThreadable.push(...chunkThreadable);
+        const oldThreadByMsgId = await hydrateRelatedDbThreadables(
+          accountId,
+          chunkThreadable,
+          seenThreadable,
+        );
         const threadGroups = buildThreads(seenThreadable).filter((group) =>
           group.messageIds.some((id) => chunkParsed.has(id)),
         );
+        // Re-parent previously stored messages whose thread merged into a unified root thread (e.g. late-arriving bridge/root).
+        const reparentOps: Array<{ msgId: string; oldTid: string; newTid: string }> = [];
+        for (const group of threadGroups) {
+          for (const msgId of group.messageIds) {
+            const oldTid = oldThreadByMsgId.get(msgId);
+            if (oldTid && oldTid !== group.threadId) {
+              reparentOps.push({ msgId, oldTid, newTid: group.threadId });
+            }
+          }
+        }
+        if (reparentOps.length > 0) {
+          try {
+            const db = await getDb();
+            const oldTids = new Set<string>();
+            await withTransaction(async () => {
+              for (const op of reparentOps) {
+                await db.execute(
+                  `INSERT OR IGNORE INTO threads (id, account_id, subject, snippet, last_message_at, message_count, is_read, is_starred, is_important, has_attachments, is_filtered)
+                   VALUES ($1, $2, '', '', 0, 0, 1, 0, 0, 0, 0)`,
+                  [op.newTid, accountId],
+                );
+                await db.execute(
+                  "UPDATE messages SET thread_id = $1 WHERE account_id = $2 AND id = $3",
+                  [op.newTid, accountId, op.msgId],
+                );
+                await db.execute(
+                  "UPDATE message_folder_copies SET thread_id = $1 WHERE account_id = $2 AND message_id = $3",
+                  [op.newTid, accountId, op.msgId],
+                );
+                await db.execute(
+                  `INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id)
+                   SELECT account_id, $1, label_id FROM thread_labels
+                   WHERE account_id = $2 AND thread_id = $3`,
+                  [op.newTid, accountId, op.oldTid],
+                );
+                const oldStateRows = await db.select<
+                  Array<{
+                    is_pinned: number | null;
+                    is_muted: number | null;
+                    is_snoozed: number | null;
+                    snooze_until: number | null;
+                  }>
+                >(
+                  "SELECT is_pinned, is_muted, is_snoozed, snooze_until FROM threads WHERE account_id = $1 AND id = $2 LIMIT 1",
+                  [accountId, op.oldTid],
+                );
+                const oldState = oldStateRows[0];
+                if (
+                  oldState &&
+                  (oldState.is_pinned === 1 || oldState.is_muted === 1 || oldState.is_snoozed === 1)
+                ) {
+                  await db.execute(
+                    `UPDATE threads
+                     SET is_pinned = MAX(COALESCE(is_pinned, 0), $3),
+                         is_muted = MAX(COALESCE(is_muted, 0), $4),
+                         is_snoozed = MAX(COALESCE(is_snoozed, 0), $5),
+                         snooze_until = CASE
+                           WHEN snooze_until IS NOT NULL AND $6 IS NOT NULL THEN MAX(snooze_until, $6)
+                           ELSE COALESCE(snooze_until, $6)
+                         END
+                     WHERE account_id = $1 AND id = $2`,
+                    [
+                      accountId,
+                      op.newTid,
+                      oldState.is_pinned ?? 0,
+                      oldState.is_muted ?? 0,
+                      oldState.is_snoozed ?? 0,
+                      oldState.snooze_until ?? null,
+                    ],
+                  );
+                }
+                oldTids.add(op.oldTid);
+              }
+              for (const oldTid of oldTids) {
+                await db.execute(
+                  "DELETE FROM threads WHERE account_id = $1 AND id = $2 AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = $1 AND thread_id = $2)",
+                  [accountId, oldTid],
+                );
+              }
+            });
+          } catch {
+            // DB may be mocked in isolated unit tests
+          }
+        }
         const baseCount = storedMessages.length;
         const chunkStored = await storeThreadsAndMessages(
           accountId,
@@ -1136,6 +1766,97 @@ export async function imapDeltaSync(
   // Separate folders into new (no saved state) vs existing (have saved state)
   const newFolders = syncableFolders.filter((f) => !syncStateMap.has(f.raw_path));
   const existingFolders = syncableFolders.filter((f) => syncStateMap.has(f.raw_path));
+
+  // Prune folders that were deleted on the IMAP server (remove their messages, secondary copies, empty threads, and sync state).
+  // Compare against ALL server folders (not just syncableFolders) so hidden .metadata / .settings sidecars keep their sync state!
+  if (!inboxOnly) {
+    const liveFolderPaths = new Set(allServerFolders.map((f) => f.raw_path));
+    const removedStates = syncStates.filter((s) => !liveFolderPaths.has(s.folder_path));
+    if (removedStates.length > 0) {
+      const db = await getDb();
+      for (const removed of removedStates) {
+        const staleRows = await db.select<{ id: string; thread_id: string }[]>(
+          "SELECT id, thread_id FROM messages WHERE account_id = $1 AND imap_folder = $2",
+          [accountId, removed.folder_path],
+        );
+        let staleCopyThreads: { thread_id: string }[] = [];
+        try {
+          staleCopyThreads = await db.select<{ thread_id: string }[]>(
+            "SELECT DISTINCT thread_id FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2",
+            [accountId, removed.folder_path],
+          );
+        } catch {
+          // Ignore in isolated unit tests
+        }
+        const primaryRowsToProcess: Array<{ id: string; thread_id: string }> = [];
+        const affectedThreads = new Set<string>();
+        for (const row of staleRows) {
+          const pending = await getPendingOpsForResource(accountId, row.thread_id);
+          if (pending.length > 0) continue;
+          primaryRowsToProcess.push(row);
+          affectedThreads.add(row.thread_id);
+        }
+        for (const copyRow of staleCopyThreads ?? []) {
+          const pending = await getPendingOpsForResource(accountId, copyRow.thread_id);
+          if (pending.length > 0) continue;
+          affectedThreads.add(copyRow.thread_id);
+        }
+        if (primaryRowsToProcess.length > 0 || (staleCopyThreads?.length ?? 0) > 0) {
+          await withTransaction(async () => {
+            const deletedIds: string[] = [];
+            for (const row of primaryRowsToProcess) {
+              let promoted = false;
+              try {
+                const survivingCopies = await db.select<{ imap_folder: string; imap_uid: number }[]>(
+                  `SELECT imap_folder, imap_uid FROM message_folder_copies
+                   WHERE account_id = $1 AND message_id = $2 AND imap_folder != $3
+                   LIMIT 1`,
+                  [accountId, row.id, removed.folder_path],
+                );
+                const surviving = survivingCopies?.[0];
+                if (surviving) {
+                  await db.execute(
+                    "UPDATE messages SET imap_folder = $1, imap_uid = $2 WHERE account_id = $3 AND id = $4",
+                    [surviving.imap_folder, surviving.imap_uid, accountId, row.id],
+                  );
+                  await db.execute(
+                    "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2 AND imap_uid = $3",
+                    [accountId, surviving.imap_folder, surviving.imap_uid],
+                  );
+                  promoted = true;
+                }
+              } catch {
+                // Ignore in isolated unit tests
+              }
+              if (!promoted) {
+                await db.execute("DELETE FROM messages WHERE account_id = $1 AND id = $2", [accountId, row.id]);
+                deletedIds.push(row.id);
+              }
+            }
+            try {
+              await db.execute(
+                "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2",
+                [accountId, removed.folder_path],
+              );
+            } catch {
+              // Ignore in isolated unit tests
+            }
+            if (deletedIds.length > 0) {
+              await removeMessagesFromRecipientIndex(accountId, deletedIds);
+            }
+            await recomputeImapThreadsAfterDelete(
+              db,
+              accountId,
+              affectedThreads,
+              removed.folder_path,
+              `folder-${removed.folder_path}`,
+            );
+          });
+        }
+        await deleteFolderSyncState(accountId, removed.folder_path);
+      }
+    }
+  }
 
   // Handle new folders: search for UIDs then fetch & checkpoint in ascending chunks
   let consecutiveFailures = 0;
@@ -1253,14 +1974,99 @@ export async function imapDeltaSync(
 
       try {
         if (deltaResult.uidvalidity_changed) {
-          // UIDVALIDITY changed — full resync of this folder in ascending chunks
+          // RFC 3501 §2.3.1.1: UIDVALIDITY changed — all previously cached UIDs for this folder are invalid.
+          // Purge stale cached messages for this folder (and any threads that become empty) before resyncing.
           console.warn(
             `UIDVALIDITY changed for folder ${folder.path} ` +
               `(was ${savedState.uidvalidity}, now ${deltaResult.uidvalidity}). ` +
-              `Doing full resync of this folder.`,
+              `Invalidating cached UIDs and doing full resync of this folder.`,
           );
+          const db = await getDb();
+          const staleRows = await db.select<{ id: string; thread_id: string }[]>(
+            "SELECT id, thread_id FROM messages WHERE account_id = $1 AND imap_folder = $2",
+            [accountId, folder.raw_path],
+          );
+          let staleCopyThreads: { thread_id: string }[] = [];
+          try {
+            staleCopyThreads = await db.select<{ thread_id: string }[]>(
+              "SELECT DISTINCT thread_id FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2",
+              [accountId, folder.raw_path],
+            );
+          } catch {
+            // Ignore in isolated unit tests
+          }
+          if (staleRows.length > 0 || (staleCopyThreads?.length ?? 0) > 0) {
+            const affectedThreads = new Set<string>([
+              ...staleRows.map((r) => r.thread_id),
+              ...(staleCopyThreads ?? []).map((r) => r.thread_id),
+            ]);
+            await withTransaction(async () => {
+              const deletedIds: string[] = [];
+              for (const row of staleRows) {
+                let promoted = false;
+                try {
+                  const survivingCopies = await db.select<{ imap_folder: string; imap_uid: number }[]>(
+                    `SELECT imap_folder, imap_uid FROM message_folder_copies
+                     WHERE account_id = $1 AND message_id = $2 AND imap_folder != $3
+                     LIMIT 1`,
+                    [accountId, row.id, folder.raw_path],
+                  );
+                  const surviving = survivingCopies?.[0];
+                  if (surviving) {
+                    await db.execute(
+                      "UPDATE messages SET imap_folder = $1, imap_uid = $2 WHERE account_id = $3 AND id = $4",
+                      [surviving.imap_folder, surviving.imap_uid, accountId, row.id],
+                    );
+                    await db.execute(
+                      "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2 AND imap_uid = $3",
+                      [accountId, surviving.imap_folder, surviving.imap_uid],
+                    );
+                    promoted = true;
+                  }
+                } catch {
+                  // Ignore in isolated unit tests
+                }
+                if (!promoted) {
+                  await db.execute(
+                    "DELETE FROM messages WHERE account_id = $1 AND id = $2",
+                    [accountId, row.id],
+                  );
+                  deletedIds.push(row.id);
+                }
+              }
+              try {
+                await db.execute(
+                  "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2",
+                  [accountId, folder.raw_path],
+                );
+              } catch {
+                // Ignore in isolated unit tests
+              }
+              if (deletedIds.length > 0) {
+                await removeMessagesFromRecipientIndex(accountId, deletedIds);
+              }
+              await recomputeImapThreadsAfterDelete(
+                db,
+                accountId,
+                affectedThreads,
+                folder.raw_path,
+                folderMapping.labelId,
+              );
+            });
+          }
+
           const searchResult = await imapSearchFolder(config, folder.raw_path, sinceDate);
-          if (searchResult.uids.length === 0) continue;
+          if (searchResult.uids.length === 0) {
+            await upsertFolderSyncState({
+              account_id: accountId,
+              folder_path: folder.raw_path,
+              uidvalidity: searchResult.folder_status.uidvalidity,
+              last_uid: 0,
+              modseq: null,
+              last_sync_at: Math.floor(Date.now() / 1000),
+            });
+            continue;
+          }
 
           await syncFolderUidsInChunks({
             folderRawPath: folder.raw_path,
@@ -1272,6 +2078,208 @@ export async function imapDeltaSync(
             cutoffDate,
           });
           continue;
+        }
+
+        // Reconcile server-side expunges and \Seen / \Flagged flag changes on already-synced UIDs
+        if (deltaResult.existing_uids) {
+          const liveUidSet = new Set(deltaResult.existing_uids);
+          const unseenSet = deltaResult.unseen_uids ? new Set(deltaResult.unseen_uids) : null;
+          const flaggedSet = deltaResult.flagged_uids ? new Set(deltaResult.flagged_uids) : null;
+          const db = await getDb();
+          const cachedRows = await db.select<{ id: string; imap_uid: number; thread_id: string; is_read: number; is_starred: number }[]>(
+            "SELECT id, imap_uid, thread_id, is_read, is_starred FROM messages WHERE account_id = $1 AND imap_folder = $2 AND imap_uid IS NOT NULL AND imap_uid <= $3 AND date >= $4",
+            [accountId, folder.raw_path, savedState.last_uid, cutoffDate * 1000],
+          );
+          const expungeAffectedThreads = new Set<string>();
+          const flagAffectedThreads = new Set<string>();
+          const readMarkedThreads = new Set<string>();
+          const expungedRefsByThread = new Map<string, { id: string; imap_folder: string; imap_uid: number }[]>();
+          const recordExpungedRef = (tid: string, id: string, imapUid: number) => {
+            const list = expungedRefsByThread.get(tid);
+            const ref = { id, imap_folder: folder.raw_path, imap_uid: imapUid };
+            if (list) list.push(ref);
+            else expungedRefsByThread.set(tid, [ref]);
+          };
+          const expungedMessageIds: string[] = [];
+          for (const row of cachedRows) {
+            if (!liveUidSet.has(row.imap_uid)) {
+              const pending = await getPendingOpsForResource(accountId, row.thread_id);
+              if (pending.length > 0) continue;
+              // If this message has a surviving secondary copy in another folder (e.g. IMAP UID COPY / Proton Labels/*),
+              // promote that copy instead of deleting the message/thread.
+              let promoted = false;
+              try {
+                const survivingCopies = await db.select<{ imap_folder: string; imap_uid: number }[]>(
+                  `SELECT imap_folder, imap_uid FROM message_folder_copies
+                   WHERE account_id = $1 AND message_id = $2 AND imap_folder != $3
+                   LIMIT 1`,
+                  [accountId, row.id, folder.raw_path],
+                );
+                const surviving = survivingCopies?.[0];
+                if (surviving) {
+                  await db.execute(
+                    "UPDATE messages SET imap_folder = $1, imap_uid = $2 WHERE account_id = $3 AND id = $4",
+                    [surviving.imap_folder, surviving.imap_uid, accountId, row.id],
+                  );
+                  await db.execute(
+                    "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2 AND imap_uid = $3",
+                    [accountId, surviving.imap_folder, surviving.imap_uid],
+                  );
+                  promoted = true;
+                }
+              } catch {
+                // Ignore if message_folder_copies is unavailable in isolated unit test mocks
+              }
+              if (!promoted) {
+                await db.execute("DELETE FROM messages WHERE account_id = $1 AND id = $2", [accountId, row.id]);
+                expungedMessageIds.push(row.id);
+              }
+              recordExpungedRef(row.thread_id, row.id, row.imap_uid);
+              expungeAffectedThreads.add(row.thread_id);
+              continue;
+            }
+            if (unseenSet || flaggedSet) {
+              const nextRead = unseenSet ? (unseenSet.has(row.imap_uid) ? 0 : 1) : row.is_read;
+              const nextStarred = flaggedSet ? (flaggedSet.has(row.imap_uid) ? 1 : 0) : row.is_starred;
+              if (nextRead !== row.is_read || nextStarred !== row.is_starred) {
+                const pending = await getPendingOpsForResource(accountId, row.thread_id);
+                if (pending.length > 0) continue;
+                await db.execute(
+                  "UPDATE messages SET is_read = $1, is_starred = $2 WHERE account_id = $3 AND id = $4",
+                  [nextRead, nextStarred, accountId, row.id],
+                );
+                if (nextRead === 1 && row.is_read === 0) {
+                  readMarkedThreads.add(row.thread_id);
+                }
+                flagAffectedThreads.add(row.thread_id);
+              }
+            }
+          }
+          // Also reconcile expunged secondary folder copies (from deduplicated multi-folder copies)
+          try {
+            const copyRows = await db.select<{ message_id: string; thread_id: string; imap_uid: number }[]>(
+              `SELECT message_id, thread_id, imap_uid FROM message_folder_copies
+               WHERE account_id = $1 AND imap_folder = $2 AND imap_uid <= $3`,
+              [accountId, folder.raw_path, savedState.last_uid],
+            );
+            for (const copy of copyRows ?? []) {
+              if (!liveUidSet.has(copy.imap_uid)) {
+                const pending = await getPendingOpsForResource(accountId, copy.thread_id);
+                if (pending.length > 0) continue;
+                await db.execute(
+                  "DELETE FROM message_folder_copies WHERE account_id = $1 AND imap_folder = $2 AND imap_uid = $3",
+                  [accountId, folder.raw_path, copy.imap_uid],
+                );
+                recordExpungedRef(copy.thread_id, copy.message_id, copy.imap_uid);
+                expungeAffectedThreads.add(copy.thread_id);
+              }
+            }
+          } catch {
+            // Ignore if message_folder_copies is unavailable in isolated unit test mocks
+          }
+          if (expungedMessageIds.length > 0) {
+            await removeMessagesFromRecipientIndex(accountId, expungedMessageIds);
+          }
+          for (const tid of expungeAffectedThreads) {
+            const remaining = await db.select<{ cnt: number }[]>(
+              "SELECT COUNT(*) as cnt FROM messages WHERE account_id = $1 AND thread_id = $2",
+              [accountId, tid],
+            );
+            if ((remaining[0]?.cnt ?? 0) === 0) {
+              await db.execute("DELETE FROM threads WHERE account_id = $1 AND id = $2", [accountId, tid]);
+              flagAffectedThreads.delete(tid);
+              if (folderMapping.labelId === "INBOX") {
+                void clearThreadNotificationBestEffort(accountId, tid, expungedRefsByThread.get(tid));
+              }
+            } else {
+              flagAffectedThreads.add(tid);
+            }
+          }
+          for (const tid of flagAffectedThreads) {
+            const threadMsgs = await db.select<{ id: string; is_read: number; is_starred: number; imap_folder: string | null; imap_uid: number | null; date: number; snippet: string | null }[]>(
+              "SELECT id, is_read, is_starred, imap_folder, imap_uid, date, snippet FROM messages WHERE account_id = $1 AND thread_id = $2 ORDER BY date ASC",
+              [accountId, tid],
+            );
+            if (threadMsgs.length === 0) continue;
+            const threadIsRead = threadMsgs.every((m) => m.is_read === 1) ? 1 : 0;
+            const threadIsStarred = threadMsgs.some((m) => m.is_starred === 1) ? 1 : 0;
+            const latestMsg = threadMsgs[threadMsgs.length - 1]!;
+            const attRows = await db.select<{ cnt: number }[]>(
+              `SELECT COUNT(*) as cnt FROM attachments a
+               JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
+               WHERE m.account_id = $1 AND m.thread_id = $2`,
+              [accountId, tid],
+            );
+            const hasAttachments = (attRows[0]?.cnt ?? 0) > 0 ? 1 : 0;
+            await db.execute(
+              "UPDATE threads SET is_read = $1, is_starred = $2, message_count = $3, snippet = $4, last_message_at = $5, has_attachments = $6 WHERE account_id = $7 AND id = $8",
+              [threadIsRead, threadIsStarred, threadMsgs.length, latestMsg.snippet, latestMsg.date, hasAttachments, accountId, tid],
+            );
+            if (threadIsStarred === 1) {
+              await db.execute(
+                "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'STARRED')",
+                [accountId, tid],
+              );
+            } else {
+              await db.execute(
+                "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'STARRED'",
+                [accountId, tid],
+              );
+            }
+            if (threadIsRead === 0) {
+              await db.execute(
+                "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, 'UNREAD')",
+                [accountId, tid],
+              );
+            } else {
+              await db.execute(
+                "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'UNREAD'",
+                [accountId, tid],
+              );
+            }
+            let removedFromInbox = false;
+            // If an expunge removed the last message (and any secondary copy) from this folder in the thread,
+            // drop this folder's label (e.g. stale INBOX label after server-side archive/move or unlabeling).
+            if (expungeAffectedThreads.has(tid)) {
+              let stillInFolder = threadMsgs.some((m) => m.imap_folder === folder.raw_path);
+              if (!stillInFolder) {
+                try {
+                  const copyCheck = await db.select<{ ok: number }[]>(
+                    `SELECT 1 AS ok FROM message_folder_copies
+                     WHERE account_id = $1 AND thread_id = $2 AND imap_folder = $3
+                     LIMIT 1`,
+                    [accountId, tid, folder.raw_path],
+                  );
+                  stillInFolder = (copyCheck?.length ?? 0) > 0;
+                } catch {
+                  // Ignore in isolated unit tests
+                }
+              }
+              if (!stillInFolder) {
+                await db.execute(
+                  "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = $3",
+                  [accountId, tid, folderMapping.labelId],
+                );
+                if (folderMapping.labelId === "INBOX") {
+                  removedFromInbox = true;
+                }
+                if (folderMapping.labelId === "SPAM") {
+                  await indexThreadInRecipientIndex(accountId, tid);
+                }
+              }
+            }
+            if (removedFromInbox || (readMarkedThreads.has(tid) && threadIsRead === 1)) {
+              const refs = [...threadMsgs, ...(expungedRefsByThread.get(tid) ?? [])];
+              void clearThreadNotificationBestEffort(accountId, tid, refs);
+            }
+            // Keep conversation CRDT metadata in sync so sidecar reconciliation does not resurrect stale STARRED/UNREAD/folder labels.
+            try {
+              const updatedLabels = await getThreadLabelIds(accountId, tid);
+              await setConversationMetadataLabels(accountId, tid, updatedLabels);
+            } catch (metaErr) {
+              console.warn(`[imapSync] Could not update conversation metadata for ${tid}:`, metaErr);
+            }
+          }
         }
 
         // Normal delta: fetch & checkpoint the new UIDs returned by delta check

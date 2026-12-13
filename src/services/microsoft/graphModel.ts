@@ -16,6 +16,7 @@ export interface GraphAttachmentDto {
   contentType?: string | null;
   size: number;
   isInline: boolean;
+  contentId?: string | null;
 }
 
 export interface GraphMessageDto {
@@ -100,10 +101,21 @@ const MOVE_DESTINATIONS: Record<string, string> = {
   archive: "archive",
 };
 
+function formatDisplayName(name: string): string {
+  if (name.length >= 2 && name.startsWith('"') && name.endsWith('"')) return name;
+  if (/["\\,;<>():@[\].]/.test(name)) {
+    return `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+  return name;
+}
+
 export function formatGraphAddress(party: GraphParty | null | undefined): string | null {
   const address = party?.address?.trim();
   const name = party?.name?.trim();
-  if (address && name) return `${name} <${address}>`;
+  if (address && name) {
+    if (name.toLowerCase() === address.toLowerCase()) return address;
+    return `${formatDisplayName(name)} <${address}>`;
+  }
   return address || name || null;
 }
 
@@ -176,7 +188,7 @@ export function graphMessageToStored(message: GraphMessageDto): GraphStoredMessa
     mimeType: attachment.contentType || "application/octet-stream",
     size: attachment.size ?? 0,
     gmailAttachmentId: attachment.id,
-    contentId: null,
+    contentId: attachment.contentId ?? null,
     isInline: attachment.isInline,
   }));
   const date = graphDateToUnixMs(message.receivedDateTime ?? message.sentDateTime);

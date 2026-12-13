@@ -131,4 +131,15 @@ describe("buildSearchQuery", () => {
     expect(sql).not.toContain("DROP TABLE");
     expect(params).toContain("'; DROP TABLE messages; --");
   });
+
+  it("excludes TRASH, SPAM, and SNOOZED threads by default", () => {
+    const { sql } = buildSearchQuery({ freeText: "", isUnread: true }, "acc-1");
+    expect(sql).toContain("excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED')");
+  });
+
+  it("allows searching TRASH when explicitly requested via label:trash", () => {
+    const { sql } = buildSearchQuery({ freeText: "", label: "trash" }, "acc-1");
+    expect(sql).not.toContain("'TRASH'");
+    expect(sql).toContain("'SPAM'");
+  });
 });

@@ -1,9 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act, fireEvent } from "@testing-library/react";
 import { createRef } from "react";
 import { MessageItem } from "./MessageItem";
 import type { DbMessage } from "@/services/db/messages";
 import { useAccountStore } from "@/stores/accountStore";
+import { useToastStore } from "@/stores/toastStore";
+import { LONG_PRESS_DURATION_MS } from "@/hooks/useLongPressCopy";
 
 const { detectInvite, turnOffEmailReminders, getAttachmentsForMessage } = vi.hoisted(() => ({
   detectInvite: vi.fn(() => null as unknown),
@@ -218,5 +220,147 @@ describe("MessageItem", () => {
       <MessageItem ref={ref} message={makeMessage()} isLast={true} blockImages={false} />,
     );
     expect(ref.current).toBeInstanceOf(HTMLDivElement);
+  });
+
+  describe("mobile tap-and-hold copy email address", () => {
+    let writeTextMock: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: writeTextMock },
+        configurable: true,
+      });
+      useToastStore.getState().dismissToast();
+    });
+
+    afterEach(() => {
+      useToastStore.getState().dismissToast();
+      vi.useRealTimers();
+    });
+
+    async function longPress(el: Element) {
+      fireEvent.touchStart(el, { touches: [{ clientX: 50, clientY: 50 }] });
+      await act(async () => {
+        vi.advanceTimersByTime(LONG_PRESS_DURATION_MS);
+        await Promise.resolve();
+      });
+    }
+
+    it("copies email address and shows toast on tap-and-hold for from, to, cc, and bcc", async () => {
+      const message = makeMessage({
+        from_name: "William Baxter",
+        from_address: "web@superscript.com",
+        to_addresses: "Code Talk <codetalk@superscript.com>, Second <second@example.com>",
+        cc_addresses: "Carol <carol@example.com>",
+        bcc_addresses: "secret@example.com",
+      });
+      const { container } = render(
+        <MessageItem message={message} isLast={true} blockImages={false} />,
+      );
+
+      // From address
+      const fromEl = container.querySelector('[data-copy-email="web@superscript.com"]')!;
+      expect(fromEl).toBeInTheDocument();
+      await longPress(fromEl);
+      expect(writeTextMock).toHaveBeenLastCalledWith("web@superscript.com");
+      expect(useToastStore.getState().currentToast?.message).toBe("copied web@superscript.com");
+      fireEvent.touchEnd(fromEl);
+
+      // To address (individual pill extracted from Name <email>)
+      const toEl = screen.getByText("Code Talk <codetalk@superscript.com>");
+      await longPress(toEl);
+      expect(writeTextMock).toHaveBeenLastCalledWith("codetalk@superscript.com");
+      expect(useToastStore.getState().currentToast?.message).toBe("copied codetalk@superscript.com");
+      fireEvent.touchEnd(toEl);
+
+      // Second To address
+      const toSecondEl = screen.getByText("Second <second@example.com>");
+      await longPress(toSecondEl);
+      expect(writeTextMock).toHaveBeenLastCalledWith("second@example.com");
+      expect(useToastStore.getState().currentToast?.message).toBe("copied second@example.com");
+      fireEvent.touchEnd(toSecondEl);
+
+      // Cc address
+      const ccEl = screen.getByText("Carol <carol@example.com>");
+      await longPress(ccEl);
+      expect(writeTextMock).toHaveBeenLastCalledWith("carol@example.com");
+      expect(useToastStore.getState().currentToast?.message).toBe("copied carol@example.com");
+      fireEvent.touchEnd(ccEl);
+
+      // Bcc address
+      const bccEl = screen.getByText("secret@example.com");
+      await longPress(bccEl);
+      expect(writeTextMock).toHaveBeenLastCalledWith("secret@example.com");
+      expect(useToastStore.getState().currentToast?.message).toBe("copied secret@example.com");
+      fireEvent.touchEnd(bccEl);
+    });
+
+    it("suppresses message context menu and avoids collapsing the message after tap-and-hold", async () => {
+      const onContextMenu = vi.fn();
+      const message = makeMessage({
+        to_addresses: "Code Talk <codetalk@superscript.com>",
+      });
+      render(
+        <MessageItem message={message} isLast={true} blockImages={false} onContextMenu={onContextMenu} />,
+      );
+
+      const toEl = screen.getByText("Code Talk <codetalk@superscript.com>");
+      await longPress(toEl);
+
+      // Android WebView fires contextmenu during long-press; it must not open the message menu
+      fireEvent.contextMenu(toEl);
+      expect(onContextMenu).not.toHaveBeenCalled();
+
+      // Releasing finger and synthetic click must not collapse the expanded message
+      fireEvent.touchEnd(toEl);
+      fireEvent.click(toEl);
+      expect(screen.getByTestId("email-renderer")).toBeInTheDocument();
+    });
+
+    it("cancels long-press on short tap or scroll movement", async () => {
+      const message = makeMessage({
+        to_addresses: "alice@example.com",
+      });
+      render(<MessageItem message={message} isLast={true} blockImages={false} />);
+      const toEl = screen.getByText("alice@example.com");
+
+      // Scroll movement > 10px cancels copy
+      fireEvent.touchStart(toEl, { touches: [{ clientX: 50, clientY: 50 }] });
+      fireEvent.touchMove(toEl, { touches: [{ clientX: 50, clientY: 75 }] });
+      await act(async () => {
+        vi.advanceTimersByTime(LONG_PRESS_DURATION_MS);
+        await Promise.resolve();
+      });
+      expect(writeTextMock).not.toHaveBeenCalled();
+      expect(useToastStore.getState().currentToast).toBeNull();
+      fireEvent.touchEnd(toEl);
+
+      // Short tap does not copy and still collapses the message
+      fireEvent.touchStart(toEl, { touches: [{ clientX: 50, clientY: 50 }] });
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+        await Promise.resolve();
+      });
+      fireEvent.touchEnd(toEl);
+      fireEvent.click(toEl);
+      expect(writeTextMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("email-renderer")).toBeNull();
+    });
+
+    it("preserves desktop right-click context menu on email addresses", () => {
+      const onContextMenu = vi.fn();
+      const message = makeMessage({
+        to_addresses: "alice@example.com",
+      });
+      render(
+        <MessageItem message={message} isLast={true} blockImages={false} onContextMenu={onContextMenu} />,
+      );
+
+      const toEl = screen.getByText("alice@example.com");
+      fireEvent.contextMenu(toEl);
+      expect(onContextMenu).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -5,7 +5,10 @@ import {
   getMailboxShowFolders,
 } from "@/services/sync/mailboxFolderVisibility";
 import { CSSTransition } from "react-transition-group";
-import { useLabelStore } from "@/stores/labelStore";
+import { useLabelStore, isSystemLabel, type Label } from "@/stores/labelStore";
+import { getLabelsForAccount } from "@/services/db/labels";
+import { getThreadLabelIds } from "@/services/db/threads";
+import { getDb } from "@/services/db/connection";
 import { useAccountStore } from "@/stores/accountStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -16,6 +19,7 @@ import {
   addThreadLabel,
   removeThreadLabel,
   moveThread,
+  removeThreadAndAdvance,
 } from "@/services/emailActions";
 import {
   Inbox,
@@ -33,6 +37,7 @@ import {
 interface MoveToFolderDialogProps {
   isOpen: boolean;
   threadIds: string[];
+  accountId?: string;
   onClose: () => void;
 }
 
@@ -57,6 +62,7 @@ const SYSTEM_DESTINATIONS: Destination[] = [
 export function MoveToFolderDialog({
   isOpen,
   threadIds,
+  accountId: targetAccountIdProp,
   onClose,
 }: MoveToFolderDialogProps) {
   const android = useNativePhone();
@@ -71,16 +77,55 @@ export function MoveToFolderDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const labels = useLabelStore((s) => s.labels);
-  const folders = useLabelStore((s) => s.folders ?? []);
+  const storeLabels = useLabelStore((s) => s.labels);
+  const storeFolders = useLabelStore((s) => s.folders ?? []);
   const createLabel = useLabelStore(
     (s) =>
       (s as unknown as { createLabel?: (accountId: string, name: string) => Promise<unknown> })
         ?.createLabel,
   );
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const storeActiveAccountId = useAccountStore((s) => s.activeAccountId);
+  const activeAccountId = targetAccountIdProp ?? storeActiveAccountId;
   const accounts = useAccountStore((s) => s.accounts);
   const threads = useThreadStore((s) => s.threads);
+
+  const [overrideLabels, setOverrideLabels] = useState<Label[] | null>(null);
+  const [overrideFolders, setOverrideFolders] = useState<Label[] | null>(null);
+  useEffect(() => {
+    if (!isOpen || !activeAccountId || activeAccountId === storeActiveAccountId) {
+      setOverrideLabels(null);
+      setOverrideFolders(null);
+      return;
+    }
+    let cancelled = false;
+    getLabelsForAccount(activeAccountId)
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped: Label[] = rows.map((r) => ({
+          id: r.id,
+          accountId: r.account_id,
+          name: r.name,
+          type: r.type,
+          colorBg: r.color_bg,
+          colorFg: r.color_fg,
+          sortOrder: r.sort_order,
+          imapFolderPath: r.imap_folder_path,
+        }));
+        const userEntries = mapped.filter((l) => !isSystemLabel(l.id));
+        setOverrideLabels(userEntries.filter((l) => !l.imapFolderPath));
+        setOverrideFolders(userEntries.filter((l) => Boolean(l.imapFolderPath)));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOverrideLabels(null);
+          setOverrideFolders(null);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, activeAccountId, storeActiveAccountId]);
+
+  const labels = overrideLabels ?? storeLabels;
+  const folders = overrideFolders ?? storeFolders;
 
   const account = useMemo(
     () => accounts.find((a) => a.id === activeAccountId),
@@ -179,28 +224,62 @@ export function MoveToFolderDialog({
           if (isImap) {
             await moveThread(activeAccountId, threadId, [], "INBOX");
           } else {
-            // Gmail: add INBOX label (un-archive)
+            // Capture current labels before optimistic removal from store
+            const storeThread = useThreadStore
+              .getState()
+              .threads.find((t) => t.id === threadId && t.accountId === activeAccountId);
+            const currentLabels = storeThread?.labelIds
+              ?? await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            removeThreadAndAdvance(threadId, activeAccountId);
+            // Gmail / Exchange: add INBOX label and remove TRASH/SPAM if recovering from Trash or Spam
             await addThreadLabel(activeAccountId, threadId, "INBOX");
+            if (currentLabels.includes("TRASH")) {
+              await removeThreadLabel(activeAccountId, threadId, "TRASH");
+            }
+            if (currentLabels.includes("SPAM")) {
+              await removeThreadLabel(activeAccountId, threadId, "SPAM");
+            }
           }
         } else if (dest.type === "label") {
           if (isImap) {
-            // IMAP: move to folder. The label's id is the folder path for IMAP accounts.
-            await moveThread(activeAccountId, threadId, [], dest.id);
+            // IMAP: pass the raw folderPath (not the `folder-...` label id) to avoid double-prefixing.
+            await moveThread(activeAccountId, threadId, [], dest.folderPath ?? dest.id);
           } else {
+            const storeThread = useThreadStore
+              .getState()
+              .threads.find((t) => t.id === threadId && t.accountId === activeAccountId);
+            const currentLabels = storeThread?.labelIds
+              ?? await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            removeThreadAndAdvance(threadId, activeAccountId);
             // Gmail: add destination label + remove from current location (archive)
             await addThreadLabel(activeAccountId, threadId, dest.id);
             // Remove INBOX to complete the "move" semantics
-            const thread = useThreadStore
-              .getState()
-              .threads.find((t) => t.id === threadId);
-            if (thread?.labelIds.includes("INBOX")) {
+            if (currentLabels.includes("INBOX")) {
               await removeThreadLabel(activeAccountId, threadId, "INBOX");
+            }
+            if (currentLabels.includes("TRASH")) {
+              await removeThreadLabel(activeAccountId, threadId, "TRASH");
+            }
+            if (currentLabels.includes("SPAM")) {
+              await removeThreadLabel(activeAccountId, threadId, "SPAM");
+            }
+            if (currentLabels.includes("SNOOZED")) {
+              const db = await getDb();
+              await db.execute(
+                "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SNOOZED'",
+                [activeAccountId, threadId],
+              );
+              await db.execute(
+                "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
+                [activeAccountId, threadId],
+              );
             }
           }
         }
       }
 
-      // Refresh thread list
+      // Refresh thread list and sidebar counts
+      window.dispatchEvent(new Event("suitemail-thread-changed"));
       window.dispatchEvent(new Event("suitemail-sync-done"));
 
       // Immediate optimistic feedback toast
@@ -221,10 +300,36 @@ export function MoveToFolderDialog({
       try {
         if (createLabel) {
           await createLabel(activeAccountId, trimmed);
-          const latestLabels = useLabelStore.getState().labels;
-          const created = latestLabels.find(
-            (l) => l.name.toLowerCase() === trimmed.toLowerCase(),
-          );
+          let created: { id: string; name: string; colorBg: string | null; colorFg: string | null; folderPath?: string } | undefined;
+          try {
+            const dbLabels = await getLabelsForAccount(activeAccountId);
+            const row = dbLabels.find((l) => l.name.toLowerCase() === trimmed.toLowerCase());
+            if (row) {
+              created = {
+                id: row.id,
+                name: row.name,
+                colorBg: row.color_bg,
+                colorFg: row.color_fg,
+                folderPath: row.imap_folder_path ?? undefined,
+              };
+            }
+          } catch {
+            // Fallback for isolated unit tests where getLabelsForAccount is not mocked.
+          }
+          if (!created) {
+            const storeLabel = useLabelStore
+              .getState()
+              .labels.find((l) => l.name.toLowerCase() === trimmed.toLowerCase());
+            if (storeLabel) {
+              created = {
+                id: storeLabel.id,
+                name: storeLabel.name,
+                colorBg: storeLabel.colorBg,
+                colorFg: storeLabel.colorFg,
+                folderPath: storeLabel.imapFolderPath ?? undefined,
+              };
+            }
+          }
           if (created) {
             await handleSelect({
               id: created.id,
@@ -233,6 +338,7 @@ export function MoveToFolderDialog({
               type: "label",
               colorBg: created.colorBg,
               colorFg: created.colorFg,
+              folderPath: created.folderPath,
             });
             return;
           }

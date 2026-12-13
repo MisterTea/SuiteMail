@@ -99,6 +99,8 @@ export interface GmailCallLog {
 export interface FakeGmailServerOptions extends AuthOptions {
   email?: string;
   displayName?: string;
+  /** Optional multi-mailbox config: each entry gets its own isolated mailbox routed by token or userId. */
+  mailboxes?: Array<{ email: string; displayName?: string; token?: string }>;
 }
 
 const SYSTEM_LABELS: ReadonlyArray<GmailLabelRecord> = [
@@ -186,6 +188,7 @@ export class FakeGmailServer implements FakeHttpServerHandle {
   readonly sendAs = new Map<string, GmailSendAsRecord>();
   readonly filters = new Map<string, GmailFilterRecord>();
   readonly calls: GmailCallLog[] = [];
+  readonly leakedForeignTokens: Array<{ token: string; method: string; url: string }> = [];
 
   vacationSettings: Record<string, unknown> = { enableAutoReply: false };
   autoForwardingSettings: Record<string, unknown> = { enabled: false };
@@ -204,6 +207,8 @@ export class FakeGmailServer implements FakeHttpServerHandle {
   failSubrequestStatus = 503;
 
   private validTokens: Set<string> | null;
+  private childMailboxes = new Map<string, FakeGmailServer>();
+  private tokenToMailbox = new Map<string, FakeGmailServer>();
   private history: GmailHistoryEntry[] = [];
   private nextSeq = 1;
   private nextLabelSeq = 1;
@@ -228,6 +233,59 @@ export class FakeGmailServer implements FakeHttpServerHandle {
       treatAsAlias: false,
       verificationStatus: "accepted",
     });
+
+    if (options.mailboxes?.length) {
+      for (const mb of options.mailboxes) {
+        this.addMailbox(mb);
+      }
+    }
+  }
+
+  /** Register an additional isolated mailbox on this server (routed by Bearer token or /users/{email}). */
+  addMailbox(config: { email: string; displayName?: string; token?: string }): FakeGmailServer {
+    const key = config.email.toLowerCase();
+    if (key === this.email.toLowerCase()) {
+      if (config.token) {
+        this.tokenToMailbox.set(config.token, this);
+        if (this.validTokens) this.validTokens.add(config.token);
+      }
+      return this;
+    }
+    let child = this.childMailboxes.get(key);
+    if (!child) {
+      child = new FakeGmailServer({ email: config.email, displayName: config.displayName });
+      this.childMailboxes.set(key, child);
+    }
+    if (config.token) {
+      this.tokenToMailbox.set(config.token, child);
+      if (this.validTokens) this.validTokens.add(config.token);
+    }
+    return child;
+  }
+
+  getMailbox(email: string): FakeGmailServer {
+    const key = email.toLowerCase();
+    if (key === this.email.toLowerCase()) return this;
+    const child = this.childMailboxes.get(key);
+    if (!child) throw new Error(`FakeGmailServer: unknown mailbox ${email}`);
+    return child;
+  }
+
+  deliverTo(
+    email: string,
+    options: Omit<BuildMimeOptions, "from"> & {
+      from?: BuildMimeOptions["from"];
+      threadId?: string;
+      labelIds?: string[];
+    },
+  ): GmailMessageRecord {
+    return this.getMailbox(email).deliver(options);
+  }
+
+  /** Inject arbitrary raw RFC 5322 bytes directly into a mailbox (useful for malformed MIME testing). */
+  injectRawMessage(email: string, raw: Buffer, labelIds: string[] = ["INBOX", "UNREAD"]): GmailMessageRecord {
+    const target = this.getMailbox(email);
+    return target.storeRawMessage(raw, { labelIds, recordHistory: true });
   }
 
   get address(): FakeServerAddress | null {
@@ -247,7 +305,22 @@ export class FakeGmailServer implements FakeHttpServerHandle {
   /** Expire history older than `historyId` (triggers 404 on older startHistoryId). */
   expireHistoryBefore(historyId: number): void {
     this.minValidHistoryId = Math.max(this.minValidHistoryId, historyId);
+    this.historyId = Math.max(this.historyId, this.minValidHistoryId);
     this.history = this.history.filter((h) => h.id >= this.minValidHistoryId);
+  }
+
+  /** Programmatically create a user label in the mailbox. */
+  createLabel(name: string): GmailLabelRecord {
+    const id = `Label_${this.nextLabelSeq++}`;
+    const label: GmailLabelRecord = {
+      id,
+      name: name.trim(),
+      type: "user",
+      messageListVisibility: "show",
+      labelListVisibility: "labelShow",
+    };
+    this.labels.set(id, label);
+    return label;
   }
 
   /** Programmatically deliver a message into the mailbox (simulates incoming mail). */
@@ -1201,10 +1274,38 @@ export class FakeGmailServer implements FakeHttpServerHandle {
       return errorResponse(this.failResponseStatus, "The service is currently unavailable.", "backendError", "UNAVAILABLE");
     }
 
+    // Record any Bearer token that does not belong to any registered Gmail mailbox
+    const incomingAuth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
+    const incomingBearer = incomingAuth.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (
+      incomingBearer &&
+      ((this.validTokens && !this.validTokens.has(incomingBearer)) ||
+        (this.tokenToMailbox.size > 0 && !this.tokenToMailbox.has(incomingBearer)))
+    ) {
+      this.leakedForeignTokens.push({ token: incomingBearer, method, url });
+    }
+
     const authErr = this.checkAuth(headers);
     if (authErr) return authErr;
 
+    // Multi-mailbox routing by Bearer token or explicit /users/{email}
+    const authHeader = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
+    const bearer = authHeader.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (bearer) {
+      const byToken = this.tokenToMailbox.get(bearer);
+      if (byToken && byToken !== this) {
+        return byToken.handle(method, url, headers, body);
+      }
+    }
     const parsed = new URL(url, "https://gmail.googleapis.com");
+    const userMatch = parsed.pathname.match(/^\/gmail\/v1\/users\/([^/]+)/);
+    if (userMatch && userMatch[1] && userMatch[1] !== "me") {
+      const byUser = this.childMailboxes.get(decodeURIComponent(userMatch[1]).toLowerCase());
+      if (byUser && byUser !== this) {
+        return byUser.handle(method, url, headers, body);
+      }
+    }
+
     if (parsed.pathname === "/batch/gmail/v1" && method === "POST") {
       const ct = Object.entries(headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
       return this.handleBatch(ct, body);
