@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.28 (2026-12-13)
+
+* Embed Proton Bridge across all platforms and harden sync notifications.
+* Harden security, fix sync and provider bugs, and add fake test servers for IMAP/SMTP and provider APIs.
+* Exclude spam threads from the All Accounts unified view.
+* Build iOS with the Xcode 27 runner for the iOS 27 SDK.
+* Override `tar`, `cross-spawn`, `minimatch`, and `glob` dependencies to patched versions.
+
 ## 0.1.27 (2026-12-11)
 
 * Automate iOS TestFlight uploads in the GitHub release workflow and declare exempt encryption export compliance in `Info.plist`.
