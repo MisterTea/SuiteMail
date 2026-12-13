@@ -93,3 +93,7 @@ dist-android/
 
 # Local editor/backup files
 *.orig.ts
+
+# Local agent attachments and napi build staging dirs
+.codex-attachments/
+crates/.*.napi-stage-*/
