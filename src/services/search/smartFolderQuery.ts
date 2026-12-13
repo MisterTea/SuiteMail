@@ -73,7 +73,11 @@ export function getSmartFolderUnreadCount(
   const countSql = baseSql
     .replace(/SELECT DISTINCT[\s\S]*?(?=\bFROM\s)/i, "SELECT COUNT(DISTINCT m.id) as count ")
     .replace(/ORDER BY[\s\S]*?(?=LIMIT|$)/i, "")
-    .replace(/LIMIT \$\d+/i, "");
+    .replace(/LIMIT \$\d+/i, "")
+    .replace(
+      /\bWHERE\b/i,
+      "WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.account_id = m.account_id AND t.id = m.thread_id AND t.is_filtered = 0) AND ",
+    );
 
   // Remove the last param (which was the limit)
   const countParams = params.slice(0, -1);
@@ -112,6 +116,9 @@ export async function mapSmartFolderRows(rows: SmartFolderRow[]): Promise<Thread
         getThreadById(r.account_id, r.thread_id),
       ]);
       if (dbThread && dbThread.is_filtered === 0) {
+        return null;
+      }
+      if (labelIds.some((id) => id === "TRASH" || id === "SPAM" || id === "SNOOZED")) {
         return null;
       }
       return {

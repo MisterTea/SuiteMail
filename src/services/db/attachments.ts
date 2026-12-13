@@ -77,6 +77,11 @@ export async function getAttachmentsForAccount(
      FROM attachments a
      JOIN messages m ON a.message_id = m.id AND a.account_id = m.account_id
      WHERE a.account_id = $1 AND a.filename IS NOT NULL AND a.filename != ''
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels tl
+         WHERE tl.account_id = m.account_id AND tl.thread_id = m.thread_id
+           AND tl.label_id IN ('TRASH', 'SPAM')
+       )
      ORDER BY m.date DESC
      LIMIT $2 OFFSET $3`,
     [accountId, limit, offset],
@@ -105,6 +110,11 @@ export async function getAttachmentSenders(
      JOIN messages m ON a.message_id = m.id AND a.account_id = m.account_id
      WHERE a.account_id = $1 AND a.filename IS NOT NULL AND a.filename != ''
        AND m.from_address IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels tl
+         WHERE tl.account_id = m.account_id AND tl.thread_id = m.thread_id
+           AND tl.label_id IN ('TRASH', 'SPAM')
+       )
      GROUP BY m.from_address
      ORDER BY count DESC`,
     [accountId],

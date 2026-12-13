@@ -4,7 +4,7 @@ import { getDb } from "../db/connection";
 
 vi.mock("../db/connection", () => ({ getDb: vi.fn() }));
 const sendMessage = vi.fn();
-vi.mock("../gmail/tokenManager", () => ({ getGmailClient: vi.fn(async () => ({ sendMessage })) }));
+vi.mock("../email/providerFactory", () => ({ getEmailProvider: vi.fn(async () => ({ sendMessage })) }));
 vi.mock("../db/accounts", () => ({ getAccount: vi.fn(async (id: string) => (id === "acc" ? { id, email: "me@example.com" } : null)) }));
 const native = vi.hoisted(() => ({ available: false, run: vi.fn(async () => ({ sent: 0, failed: 0 })) }));
 vi.mock("./nativeScheduledSend", () => ({

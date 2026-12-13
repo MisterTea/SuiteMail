@@ -88,39 +88,116 @@ function extractInlineImages(html: string): { html: string; images: InlineImage[
 }
 
 /**
+ * Strip CR, LF, and NUL characters from any RFC 2822 header value to prevent
+ * header injection (e.g. forging a `Bcc:` header via an RFC 2047 decoded Subject).
+ */
+export function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n\0]+/g, " ").trim();
+}
+
+function sanitizeHeaderParam(value: string): string {
+  return sanitizeHeaderValue(value).replace(/["\\]/g, "_");
+}
+
+/**
+ * Normalize a single RFC 5322 Message-ID token to `<id@domain>` format.
+ * Returns null for internal DB/provider IDs that are not valid Message-IDs.
+ */
+export function normalizeMessageIdHeader(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = sanitizeHeaderValue(raw);
+  if (!cleaned) return null;
+  const angleMatch = cleaned.match(/<([^<>\s]+@[^<>\s]+)>/);
+  if (angleMatch) return `<${angleMatch[1]}>`;
+  if (cleaned.includes("@") && !/\s/.test(cleaned)) {
+    const bare = cleaned.replace(/^<+|>+$/g, "");
+    return bare.includes("@") ? `<${bare}>` : null;
+  }
+  return null;
+}
+
+/**
+ * Build RFC 5322 §3.6.4 `In-Reply-To` and `References` headers from a parent message's
+ * stored RFC headers, normalizing bare Message-IDs (e.g. from IMAP/Proton) to `<...>`.
+ */
+export function buildReplyThreadingHeaders(
+  parent:
+    | {
+        message_id_header?: string | null;
+        references_header?: string | null;
+        in_reply_to_header?: string | null;
+      }
+    | null
+    | undefined,
+): { inReplyTo?: string; references?: string } {
+  if (!parent) return {};
+  const parentMid = normalizeMessageIdHeader(parent.message_id_header);
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  const addToken = (tok: string | null) => {
+    if (!tok) return;
+    const key = tok.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push(tok);
+  };
+
+  const rawRefSource = parent.references_header || parent.in_reply_to_header || "";
+  if (rawRefSource) {
+    for (const part of sanitizeHeaderValue(rawRefSource).split(/\s+/)) {
+      addToken(normalizeMessageIdHeader(part));
+    }
+  }
+  addToken(parentMid);
+
+  return {
+    ...(parentMid ? { inReplyTo: parentMid } : {}),
+    ...(refs.length > 0 ? { references: refs.join(" ") } : {}),
+  };
+}
+
+/**
  * Generate a unique Message-ID for outgoing emails.
  */
 function generateMessageId(from: string): string {
+  const safeFrom = sanitizeHeaderValue(from);
   const timestamp = Date.now();
   const random = Math.random().toString(36).slice(2, 10);
-  const domain = from.includes("@") ? from.split("@")[1] : "suitemail.local";
+  const domain = safeFrom.includes("@") ? safeFrom.split("@")[1] : "suitemail.local";
   return `<${timestamp}.${random}@${domain}>`;
 }
 
 export function buildRawEmail(draft: EmailDraft): string {
-  const messageId = generateMessageId(draft.from);
+  const safeFrom = sanitizeHeaderValue(draft.from);
+  const safeTo = draft.to.map(sanitizeHeaderValue).filter(Boolean);
+  const safeCc = (draft.cc ?? []).map(sanitizeHeaderValue).filter(Boolean);
+  const safeBcc = (draft.bcc ?? []).map(sanitizeHeaderValue).filter(Boolean);
+  const safeSubject = sanitizeHeaderValue(draft.subject);
+  const messageId = generateMessageId(safeFrom);
   const lines: string[] = [
-    `From: ${draft.from}`,
-    `To: ${draft.to.join(", ")}`,
+    `From: ${safeFrom}`,
+    `To: ${safeTo.join(", ")}`,
   ];
 
-  if (draft.cc && draft.cc.length > 0) {
-    lines.push(`Cc: ${draft.cc.join(", ")}`);
+  if (safeCc.length > 0) {
+    lines.push(`Cc: ${safeCc.join(", ")}`);
   }
-  if (draft.bcc && draft.bcc.length > 0) {
-    lines.push(`Bcc: ${draft.bcc.join(", ")}`);
+  if (safeBcc.length > 0) {
+    lines.push(`Bcc: ${safeBcc.join(", ")}`);
   }
 
   lines.push(`Date: ${new Date().toUTCString()}`);
   lines.push(`Message-ID: ${messageId}`);
-  lines.push(`Subject: ${draft.subject}`);
+  lines.push(`Subject: ${safeSubject}`);
   lines.push(`MIME-Version: 1.0`);
 
   if (draft.inReplyTo) {
-    lines.push(`In-Reply-To: ${draft.inReplyTo}`);
+    const safeInReplyTo = sanitizeHeaderValue(draft.inReplyTo);
+    if (safeInReplyTo) lines.push(`In-Reply-To: ${safeInReplyTo}`);
   }
   if (draft.references) {
-    lines.push(`References: ${draft.references}`);
+    const safeReferences = sanitizeHeaderValue(draft.references);
+    if (safeReferences) lines.push(`References: ${safeReferences}`);
   }
 
   const { html: processedHtml, images: inlineImages } = extractInlineImages(draft.htmlBody);
@@ -152,9 +229,9 @@ export function buildRawEmail(draft: EmailDraft): string {
       // Inline image parts
       for (const img of inlineImages) {
         lines.push(`--${relatedBoundary}`);
-        lines.push(`Content-Type: ${img.mimeType}`);
+        lines.push(`Content-Type: ${sanitizeHeaderValue(img.mimeType)}`);
         lines.push("Content-Transfer-Encoding: base64");
-        lines.push(`Content-ID: <${img.cid}>`);
+        lines.push(`Content-ID: <${sanitizeHeaderValue(img.cid)}>`);
         lines.push("Content-Disposition: inline");
         lines.push("");
         for (let i = 0; i < img.base64.length; i += 76) {
@@ -174,10 +251,12 @@ export function buildRawEmail(draft: EmailDraft): string {
       lines.push("");
       // Attachment parts
       for (const att of draft.attachments!) {
+        const safeMime = sanitizeHeaderValue(att.mimeType);
+        const safeFilename = sanitizeHeaderParam(att.filename);
         lines.push(`--${mixedBoundary}`);
-        lines.push(`Content-Type: ${att.mimeType}; name="${att.filename}"`);
+        lines.push(`Content-Type: ${safeMime}; name="${safeFilename}"`);
         lines.push("Content-Transfer-Encoding: base64");
-        lines.push(`Content-Disposition: attachment; filename="${att.filename}"`);
+        lines.push(`Content-Disposition: attachment; filename="${safeFilename}"`);
         lines.push("");
         const raw = att.content;
         for (let i = 0; i < raw.length; i += 76) {

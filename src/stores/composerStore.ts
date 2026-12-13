@@ -12,6 +12,13 @@ export interface ComposerAttachment {
   mimeType: string;
   size: number;
   content: string; // base64
+  sourceAttachment?: {
+    message_id: string;
+    account_id: string;
+    gmail_attachment_id: string | null;
+    imap_part_id?: string | null;
+    local_path: string | null;
+  };
 }
 
 export interface ScheduledToastInfo {
@@ -22,11 +29,16 @@ export interface ScheduledToastInfo {
   subject: string;
   recurrenceRule?: string | null;
   savedDraft?: {
+    accountId?: string | null;
+    fromEmail?: string | null;
+    mode?: ComposerMode;
     to: string[];
     cc: string[];
     bcc: string[];
     subject: string;
     bodyHtml: string;
+    quotedHtml?: string | null;
+    attachments?: ComposerAttachment[];
     threadId: string | null;
     inReplyToMessageId: string | null;
     contractActive?: boolean;

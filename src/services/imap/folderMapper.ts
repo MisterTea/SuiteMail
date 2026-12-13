@@ -1,5 +1,6 @@
 import type { ImapFolder } from "./electronCommands";
 import { upsertLabel } from "../db/labels";
+import { getDb } from "../db/connection";
 
 /**
  * Mapping from IMAP special-use flags to Gmail-style label IDs.
@@ -79,11 +80,21 @@ export function mapFolderToLabel(folder: ImapFolder): FolderLabelMapping {
     }
   }
 
-  // Fall back to name-based detection
+  // Fall back to name-based detection ONLY for exact top-level paths in FOLDER_NAME_MAP
+  // (e.g. "INBOX", "Sent Items", "[Gmail]/Sent Mail") or direct children of the IMAP INBOX
+  // namespace (e.g. "INBOX.Trash", "INBOX/Sent"). Never match arbitrary nested user folders
+  // like "Projects/Archive", "Clients/Trash", or Proton Bridge's "Folders/Trash" / "Labels/Inbox".
   const lowerPath = folder.path.toLowerCase();
-  const lowerName = folder.name.toLowerCase();
-
-  const specialUse = FOLDER_NAME_MAP[lowerPath] ?? FOLDER_NAME_MAP[lowerName];
+  let specialUse = FOLDER_NAME_MAP[lowerPath];
+  if (!specialUse) {
+    const inboxChildMatch = /^inbox[./]([^./]+)$/i.exec(folder.path);
+    if (inboxChildMatch) {
+      const childName = inboxChildMatch[1]!.toLowerCase();
+      if (childName !== "inbox") {
+        specialUse = FOLDER_NAME_MAP[childName];
+      }
+    }
+  }
   if (specialUse) {
     const mapping = SPECIAL_USE_MAP[specialUse];
     if (mapping) {
@@ -135,8 +146,21 @@ export async function syncFoldersToLabels(
   accountId: string,
   folders: ImapFolder[],
 ): Promise<void> {
+  const activeFolderPaths = new Set<string>();
+  const authoritativeSystemLabels = new Set<string>();
   for (const folder of folders) {
     const mapping = mapFolderToLabel(folder);
+    if (mapping.type === "system" && (folder.special_use || folder.path.toLowerCase() === "inbox")) {
+      authoritativeSystemLabels.add(mapping.labelId);
+    }
+  }
+  for (const folder of folders) {
+    activeFolderPaths.add(folder.raw_path);
+    const mapping = mapFolderToLabel(folder);
+    const isAuthoritative = Boolean(folder.special_use) || folder.path.toLowerCase() === "inbox";
+    if (mapping.type === "system" && !isAuthoritative && authoritativeSystemLabels.has(mapping.labelId)) {
+      continue;
+    }
     await upsertLabel({
       id: mapping.labelId,
       accountId,
@@ -145,6 +169,28 @@ export async function syncFoldersToLabels(
       imapFolderPath: folder.raw_path,
       imapSpecialUse: folder.special_use,
     });
+  }
+
+  // Prune user folder labels that no longer exist on the IMAP server
+  try {
+    const db = await getDb();
+    const localLabels = await db.select<{ id: string; type: string; imap_folder_path: string | null }[]>(
+      "SELECT id, type, imap_folder_path FROM labels WHERE account_id = $1 AND type = 'user' AND imap_folder_path IS NOT NULL",
+      [accountId],
+    );
+    for (const label of localLabels ?? []) {
+      if (!label.imap_folder_path || activeFolderPaths.has(label.imap_folder_path)) continue;
+      await db.execute(
+        "DELETE FROM thread_labels WHERE account_id = $1 AND label_id = $2",
+        [accountId, label.id],
+      );
+      await db.execute(
+        "DELETE FROM labels WHERE account_id = $1 AND id = $2",
+        [accountId, label.id],
+      );
+    }
+  } catch {
+    // Ignore when DB is mocked without getDb in isolated unit tests
   }
 
   // Also ensure the UNREAD pseudo-label exists

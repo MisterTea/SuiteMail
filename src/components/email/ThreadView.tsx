@@ -17,11 +17,12 @@ import { addImageAllowlistChangeListener, getAllowlistedSenders } from "@/servic
 import { buildReplyAllRecipients, normalizeEmail } from "@/utils/emailUtils";
 import { VolumeX } from "lucide-react";
 import { escapeHtml, sanitizeHtml } from "@/utils/sanitize";
+import { stripRemoteImages } from "@/utils/imageBlocker";
 import { stripContractMarkup } from "@/services/contracts/contractMessage";
 import { contractReplyFields } from "@/services/contracts/contractReply";
 import { isNoReplyAddress } from "@/utils/noReply";
 import { buildForwardQuote } from "@/utils/forwardQuoteBuilder";
-import { getAttachmentsForMessage } from "@/services/db/attachments";
+import { loadForwardAttachments } from "@/services/attachments/loadForwardAttachments";
 import type { ComposerAttachment } from "@/stores/composerStore";
 import { ThreadSummary } from "./ThreadSummary";
 import { SmartReplySuggestions } from "./SmartReplySuggestions";
@@ -228,16 +229,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
     let initialAttachments: ComposerAttachment[] = [];
     if (activeAccountId) {
       try {
-        const dbAtts = await getAttachmentsForMessage(activeAccountId, lastMessage.id);
-        initialAttachments = dbAtts
-          .filter((a) => !a.is_inline && a.filename)
-          .map((a) => ({
-            id: crypto.randomUUID(),
-            filename: a.filename ?? "attachment",
-            mimeType: a.mime_type ?? "application/octet-stream",
-            size: a.size ?? 0,
-            content: "",
-          }));
+        initialAttachments = await loadForwardAttachments(activeAccountId, lastMessage.id);
       } catch (err) {
         console.error("Failed to load attachments for forward:", err);
       }
@@ -265,6 +257,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
   const handlePrint = useCallback(() => {
     if (messages.length === 0) return;
     const iframe = document.createElement("iframe");
+    iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
     iframe.style.position = "fixed";
     iframe.style.left = "-9999px";
     iframe.style.top = "-9999px";
@@ -275,14 +268,27 @@ export function ThreadView({ thread }: ThreadViewProps) {
     const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
     if (!doc) { document.body.removeChild(iframe); return; }
 
+    const blockRemoteByDefault = blockImages !== false;
+    const allowlisted = allowlist?.accountId === activeAccountId ? allowlist.senders : null;
+    let allMessagesAllowlisted = true;
+
     const messagesHtml = messages.map((msg) => {
-      const date = new Date(msg.date).toLocaleString();
+      const normalizedDate = msg.date > 0 && msg.date < 1e12 ? msg.date * 1000 : msg.date;
+      const date = escapeHtml(new Date(normalizedDate).toLocaleString());
       const from = msg.from_name
         ? `${escapeHtml(msg.from_name)} &lt;${escapeHtml(msg.from_address ?? "")}&gt;`
         : escapeHtml(msg.from_address ?? "Unknown");
       const to = escapeHtml(msg.to_addresses ?? "");
+      const senderAllowed = Boolean(
+        allowlisted && msg.from_address && allowlisted.has(normalizeEmail(msg.from_address)),
+      );
+      if (!senderAllowed) allMessagesAllowlisted = false;
+      const shouldBlockMsg = blockRemoteByDefault && !senderAllowed;
       const body = msg.body_html
-        ? sanitizeHtml(stripContractMarkup(msg.body_html))
+        ? (() => {
+            const sanitized = sanitizeHtml(stripContractMarkup(msg.body_html));
+            return shouldBlockMsg ? stripRemoteImages(sanitized) : sanitized;
+          })()
         : escapeHtml(stripContractMarkup(msg.body_text ?? ""));
       return `
         <div style="margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid #e5e5e5">
@@ -295,9 +301,13 @@ export function ThreadView({ thread }: ThreadViewProps) {
         </div>`;
     }).join("");
 
+    const csp = blockRemoteByDefault && !allMessagesAllowlisted
+      ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: cid:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      : "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https: http: data: blob: cid:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
     const safeSubject = escapeHtml(thread.subject ?? "");
     doc.open();
-    doc.write(`<!DOCTYPE html><html><head><title>${safeSubject || "Email"}</title>
+    doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${safeSubject || "Email"}</title>
       <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:800px;margin:20px auto;color:#333;font-size:14px}
       h1{font-size:18px;margin-bottom:8px}img{max-width:100%}</style></head>
       <body><h1>${safeSubject || "(No subject)"}</h1>${messagesHtml}</body></html>`);
@@ -306,7 +316,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
     iframe.contentWindow?.focus();
     iframe.contentWindow?.print();
     setTimeout(() => document.body.removeChild(iframe), 1000);
-  }, [messages, thread.subject]);
+  }, [messages, thread.subject, blockImages, allowlist, activeAccountId]);
 
   // Message-level keyboard navigation (ArrowUp / ArrowDown)
   const [focusedMsgIdx, setFocusedMsgIdx] = useState(-1);

@@ -4,6 +4,7 @@ import { Calendar, Clock, Check, Plus } from "lucide-react";
 import type { Editor } from "@tiptap/react";
 import { getCalendarEventsInRange, type DbCalendarEvent } from "@/services/db/calendarEvents";
 import { useAccountStore } from "@/stores/accountStore";
+import { useComposerStore } from "@/stores/composerStore";
 
 interface ShareAvailabilityModalProps {
   isOpen: boolean;
@@ -21,7 +22,9 @@ interface TimeSlot {
 }
 
 export function ShareAvailabilityModal({ isOpen, onClose, editor }: ShareAvailabilityModalProps) {
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const composerAccountId = useComposerStore((s) => s.accountId);
+  const viewedAccountId = useAccountStore((s) => s.activeAccountId);
+  const activeAccountId = composerAccountId ?? viewedAccountId;
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [selectedSlotIds, setSelectedSlotIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -33,7 +36,8 @@ export function ShareAvailabilityModal({ isOpen, onClose, editor }: ShareAvailab
     const now = new Date();
     // Start from tomorrow or today afternoon
     const startRange = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0);
-    const endRange = new Date(startRange.getTime() + 5 * 24 * 60 * 60 * 1000); // next 5 days
+    // Cover 9 calendar days so all 5 scanned business days (including across weekends) have busy events fetched
+    const endRange = new Date(startRange.getTime() + 9 * 24 * 60 * 60 * 1000);
 
     getCalendarEventsInRange(
       activeAccountId,

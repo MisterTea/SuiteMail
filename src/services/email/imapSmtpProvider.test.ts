@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ImapSmtpProvider } from "./imapSmtpProvider";
 
 // Mock all external dependencies
+vi.mock("../db/connection", () => ({
+  getDb: vi.fn(),
+  withTransaction: vi.fn(async (fn: () => Promise<unknown>) => fn()),
+}));
+
 vi.mock("../db/accounts", () => ({
   getAccount: vi.fn(),
 }));

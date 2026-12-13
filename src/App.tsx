@@ -150,7 +150,7 @@ export default function App() {
   const [showAskInbox, setShowAskInbox] = useState(false);
   const [showAiSuggestFilter, setShowAiSuggestFilter] = useState(false);
   const [filterModalMode, setFilterModalMode] = useState<"ai" | "manual">("ai");
-  const [moveToFolderState, setMoveToFolderState] = useState<{ open: boolean; threadIds: string[] }>({ open: false, threadIds: [] });
+  const [moveToFolderState, setMoveToFolderState] = useState<{ open: boolean; threadIds: string[]; accountId?: string }>({ open: false, threadIds: [] });
   const deepLinkCleanupRef = useRef<(() => void) | undefined>(undefined);
 
   // Sync bridge: router state → Zustand stores (temporary)
@@ -203,8 +203,8 @@ export default function App() {
       setShowAiSuggestFilter(true);
     };
     const handleMoveToFolder = (e: Event) => {
-      const detail = (e as CustomEvent<{ threadIds: string[] }>).detail;
-      setMoveToFolderState({ open: true, threadIds: detail.threadIds });
+      const detail = (e as CustomEvent<{ threadIds: string[]; accountId?: string }>).detail;
+      setMoveToFolderState({ open: true, threadIds: detail.threadIds, accountId: detail.accountId });
     };
     const handleOpenAddAccount = () => setShowAddAccount(true);
     window.addEventListener("suitemail-toggle-command-palette", togglePalette);
@@ -225,19 +225,24 @@ export default function App() {
     };
   }, []);
 
-  // Listen for tray "Check for Mail" button
+  // Listen for tray "Check for Mail" button and programmatic sync triggers
   useEffect(() => {
+    const runSyncAll = () => {
+      const accounts = useAccountStore.getState().accounts;
+      const activeIds = accounts.filter((a) => a.isActive).map((a) => a.id);
+      if (activeIds.length > 0) {
+        triggerSync(activeIds);
+      }
+    };
     let unlisten: (() => void) | undefined;
     if (typeof window !== "undefined" && window.supermail?.on) {
-      unlisten = window.supermail.on("tray-check-mail", () => {
-        const accounts = useAccountStore.getState().accounts;
-        const activeIds = accounts.filter((a) => a.isActive).map((a) => a.id);
-        if (activeIds.length > 0) {
-          triggerSync(activeIds);
-        }
-      });
+      unlisten = window.supermail.on("tray-check-mail", runSyncAll);
     }
-    return () => { unlisten?.(); };
+    window.addEventListener("suitemail-trigger-sync", runSyncAll);
+    return () => {
+      unlisten?.();
+      window.removeEventListener("suitemail-trigger-sync", runSyncAll);
+    };
   }, []);
 
   useEffect(() => {
@@ -832,6 +837,7 @@ export default function App() {
       <MoveToFolderDialog
         isOpen={moveToFolderState.open}
         threadIds={moveToFolderState.threadIds}
+        accountId={moveToFolderState.accountId}
         onClose={() => setMoveToFolderState({ open: false, threadIds: [] })}
       />
     </div>

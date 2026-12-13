@@ -31,6 +31,7 @@
     "test:linux:wayland": "node scripts/test-linux-wayland.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:chaos": "tsx scripts/chaos/run.ts",
     "record:storyboards": "node scripts/record-storyboards.mjs",
     "dev:landing": "npm run dev --prefix landing",
     "submodule:update": "git submodule update --init --recursive",

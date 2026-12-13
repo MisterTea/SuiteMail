@@ -1,3 +1,5 @@
+import { normalizeWhatwgUrl } from "./imageBlocker";
+
 export interface DetectedTracker {
   provider: string;
   url: string;
@@ -39,16 +41,17 @@ export function auditTrackingPixels(html: string): TrackingAuditResult {
   const trackers: DetectedTracker[] = [];
   const seenUrls = new Set<string>();
 
-  // Match <img> tags
-  const imgRegex = /<img\b([^>]*?)>/gi;
+  // Match <img> tags (quote-aware so '>' inside an attribute value cannot truncate the tag)
+  const imgRegex = /<img\b((?:[^>"']|"[^"]*"|'[^']*')*?)>/gi;
 
   const sanitizedHtml = html.replace(imgRegex, (fullImg, attributes: string) => {
-    // Extract src
-    const srcMatch = attributes.match(/\bsrc\s*=\s*(["'])(https?:\/\/[^"']*)\1/i) ||
-      attributes.match(/\bdata-blocked-src\s*=\s*(["'])(https?:\/\/[^"']*)\1/i);
+    // Extract src (handling WHATWG URL Standard §4.3 tab/newline/entity obfuscation)
+    const srcMatch = attributes.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i) ||
+      attributes.match(/\bdata-blocked-src\s*=\s*(["'])([\s\S]*?)\1/i);
     if (!srcMatch || !srcMatch[2]) return fullImg;
 
-    const url = srcMatch[2];
+    const url = normalizeWhatwgUrl(srcMatch[2]);
+    if (!/^(?:https?:)?\/\//i.test(url)) return fullImg;
 
     // Check 1: Known tracker domain/path
     let matchedProvider: string | null = null;

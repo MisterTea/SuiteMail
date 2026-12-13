@@ -19,13 +19,13 @@ describe('Android Google account lifecycle',()=>{
   expect(mocks.native).toHaveBeenCalledWith('one@gmail.com',undefined);expect(mocks.native).toHaveBeenCalledWith('two@gmail.com',undefined);expect(mocks.setting).not.toHaveBeenCalled();
  });
  it('reauthorizes the same account without a desktop secret or refresh token',async()=>{
-  mocks.account.mockResolvedValue({id:'one',email:'one@gmail.com'});
+  mocks.account.mockResolvedValue({id:'one',email:'one@gmail.com',provider:'gmail_api'});
   mocks.authorize.mockResolvedValue({tokens:{access_token:'new',expires_in:600},userInfo:{email:'one@gmail.com'}});
   await reauthorizeAccount('one','one@gmail.com');expect(mocks.authorize).toHaveBeenCalledWith('one@gmail.com');
   expect(mocks.update).toHaveBeenCalledWith('one','new','',expect.any(Number));expect(mocks.setting).not.toHaveBeenCalled();
  });
  it('preserves mailbox tokens when a different account is returned during reconnection',async()=>{
-  mocks.account.mockResolvedValue({id:'one',email:'one@gmail.com'});
+  mocks.account.mockResolvedValue({id:'one',email:'one@gmail.com',provider:'gmail_api'});
   mocks.authorize.mockResolvedValue({tokens:{access_token:'wrong',expires_in:600},userInfo:{email:'two@gmail.com'}});
   await expect(reauthorizeAccount('one','one@gmail.com')).rejects.toThrow('expected one@gmail.com');expect(mocks.update).not.toHaveBeenCalled();
  });

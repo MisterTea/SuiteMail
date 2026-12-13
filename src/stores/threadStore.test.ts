@@ -126,6 +126,27 @@ describe("threadStore", () => {
     expect(state.selectedThreadIds.size).toBe(3);
   });
 
+  it("should scope selectAll, selectThreadRange, and selectAllFromHere to active search results", () => {
+    const mockThread3: Thread = {
+      ...mockThread,
+      id: "thread-3",
+      subject: "Third Thread",
+    };
+    useThreadStore.getState().setThreads([mockThread, mockThread2, mockThread3]);
+    useThreadStore.getState().setSearch("match", new Set(["thread-1", "thread-3"]));
+
+    useThreadStore.getState().selectAll();
+    expect([...useThreadStore.getState().selectedThreadIds]).toEqual(["thread-1", "thread-3"]);
+
+    useThreadStore.getState().selectThread("thread-1");
+    useThreadStore.getState().selectThreadRange("thread-3");
+    expect([...useThreadStore.getState().selectedThreadIds]).toEqual(["thread-1", "thread-3"]);
+
+    useThreadStore.getState().selectThread("thread-1");
+    useThreadStore.getState().selectAllFromHere();
+    expect([...useThreadStore.getState().selectedThreadIds]).toEqual(["thread-1", "thread-3"]);
+  });
+
   describe("threadMap", () => {
     it("should build threadMap when setting threads", () => {
       useThreadStore.getState().setThreads([mockThread, mockThread2]);

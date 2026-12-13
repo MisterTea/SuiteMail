@@ -3,7 +3,8 @@ import { decodeHTML } from "entities/decode";
 import { saveIOSDraft } from "@/services/draft/iosDrafts";
 import { useComposerStore, type ComposerState } from "@/stores/composerStore";
 import { createDraft as createDraftAction, updateDraft as updateDraftAction } from "@/services/emailActions";
-import { buildRawEmail } from "@/utils/emailBuilder";
+import { buildRawEmail, buildReplyThreadingHeaders, normalizeMessageIdHeader } from "@/utils/emailBuilder";
+import { getMessageById } from "@/services/db/messages";
 import { useAccountStore } from "@/stores/accountStore";
 import { embedDraftContract } from "@/services/contracts/contractMessage";
 
@@ -52,11 +53,26 @@ async function saveDraft(expectedSession: number): Promise<void> {
       const id = await saveIOSDraft(accountId, state);
       if (expectedSession === session) state.setDraftId(id);
     } else {
+      let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+      if (state.inReplyToMessageId) {
+        try {
+          const parentMsg = await getMessageById(accountId, state.inReplyToMessageId);
+          if (parentMsg) {
+            threadingHeaders = buildReplyThreadingHeaders(parentMsg);
+          } else {
+            const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+            if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+          }
+        } catch {
+          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+        }
+      }
       const raw = buildRawEmail({
         from: state.fromEmail ?? account.email,
         cc: state.cc.length ? state.cc : undefined,
         bcc: state.bcc.length ? state.bcc : undefined,
-        inReplyTo: state.inReplyToMessageId ?? undefined,
+        ...threadingHeaders,
         to: state.to.length > 0 ? state.to : [""],
         subject: state.subject,
         htmlBody: embedDraftContract(

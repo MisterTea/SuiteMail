@@ -3,6 +3,7 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { useToastStore } from "@/stores/toastStore";
 import { sanitizeHtml, escapeHtml } from "@/utils/sanitize";
 import { buildForwardQuote } from "@/utils/forwardQuoteBuilder";
+import { loadForwardAttachments } from "@/services/attachments/loadForwardAttachments";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -11,7 +12,7 @@ import { Reply, ReplyAll, Forward, Send, Maximize2, RotateCcw, X, Loader2, Users
 import { useAccountStore } from "@/stores/accountStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { sendEmail, archiveThread } from "@/services/emailActions";
-import { buildRawEmail } from "@/utils/emailBuilder";
+import { buildRawEmail, buildReplyThreadingHeaders } from "@/utils/emailBuilder";
 import { buildReplyAllRecipients } from "@/utils/emailUtils";
 import { appendSealedContract } from "@/services/contracts/contractCrypto";
 import { contractReplyFields } from "@/services/contracts/contractReply";
@@ -112,7 +113,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
   }, [editor, thread.id, accountId, messages]);
 
   const activateMode = useCallback(async (newMode: ReplyMode) => {
-    if (androidMobile && lastMessage) {
+    if ((androidMobile || newMode === "forward") && lastMessage) {
       const replyTo = lastMessage.reply_to ?? lastMessage.from_address;
       const { to: recipients, cc: copied } = newMode === "forward"
         ? { to: [], cc: [] }
@@ -126,7 +127,17 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
               selfEmail: activeAccount?.email,
             });
       const subject = lastMessage.subject ?? "";
-      const fields = await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
+      const fields = newMode === "forward"
+        ? { contractActive: false, contractText: "" }
+        : await contractReplyFields(lastMessage.body_html, lastMessage.body_text);
+      let forwardAttachments: Awaited<ReturnType<typeof loadForwardAttachments>> = [];
+      if (newMode === "forward" && accountId) {
+        try {
+          forwardAttachments = await loadForwardAttachments(accountId, lastMessage.id);
+        } catch (err) {
+          console.error("Failed to load attachments for forward:", err);
+        }
+      }
       openComposer({
         accountId,
         mode: newMode,
@@ -134,9 +145,12 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         cc: copied,
         subject: newMode === "forward" ? (subject.startsWith("Fwd:") ? subject : `Fwd: ${subject}`) : (subject.startsWith("Re:") ? subject : `Re: ${subject}`),
         bodyHtml: editor?.getHTML() ?? "",
-        quotedHtml: newMode === "forward" ? buildForwardQuote({ ...lastMessage, attachments: [] }) : `<blockquote><p>${escapeHtml(lastMessage.from_address ?? "Sender")} wrote:</p>${sanitizeHtml(lastMessage.body_html || escapeHtml(lastMessage.body_text ?? ""))}</blockquote>`,
+        quotedHtml: newMode === "forward"
+          ? buildForwardQuote({ ...lastMessage, attachments: forwardAttachments })
+          : `<blockquote><p>${escapeHtml(lastMessage.from_address ?? "Sender")} wrote:</p>${sanitizeHtml(lastMessage.body_html || escapeHtml(lastMessage.body_text ?? ""))}</blockquote>`,
         threadId: thread.id,
         inReplyToMessageId: lastMessage.id,
+        attachments: newMode === "forward" ? forwardAttachments : undefined,
         contractActive: newMode !== "forward" && fields.contractActive,
         contractText: newMode !== "forward" ? fields.contractText : "",
       });
@@ -220,7 +234,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
   const handleSend = useCallback(async () => {
     if (!activeAccount || !editor || sending) return;
     const { to, cc } = getRecipients();
-    if (to.length === 0 && mode !== "forward") return;
+    if (to.length === 0) return;
     const authoredText = editor.getText();
     if (!await approveSend(accountId, {
       from: activeAccount.email, to, cc, mode: mode ?? "reply",
@@ -243,13 +257,14 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         html += `<div style="margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px">${signatureHtml}</div>`;
       }
 
+      const threadingHeaders = buildReplyThreadingHeaders(lastMessage);
       const raw = buildRawEmail({
         from: activeAccount.email,
         to,
         cc: cc.length > 0 ? cc : undefined,
         subject: getSubject(),
         htmlBody: html,
-        inReplyTo: lastMessage?.id,
+        ...threadingHeaders,
         threadId: thread.id,
       });
 
@@ -257,7 +272,34 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
       const delaySetting = await getMailboxComposingSetting(accountId, "undo_send_delay_seconds");
       const delay = parseInt(delaySetting, 10) * 1000;
 
-      const { setUndoSendVisible, setUndoSendTimer } = useComposerStore.getState();
+      const replyMode = mode ?? "reply";
+      const replySubject = getSubject();
+      const replyInReplyToId = lastMessage?.id ?? null;
+      const restoreReply = () => {
+        if (useComposerStore.getState().isOpen) {
+          useToastStore.getState().showToast({
+            message: "Close the current draft to recover this reply.",
+            duration: 0,
+            action: { label: "Recover draft", onClick: restoreReply },
+          });
+          return;
+        }
+        openComposer({
+          accountId,
+          mode: replyMode,
+          to,
+          cc,
+          subject: replySubject,
+          bodyHtml: authoredHtml,
+          threadId: thread.id,
+          inReplyToMessageId: replyInReplyToId,
+          contractActive: textToSeal != null,
+          contractText: textToSeal ?? "",
+        });
+      };
+
+      const { setUndoSendVisible, setUndoSendTimer, setUndoSendRestore } = useComposerStore.getState();
+      setUndoSendRestore(restoreReply);
       setUndoSendVisible(true);
 
       const timer = setTimeout(async () => {
@@ -278,12 +320,14 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
           }
         } catch (err) {
           console.error("Failed to send inline reply:", err);
-          useToastStore.getState().showToast({ message: "Couldn't send reply. Recover your draft to retry.", duration: 0, action: { label: "Recover draft", onClick: () => {
-            if (useComposerStore.getState().isOpen) return;
-            openComposer({ accountId, mode: mode ?? "reply", to, cc, subject: getSubject(), bodyHtml: authoredHtml, threadId: thread.id, inReplyToMessageId: lastMessage?.id, contractActive: textToSeal != null, contractText: textToSeal ?? "" });
-          } } });
+          useToastStore.getState().showToast({ message: "Couldn't send reply. Recover your draft to retry.", duration: 0, action: { label: "Recover draft", onClick: restoreReply } });
         } finally {
-          setUndoSendVisible(false);
+          const current = useComposerStore.getState();
+          if (current.undoSendTimer === timer) {
+            current.setUndoSendVisible(false);
+            current.setUndoSendRestore(null);
+            current.setUndoSendTimer(null);
+          }
         }
       }, delay);
 
@@ -303,22 +347,35 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
     }
   }, [activeAccount, editor, sending, getRecipients, getSubject, signatureHtml, lastMessage, thread.id, accountId, mode, onSent, contractText, openComposer, approveSend]);
 
-  const handleExpandToComposer = useCallback(() => {
+  const handleExpandToComposer = useCallback(async () => {
     if (!editor || !lastMessage) return;
     const { to, cc } = getRecipients();
     const bodyHtml = editor.getHTML();
+    const isForward = mode === "forward";
+    let forwardAttachments: Awaited<ReturnType<typeof loadForwardAttachments>> = [];
+    if (isForward && accountId) {
+      try {
+        forwardAttachments = await loadForwardAttachments(accountId, lastMessage.id);
+      } catch (err) {
+        console.error("Failed to load attachments for forward:", err);
+      }
+    }
 
     openComposer({
       accountId,
-      mode: mode === "forward" ? "forward" : mode === "replyAll" ? "replyAll" : "reply",
+      mode: isForward ? "forward" : mode === "replyAll" ? "replyAll" : "reply",
       to,
       cc,
       subject: getSubject(),
       bodyHtml,
+      quotedHtml: isForward
+        ? buildForwardQuote({ ...lastMessage, attachments: forwardAttachments })
+        : `<blockquote><p>${escapeHtml(lastMessage.from_address ?? "Sender")} wrote:</p>${sanitizeHtml(lastMessage.body_html || escapeHtml(lastMessage.body_text ?? ""))}</blockquote>`,
       threadId: thread.id,
       inReplyToMessageId: lastMessage.id,
-      contractActive: mode !== "forward" && contractText != null,
-      contractText: mode !== "forward" && contractText != null ? contractText : "",
+      attachments: isForward ? forwardAttachments : undefined,
+      contractActive: !isForward && contractText != null,
+      contractText: !isForward && contractText != null ? contractText : "",
     });
 
     // Reset inline state
@@ -630,7 +687,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         </div>
         <button
           onClick={handleSend}
-          disabled={sending || (to.length === 0 && mode !== "forward")}
+          disabled={sending || to.length === 0}
           className="min-h-[48px] sm:min-h-0 flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Send size={12} />

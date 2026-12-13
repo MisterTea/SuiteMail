@@ -28,7 +28,7 @@ vi.mock("./tokenManager", () => {
   };
 });
 vi.mock("../calendar/providerFactory", () => ({ hasCalendarSupport: vi.fn().mockResolvedValue(false), getCalendarProvider: vi.fn() }));
-vi.mock("../notifications/notificationManager", () => ({ shouldNotifyForMessage: vi.fn().mockReturnValue(false), queueNewEmailNotification: vi.fn() }));
+vi.mock("../notifications/notificationManager", () => ({ shouldNotifyForMessage: vi.fn().mockReturnValue(false), queueNewEmailNotification: vi.fn(), clearThreadNotifications: vi.fn() }));
 vi.mock("@/services/ai/embeddingIndexer", () => ({ indexBatchForAccount: vi.fn().mockResolvedValue({ indexedCount: 0 }) }));
 vi.mock("@/services/ai/categorizationManager", () => ({ categorizeNewThreads: vi.fn() }));
 vi.mock("@/services/smartLabels/smartLabelManager", () => ({ applySmartLabelsToMessages: vi.fn() }));

@@ -106,11 +106,26 @@ export function EmailRenderer({
 
   const shouldBlock = blockImages && !senderAllowlisted && !overrideShow;
 
+  // Stabilize the inlineAttachments dependency so parent re-renders passing a fresh
+  // `.filter(...)` array do not cancel in-flight cid: fetches.
+  const inlineAttachmentsRef = useRef(inlineAttachments);
+  inlineAttachmentsRef.current = inlineAttachments;
+  const cidFetchKey = useMemo(() => {
+    if (!inlineAttachments?.length) return "";
+    return inlineAttachments
+      .filter((a) => a.content_id && a.gmail_attachment_id)
+      .map((a) => `${a.content_id}\0${a.gmail_attachment_id}\0${a.mime_type ?? ""}`)
+      .join("\n");
+  }, [inlineAttachments]);
+
   // Resolve cid: references by fetching inline attachment data
   useEffect(() => {
-    if (!accountId || !messageId || !inlineAttachments?.length) return;
+    if (!accountId || !messageId || !cidFetchKey) {
+      setCidMap((prev) => (prev.size > 0 ? new Map() : prev));
+      return;
+    }
 
-    const cidAttachments = inlineAttachments.filter(
+    const cidAttachments = (inlineAttachmentsRef.current ?? []).filter(
       (a) => a.content_id && a.gmail_attachment_id,
     );
     if (cidAttachments.length === 0) return;
@@ -125,19 +140,30 @@ export function EmailRenderer({
         await Promise.all(
           cidAttachments.map(async (att) => {
             try {
+              const rawMime = (att.mime_type ?? "image/png").trim().toLowerCase();
+              const baseMime = (rawMime.split(";")[0] ?? "").trim();
+              // Strictly allow only safe raster image MIME types so a crafted Content-Type
+              // can never break out of `<img src="...">` or inject SVG/HTML post-sanitization.
+              if (!/^image\/(?:png|jpe?g|gif|webp|bmp|x-icon|vnd\.microsoft\.icon|avif)$/.test(baseMime)) {
+                return;
+              }
               const response = await provider.fetchAttachment(
                 messageId,
                 att.gmail_attachment_id!,
               );
-              const base64 = response.data.replace(/-/g, "+").replace(/_/g, "/");
-              resolved.set(att.content_id!, `data:${att.mime_type ?? "image/png"};base64,${base64}`);
+              const base64 = response.data
+                .replace(/-/g, "+")
+                .replace(/_/g, "/")
+                .replace(/[^A-Za-z0-9+/=]/g, "");
+              if (!base64) return;
+              resolved.set(att.content_id!, `data:${baseMime};base64,${base64}`);
             } catch {
               // Skip individual failures
             }
           }),
         );
 
-        if (!cancelled && resolved.size > 0) {
+        if (!cancelled) {
           setCidMap(resolved);
         }
       } catch {
@@ -146,7 +172,7 @@ export function EmailRenderer({
     })();
 
     return () => { cancelled = true; };
-  }, [accountId, messageId, inlineAttachments]);
+  }, [accountId, messageId, cidFetchKey]);
 
   // Sanitize once — reused by both content and blocked-image check
   const sanitizedBody = useMemo(() => {
@@ -214,7 +240,9 @@ export function EmailRenderer({
 <html>
 <head>
   <meta charset="utf-8">
-  ${ios ? `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">` : ""}
+  <meta http-equiv="Content-Security-Policy" content="${shouldBlock
+    ? "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: cid:; media-src data: blob: cid:; font-src data:; script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    : "script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"}">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
   <meta name="color-scheme" content="light only">
   <style>

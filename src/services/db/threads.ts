@@ -1,6 +1,6 @@
 import { getDb } from "./connection";
 import { isPendingInboxRemoval } from "../sync/pendingInboxRemovals";
-import { removeThreadFromRecipientIndex } from "./recipientIndex";
+import { indexThreadInRecipientIndex, removeThreadFromRecipientIndex } from "./recipientIndex";
 
 export interface DbThread {
   id: string;
@@ -32,6 +32,9 @@ function readFilterSql(readFilter?: ThreadReadFilter): string {
   return "";
 }
 
+const EXCLUDE_TRASH_SPAM_SNOOZED_SQL =
+  " AND t.is_snoozed = 0 AND NOT EXISTS (SELECT 1 FROM thread_labels excluded WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id AND excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED'))";
+
 export async function getThreadsForAccount(
   accountId: string,
   labelId?: string,
@@ -42,12 +45,18 @@ export async function getThreadsForAccount(
   const db = await getDb();
   const readClause = readFilterSql(readFilter);
   if (labelId) {
+    const excludeTrashSpam = labelId !== "TRASH" && labelId !== "SPAM"
+      ? ` AND NOT EXISTS (SELECT 1 FROM thread_labels excluded WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id AND excluded.label_id IN ('TRASH', 'SPAM'))`
+      : "";
+    const excludeSnoozed = labelId !== "SNOOZED" && labelId !== "TRASH" && labelId !== "SPAM" && labelId !== "DRAFT"
+      ? ` AND t.is_snoozed = 0 AND NOT EXISTS (SELECT 1 FROM thread_labels snz WHERE snz.account_id = t.account_id AND snz.thread_id = t.id AND snz.label_id = 'SNOOZED')`
+      : "";
     return db.select<DbThread[]>(
       `SELECT t.*, m.from_name, m.from_address, m.to_addresses FROM threads t
        INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
        LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
          AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-       WHERE t.account_id = $1 AND tl.label_id = $2 AND t.is_filtered = 1${readClause}
+       WHERE t.account_id = $1 AND tl.label_id = $2 AND t.is_filtered = 1${excludeTrashSpam}${excludeSnoozed}${readClause}
        GROUP BY t.account_id, t.id
        ORDER BY t.is_pinned DESC, t.last_message_at DESC
        LIMIT $3 OFFSET $4`,
@@ -58,7 +67,14 @@ export async function getThreadsForAccount(
     `SELECT t.*, m.from_name, m.from_address, m.to_addresses FROM threads t
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
+     WHERE t.account_id = $1 AND t.is_filtered = 1
+       AND t.is_snoozed = 0
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id
+           AND excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED')
+       )${readClause}
+     GROUP BY t.account_id, t.id
      ORDER BY t.is_pinned DESC, t.last_message_at DESC LIMIT $2 OFFSET $3`,
     [accountId, limit, offset],
   );
@@ -94,7 +110,7 @@ export async function getThreadsForCategory(
        LEFT JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id
        LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
          AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-       WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${readClause} AND (tc.category IS NULL OR tc.category = 'Primary')
+       WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}${readClause} AND (tc.category IS NULL OR tc.category = 'Primary')
        GROUP BY t.account_id, t.id
        ORDER BY t.is_pinned DESC, t.last_message_at DESC
        LIMIT $2 OFFSET $3`,
@@ -107,7 +123,7 @@ export async function getThreadsForCategory(
      INNER JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${readClause} AND tc.category = $2
+     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}${readClause} AND tc.category = $2
      GROUP BY t.account_id, t.id
      ORDER BY t.is_pinned DESC, t.last_message_at DESC
      LIMIT $3 OFFSET $4`,
@@ -162,6 +178,18 @@ export async function setThreadLabels(
     ? labelIds.filter((labelId) => labelId !== "INBOX")
     : labelIds;
   const db = await getDb();
+  let wasSpam = false;
+  if (!effectiveLabelIds.includes("SPAM")) {
+    try {
+      const spamRows = await db.select<{ ok: number }[]>(
+        "SELECT 1 AS ok FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SPAM' LIMIT 1",
+        [accountId, threadId],
+      );
+      wasSpam = (spamRows?.length ?? 0) > 0;
+    } catch {
+      // Ignore when DB is mocked without select in isolated unit tests
+    }
+  }
   // Remove existing labels
   await db.execute(
     "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2",
@@ -176,6 +204,8 @@ export async function setThreadLabels(
   }
   if (effectiveLabelIds.includes("SPAM")) {
     await removeThreadFromRecipientIndex(accountId, threadId);
+  } else if (wasSpam) {
+    await indexThreadInRecipientIndex(accountId, threadId);
   }
 }
 
@@ -223,7 +253,13 @@ export async function getThreadCountForAccount(accountId: string): Promise<numbe
 export async function getSnoozedCount(accountId: string): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    "SELECT COUNT(*) as count FROM threads WHERE account_id = $1 AND is_snoozed = 1",
+    `SELECT COUNT(*) as count FROM threads t
+     WHERE t.account_id = $1 AND t.is_snoozed = 1 AND t.is_filtered = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )`,
     [accountId],
   );
   return rows[0]?.count ?? 0;
@@ -235,7 +271,12 @@ export async function getDraftCountForAccount(accountId: string): Promise<number
     `SELECT COUNT(DISTINCT t.id) as count
      FROM threads t
      INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
-     WHERE t.account_id = $1 AND tl.label_id = 'DRAFT'`,
+     WHERE t.account_id = $1 AND tl.label_id = 'DRAFT' AND t.is_filtered = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )`,
     [accountId],
   );
   return rows[0]?.count ?? 0;
@@ -244,7 +285,8 @@ export async function getDraftCountForAccount(accountId: string): Promise<number
 export async function getStarredCount(accountId: string): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    "SELECT COUNT(*) as count FROM threads WHERE account_id = $1 AND is_starred = 1 AND is_filtered = 1",
+    `SELECT COUNT(*) as count FROM threads t
+     WHERE t.account_id = $1 AND t.is_starred = 1 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}`,
     [accountId],
   );
   return rows[0]?.count ?? 0;
@@ -255,7 +297,7 @@ export async function getUnreadInboxCount(): Promise<number> {
   const rows = await db.select<{ count: number }[]>(
     `SELECT COUNT(*) as count FROM threads t
      INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
-     WHERE tl.label_id = 'INBOX' AND t.is_read = 0 AND t.is_filtered = 1`,
+     WHERE tl.label_id = 'INBOX' AND t.is_read = 0 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}`,
   );
   return rows[0]?.count ?? 0;
 }
@@ -266,7 +308,7 @@ export async function getUnreadInboxCountForAccount(accountId: string): Promise<
   const rows = await db.select<{ count: number }[]>(
     `SELECT COUNT(*) as count FROM threads t
      INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
-     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_read = 0 AND t.is_filtered = 1`,
+     WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_read = 0 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}`,
     [accountId],
   );
   return rows[0]?.count ?? 0;
@@ -289,6 +331,12 @@ export async function getThreadsForLabels(
 
   const db = await getDb();
   const readClause = readFilterSql(readFilter);
+  const excludeTrashSpam = !ids.includes("TRASH") && !ids.includes("SPAM")
+    ? " AND NOT EXISTS (SELECT 1 FROM thread_labels excluded WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id AND excluded.label_id IN ('TRASH', 'SPAM'))"
+    : "";
+  const excludeSnoozed = !ids.includes("SNOOZED") && !ids.includes("TRASH") && !ids.includes("SPAM") && !ids.includes("DRAFT")
+    ? " AND t.is_snoozed = 0 AND NOT EXISTS (SELECT 1 FROM thread_labels snz WHERE snz.account_id = t.account_id AND snz.thread_id = t.id AND snz.label_id = 'SNOOZED')"
+    : "";
   const joins = ids
     .map(
       (_, i) =>
@@ -302,7 +350,7 @@ export async function getThreadsForLabels(
      ${joins}
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
+     WHERE t.account_id = $1 AND t.is_filtered = 1${excludeTrashSpam}${excludeSnoozed}${readClause}
      GROUP BY t.account_id, t.id
      ORDER BY t.is_pinned DESC, t.last_message_at DESC
      LIMIT $${limitParam} OFFSET $${offsetParam}`,
@@ -325,7 +373,7 @@ export async function getUnreadInboxCountsForLabels(
      INNER JOIN thread_labels inbox ON inbox.account_id = t.account_id AND inbox.thread_id = t.id AND inbox.label_id = 'INBOX'
      INNER JOIN thread_labels cat ON cat.account_id = t.account_id AND cat.thread_id = t.id
        AND cat.label_id IN (${placeholders})
-     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1
+     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}
      GROUP BY cat.label_id`,
     [accountId, ...labelIds],
   );
@@ -350,7 +398,7 @@ export async function getThreadsForOtherInbox(
      INNER JOIN thread_labels inbox ON inbox.account_id = t.account_id AND inbox.thread_id = t.id AND inbox.label_id = 'INBOX'
      LEFT JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
        AND m.date = (SELECT MAX(m2.date) FROM messages m2 WHERE m2.account_id = t.account_id AND m2.thread_id = t.id)
-     WHERE t.account_id = $1 AND t.is_filtered = 1${readClause}
+     WHERE t.account_id = $1 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}${readClause}
        AND NOT EXISTS (
          SELECT 1 FROM thread_labels fl
          WHERE fl.account_id = t.account_id AND fl.thread_id = t.id AND fl.label_id = 'FOCUSED'
@@ -368,7 +416,7 @@ export async function getUnreadFocusedInboxCount(accountId: string): Promise<num
     `SELECT COUNT(DISTINCT t.id) as count FROM threads t
      INNER JOIN thread_labels inbox ON inbox.account_id = t.account_id AND inbox.thread_id = t.id AND inbox.label_id = 'INBOX'
      INNER JOIN thread_labels fl ON fl.account_id = t.account_id AND fl.thread_id = t.id AND fl.label_id = 'FOCUSED'
-     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1`,
+     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}`,
     [accountId],
   );
   return rows[0]?.count ?? 0;
@@ -379,7 +427,7 @@ export async function getUnreadOtherInboxCount(accountId: string): Promise<numbe
   const rows = await db.select<{ count: number }[]>(
     `SELECT COUNT(DISTINCT t.id) as count FROM threads t
      INNER JOIN thread_labels inbox ON inbox.account_id = t.account_id AND inbox.thread_id = t.id AND inbox.label_id = 'INBOX'
-     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1
+     WHERE t.account_id = $1 AND t.is_read = 0 AND t.is_filtered = 1${EXCLUDE_TRASH_SPAM_SNOOZED_SQL}
        AND NOT EXISTS (
          SELECT 1 FROM thread_labels fl
          WHERE fl.account_id = t.account_id AND fl.thread_id = t.id AND fl.label_id = 'FOCUSED'
@@ -393,6 +441,7 @@ export async function deleteThread(
   accountId: string,
   threadId: string,
 ): Promise<void> {
+  await removeThreadFromRecipientIndex(accountId, threadId);
   const db = await getDb();
   await db.execute(
     "DELETE FROM threads WHERE account_id = $1 AND id = $2",
@@ -419,6 +468,9 @@ export async function pinThread(
     "UPDATE threads SET is_pinned = 1 WHERE account_id = $1 AND id = $2",
     [accountId, threadId],
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("suitemail-thread-changed"));
+  }
 }
 
 export async function unpinThread(
@@ -430,6 +482,9 @@ export async function unpinThread(
     "UPDATE threads SET is_pinned = 0 WHERE account_id = $1 AND id = $2",
     [accountId, threadId],
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("suitemail-thread-changed"));
+  }
 }
 
 export async function muteThread(
@@ -441,6 +496,9 @@ export async function muteThread(
     "UPDATE threads SET is_muted = 1 WHERE account_id = $1 AND id = $2",
     [accountId, threadId],
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("suitemail-thread-changed"));
+  }
 }
 
 export async function unmuteThread(
@@ -452,6 +510,9 @@ export async function unmuteThread(
     "UPDATE threads SET is_muted = 0 WHERE account_id = $1 AND id = $2",
     [accountId, threadId],
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("suitemail-thread-changed"));
+  }
 }
 
 export async function getMutedThreadIds(

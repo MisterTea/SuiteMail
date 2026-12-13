@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import {
   DndContext,
   PointerSensor,
+  pointerWithin,
   useSensor,
   useSensors,
   DragOverlay,
@@ -10,7 +11,13 @@ import {
 } from "@dnd-kit/core";
 import { useThreadStore } from "@/stores/threadStore";
 import { useAccountStore } from "@/stores/accountStore";
-import { addThreadLabel, removeThreadLabel } from "@/services/emailActions";
+import {
+  addThreadLabel,
+  removeThreadLabel,
+  starThread,
+  trashThread,
+  spamThread,
+} from "@/services/emailActions";
 import { gmailNavSpec } from "@/constants/gmailSidebar";
 
 // Map sidebar IDs to Gmail label IDs (same as EmailList)
@@ -56,11 +63,35 @@ export function resolveLabelChange(
 
   if (targetSidebarId === "focused") {
     if (sourceLabel === "focused") return null;
-    return { addLabelIds: ["INBOX", "FOCUSED"], removeLabelIds: [] };
+    const removeLabelIds: string[] = [];
+    if (sourceLabel === "trash" || sourceLabel === "spam" || sourceLabel === "snoozed") {
+      removeLabelIds.push(LABEL_MAP[sourceLabel]!);
+    }
+    return { addLabelIds: ["INBOX", "FOCUSED"], removeLabelIds };
   }
   if (targetSidebarId === "other") {
     if (sourceLabel === "other") return null;
-    return { addLabelIds: ["INBOX"], removeLabelIds: ["FOCUSED"] };
+    const removeLabelIds: string[] = ["FOCUSED"];
+    if (sourceLabel === "trash" || sourceLabel === "spam" || sourceLabel === "snoozed") {
+      removeLabelIds.push(LABEL_MAP[sourceLabel]!);
+    }
+    return { addLabelIds: ["INBOX"], removeLabelIds };
+  }
+
+  // Reject non-droppable system views (cannot convert mail into Sent/Drafts/Snoozed/All Mail via raw label drop)
+  if (
+    targetSidebarId === "sent" ||
+    targetSidebarId === "drafts" ||
+    targetSidebarId === "snoozed" ||
+    targetSidebarId === "all"
+  ) {
+    return null;
+  }
+
+  // Starred is a flag, not a folder: starring must not remove INBOX or archive the thread.
+  if (targetSidebarId === "starred") {
+    if (sourceLabel === "starred") return null;
+    return { addLabelIds: ["STARRED"], removeLabelIds: [], stayInView: true };
   }
 
   const targetGmailId = LABEL_MAP[targetSidebarId] ?? targetSidebarId;
@@ -119,18 +150,33 @@ export function DndProvider({ children }: DndProviderProps) {
     if (!change) return;
 
     try {
-      for (const threadId of dragData.threadIds) {
-        for (const labelId of change.addLabelIds) {
-          await addThreadLabel(activeAccountId, threadId, labelId);
+      if (targetLabel === "starred") {
+        for (const threadId of dragData.threadIds) {
+          await starThread(activeAccountId, threadId, [], true);
         }
-        for (const labelId of change.removeLabelIds) {
-          await removeThreadLabel(activeAccountId, threadId, labelId);
+      } else if (targetLabel === "trash") {
+        for (const threadId of dragData.threadIds) {
+          await trashThread(activeAccountId, threadId, []);
+        }
+      } else if (targetLabel === "spam") {
+        for (const threadId of dragData.threadIds) {
+          await spamThread(activeAccountId, threadId, [], true);
+        }
+      } else {
+        for (const threadId of dragData.threadIds) {
+          for (const labelId of change.addLabelIds) {
+            await addThreadLabel(activeAccountId, threadId, labelId);
+          }
+          for (const labelId of change.removeLabelIds) {
+            await removeThreadLabel(activeAccountId, threadId, labelId);
+          }
+        }
+        // Important, Starred, and category drops keep the thread in the current folder.
+        if (!change.stayInView) {
+          removeThreads(dragData.threadIds);
         }
       }
-      // Important and category drops keep the thread in the current folder.
-      if (!change.stayInView) {
-        removeThreads(dragData.threadIds);
-      }
+      window.dispatchEvent(new Event("suitemail-thread-changed"));
     } catch (err) {
       console.error("Failed to move threads:", err);
     }
@@ -139,6 +185,7 @@ export function DndProvider({ children }: DndProviderProps) {
   return (
     <DndContext
       sensors={sensors}
+      collisionDetection={pointerWithin}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
     >

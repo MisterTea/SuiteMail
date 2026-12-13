@@ -693,6 +693,18 @@ body {
 }
 .native-phone [data-message-body] { padding-inline: 0; }
 .native-phone [data-message-body] > :not([data-email-renderer]) { margin-inline: 12px; }
+.native-phone [data-copy-email] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+@media (pointer: coarse) {
+  [data-copy-email] {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
 .native-phone [data-android-feedback] { bottom: calc(16px + var(--safe-area-inset-bottom, 0px)); }
 .native-phone [data-sync-failure] { bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
 

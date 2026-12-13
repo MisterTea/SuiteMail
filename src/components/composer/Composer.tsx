@@ -30,7 +30,8 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/stores/toastStore";
 import { sendEmail, archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
-import { buildRawEmail } from "@/utils/emailBuilder";
+import { buildRawEmail, buildReplyThreadingHeaders, normalizeMessageIdHeader } from "@/utils/emailBuilder";
+import { getMessageById } from "@/services/db/messages";
 import { upsertContact } from "@/services/db/contacts";
 import { getMailboxComposingSetting } from "@/services/db/mailboxComposingSettings";
 import { insertScheduledEmail } from "@/services/db/scheduledEmails";
@@ -42,7 +43,11 @@ import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates
 import { readFileAsBase64 } from "@/utils/fileUtils";
 import { interpolateVariables } from "@/utils/templateVariables";
 import { sanitizeHtml } from "@/utils/sanitize";
+import { stripRemoteImages } from "@/utils/imageBlocker";
+import { getSetting } from "@/services/db/settings";
 import { appendSealedContract } from "@/services/contracts/contractCrypto";
+import { readAttachmentBytes } from "@/services/attachments/readAttachmentBytes";
+import { bytesToBase64 } from "@/services/attachments/loadForwardAttachments";
 
 export function Composer() {
   const androidMobile = useNativePhone();
@@ -119,7 +124,14 @@ export function Composer() {
   const [showAiAssist, setShowAiAssist] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isRecipientsExpanded, setIsRecipientsExpanded] = useState(true);
+  const [blockQuotedImages, setBlockQuotedImages] = useState(true);
   const [aliases, setAliases] = useState<SendAsAlias[]>([]);
+
+  useEffect(() => {
+    getSetting("block_remote_images")
+      .then((val) => setBlockQuotedImages(val !== "false"))
+      .catch(() => {});
+  }, []);
   const templateShortcutsRef = useRef<DbTemplate[]>([]);
   const [snippetSuggestions, setSnippetSuggestions] = useState<DbTemplate[]>([]);
   const [snippetIndex, setSnippetIndex] = useState(0);
@@ -135,12 +147,15 @@ export function Composer() {
     if (!isOpen) setShowMeetingTimes(false);
   }, [isOpen]);
 
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const applySnippet = useCallback(
     async (tmpl: DbTemplate, range?: { from: number; to: number }) => {
-      if (!editor) return;
+      const currentEditor = editorRef.current;
+      if (!currentEditor) return;
       const state = useComposerStore.getState();
       const account = accounts.find((a) => a.id === activeAccountId);
       const resolved = await interpolateVariables(tmpl.body_html, {
+        accountId: activeAccountId,
         recipientEmail: state.to[0],
         senderEmail: account?.email,
         senderName: account?.displayName ?? undefined,
@@ -149,14 +164,14 @@ export function Composer() {
 
       const targetRange = range ?? snippetTriggerRangeRef.current;
       if (targetRange && targetRange.from >= 0 && targetRange.to >= targetRange.from) {
-        editor
+        currentEditor
           .chain()
           .focus()
           .deleteRange(targetRange)
           .insertContent(resolved)
           .run();
       } else {
-        editor.chain().focus().insertContent(resolved).run();
+        currentEditor.chain().focus().insertContent(resolved).run();
       }
 
       if (tmpl.subject && !state.subject) {
@@ -165,7 +180,6 @@ export function Composer() {
       setSnippetSuggestions([]);
       snippetTriggerRangeRef.current = null;
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- editor reference is stable
     [accounts, activeAccountId, setSubject],
   );
   const applySnippetRef = useRef(applySnippet);
@@ -271,6 +285,7 @@ export function Composer() {
       },
     },
   });
+  editorRef.current = editor;
 
   // Load signature, aliases, and templates in parallel when composer opens
   useEffect(() => {
@@ -545,6 +560,48 @@ export function Composer() {
     try {
     const html = await getOutgoingHtml();
     const senderEmail = state.fromEmail ?? activeAccount.email;
+    const resolvedAttachments = state.attachments.length > 0
+      ? await Promise.all(
+          state.attachments.map(async (a) => {
+            if (!a.content && a.sourceAttachment) {
+              const bytes = await readAttachmentBytes(a.sourceAttachment);
+              if (bytes) {
+                return {
+                  filename: a.filename,
+                  mimeType: a.mimeType,
+                  content: bytesToBase64(bytes),
+                  size: bytes.byteLength,
+                };
+              }
+            }
+            return {
+              filename: a.filename,
+              mimeType: a.mimeType,
+              content: a.content,
+              size: a.size,
+            };
+          }),
+        )
+      : undefined;
+    const emptyAtt = resolvedAttachments?.find((a) => !a.content && a.size > 0);
+    if (emptyAtt) {
+      throw new Error(`Could not load attachment "${emptyAtt.filename}". Please retry.`);
+    }
+    let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+    if (state.inReplyToMessageId) {
+      try {
+        const parentMsg = await getMessageById(activeAccountId, state.inReplyToMessageId);
+        if (parentMsg) {
+          threadingHeaders = buildReplyThreadingHeaders(parentMsg);
+        } else {
+          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+        }
+      } catch {
+        const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+        if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+      }
+    }
     const raw = buildRawEmail({
       from: senderEmail,
       to: state.to,
@@ -552,15 +609,13 @@ export function Composer() {
       bcc: state.bcc.length > 0 ? state.bcc : undefined,
       subject: state.subject,
       htmlBody: html,
-      inReplyTo: state.inReplyToMessageId ?? undefined,
+      ...threadingHeaders,
       threadId: state.threadId ?? undefined,
-      attachments: state.attachments.length > 0
-        ? state.attachments.map((a) => ({
-            filename: a.filename,
-            mimeType: a.mimeType,
-            content: a.content,
-          }))
-        : undefined,
+      attachments: resolvedAttachments?.map(({ filename, mimeType, content }) => ({
+        filename,
+        mimeType,
+        content,
+      })),
     });
 
     // Get undo send delay
@@ -612,9 +667,12 @@ export function Composer() {
           action: { label: "Recover draft", onClick: restoreDraft },
         });
       } finally {
-        useComposerStore.getState().setUndoSendVisible(false);
-        useComposerStore.getState().setUndoSendRestore(null);
-        useComposerStore.getState().setUndoSendTimer(null);
+        const current = useComposerStore.getState();
+        if (current.undoSendTimer === timer) {
+          current.setUndoSendVisible(false);
+          current.setUndoSendRestore(null);
+          current.setUndoSendTimer(null);
+        }
         sendingRef.current = false;
       }
     }, delay);
@@ -658,6 +716,22 @@ export function Composer() {
         })))
       : null;
 
+    let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+    if (state.inReplyToMessageId) {
+      try {
+        const parentMsg = await getMessageById(activeAccountId, state.inReplyToMessageId);
+        if (parentMsg) {
+          threadingHeaders = buildReplyThreadingHeaders(parentMsg);
+        } else {
+          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+        }
+      } catch {
+        const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
+        if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+      }
+    }
+
     const scheduled = {
       accountId: activeAccountId,
       fromAddress: state.fromEmail ?? activeAccount.email,
@@ -674,7 +748,10 @@ export function Composer() {
       recurrenceRule: recurrenceRule ?? null,
     };
     // Android and iOS send from a native background job, which needs the finished MIME.
-    const scheduledId = await insertScheduledEmail({ ...scheduled, rawMime: buildScheduledRawMime(scheduled, activeAccount.email) });
+    const scheduledId = await insertScheduledEmail({
+      ...scheduled,
+      rawMime: buildScheduledRawMime(scheduled, activeAccount.email, threadingHeaders),
+    });
 
     stopAutoSave();
     // Delete the draft if exists
@@ -694,11 +771,16 @@ export function Composer() {
       subject: state.subject || "(No subject)",
       recurrenceRule: recurrenceRule ?? null,
       savedDraft: {
+        accountId: activeAccountId,
+        fromEmail: state.fromEmail,
+        mode: state.mode,
         to: [...state.to],
         cc: [...state.cc],
         bcc: [...state.bcc],
         subject: state.subject,
         bodyHtml: editableHtml,
+        quotedHtml: state.quotedHtml,
+        attachments: state.attachments.map((a) => ({ ...a })),
         threadId: state.threadId,
         inReplyToMessageId: state.inReplyToMessageId,
         contractActive: state.contractActive,
@@ -1141,7 +1223,11 @@ export function Composer() {
                   </div>
                   <div
                     className="border-l-[3px] border-accent/60 bg-bg-secondary/80 dark:bg-bg-secondary/50 rounded-r-lg p-3 text-xs text-text-secondary leading-relaxed max-h-48 overflow-y-auto border-y border-r border-border-secondary/50 font-sans"
-                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(quotedHtml) }}
+                    dangerouslySetInnerHTML={{
+                      __html: blockQuotedImages
+                        ? stripRemoteImages(sanitizeHtml(quotedHtml))
+                        : sanitizeHtml(quotedHtml),
+                    }}
                   />
                 </div>
               )}

@@ -144,7 +144,7 @@ describe("recipient index", () => {
       if (sql.includes("FROM accounts")) return [{ email: "me@example.com" }];
       if (sql.includes("send_as_aliases")) return [];
       if (sql.includes("mailbox_address_tokens")) return [];
-      if (sql.includes("FROM mailbox_addresses")) {
+      if (sql.includes("FROM mailbox_addresses\n")) {
         expect(params[0]).toBe("acc-1");
         return [{
           email: "ann@example.com",
@@ -194,7 +194,7 @@ describe("recipient index", () => {
     expect(setSetting).toHaveBeenCalledWith("recipient_mailbox_index_v2:acc-1", "1", { skipNotify: true });
     expect(setSetting).toHaveBeenCalledWith("recipient_contact_tokens_v1", "1", { skipNotify: true });
     expect(mockSelect.mock.calls.some((call) =>
-      sqlOf(call).includes("FROM messages") && sqlOf(call).includes("label_id = 'SPAM'"),
+      sqlOf(call).includes("FROM messages") && sqlOf(call).includes("label_id IN ('SPAM', 'TRASH')"),
     )).toBe(true);
     expect(mockExecute.mock.calls.some((call) =>
       sqlOf(call).includes("contact_name_tokens") && Array.isArray(call[1]) && call[1][0] === "pat",
@@ -223,7 +223,7 @@ describe("recipient index", () => {
     expect(mockExecute).not.toHaveBeenCalled();
 
     mockSelect.mockImplementation(async (sql: string) => {
-      if (sql.includes("FROM thread_labels") && sql.includes("label_id = 'SPAM'")) {
+      if (sql.includes("FROM thread_labels") && sql.includes("label_id IN ('SPAM', 'TRASH')")) {
         return [{ ok: 1 }];
       }
       return [];

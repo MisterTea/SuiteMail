@@ -68,9 +68,11 @@ vi.mock("@/services/db/pendingOperations", () => ({
 
 const mockNotify = vi.fn();
 const mockShouldNotify = vi.fn().mockReturnValue(true);
+const mockClearThreadNotifications = vi.fn();
 vi.mock("../notifications/notificationManager", () => ({
   queueNewEmailNotification: (...args: unknown[]) => mockNotify(...args),
   shouldNotifyForMessage: (...args: unknown[]) => mockShouldNotify(...args),
+  clearThreadNotifications: (...args: unknown[]) => mockClearThreadNotifications(...args),
 }));
 
 // Mock parseGmailMessage
@@ -342,6 +344,20 @@ describe("deltaSync incremental changes", () => {
     expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "unknown" }));
   });
 
+  it("clears thread notifications when a thread is archived remotely during delta sync", async () => {
+    vi.mocked(getThreadMessageStates).mockResolvedValue([state("m1", { is_read: 0 })]);
+    vi.mocked(getThreadLabelIds).mockResolvedValueOnce(["INBOX", "UNREAD"]);
+    const client = createMockClient(
+      [{ labelsRemoved: [{ message: { id: "m1", threadId: "t-archived" }, labelIds: ["INBOX"] }] }],
+      () => null,
+    );
+
+    await deltaSync(client, "account-1", "99");
+    vi.mocked(getThreadMessageStates).mockResolvedValue([]);
+
+    expect(mockClearThreadNotifications).toHaveBeenCalledWith("account-1", "t-archived");
+  });
+
   it("reports fetch progress during large delta syncs and stays quiet for small ones", async () => {
     const smallProgress = vi.fn();
     const smallClient = createMockClient(
@@ -372,6 +388,71 @@ describe("deltaSync incremental changes", () => {
     expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 0, total: 24 });
     expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 12, total: 24 });
     expect(largeProgress).toHaveBeenCalledWith({ phase: "messages", current: 24, total: 24 });
+  });
+
+  it("checkpoints history_id incrementally across chunks and preserves progress when a later chunk fails", async () => {
+    const history = [
+      { id: "101", messagesAdded: [{ message: { id: "m1", threadId: "m1", labelIds: ["INBOX"] } }] },
+      { id: "102", messagesAdded: [{ message: { id: "m2", threadId: "m2", labelIds: ["INBOX"] } }] },
+      { id: "103", messagesAdded: [{ message: { id: "m3", threadId: "m3", labelIds: ["INBOX"] } }] },
+      { id: "104", messagesAdded: [{ message: { id: "m4", threadId: "m4", labelIds: ["INBOX"] } }] },
+    ];
+    const client = createMockClient(history, () => null, (id) => message(id, id, ["INBOX"]));
+    let call = 0;
+    vi.mocked(client.getMessages).mockImplementation(async (ids) => {
+      call++;
+      if (call === 2) throw new GmailApiError(429, "Rate limit exceeded");
+      return new Map(ids.map((id) => [id, message(id, id, ["INBOX"])]));
+    });
+
+    await expect(
+      deltaSync(client, "account-1", "100", undefined, undefined, undefined, { chunkSize: 2 }),
+    ).rejects.toThrow("Rate limit exceeded");
+
+    // Chunk 1 (m1, m2) was persisted and history_id advanced to 102 before chunk 2 failed.
+    expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "m1" }));
+    expect(upsertMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "m2" }));
+    expect(updateAccountSyncState).toHaveBeenCalledExactlyOnceWith("account-1", "102");
+  });
+
+  it("pauses cleanly between chunks when shouldStop returns true without advancing past unprocessed items", async () => {
+    const history = [
+      { id: "101", messagesAdded: [{ message: { id: "m1", threadId: "m1", labelIds: ["INBOX"] } }] },
+      { id: "102", messagesAdded: [{ message: { id: "m2", threadId: "m2", labelIds: ["INBOX"] } }] },
+      { id: "103", messagesAdded: [{ message: { id: "m3", threadId: "m3", labelIds: ["INBOX"] } }] },
+    ];
+    const client = createMockClient(history, () => null, (id) => message(id, id, ["INBOX"]));
+    const onPaused = vi.fn();
+    let stop = false;
+    vi.mocked(client.getMessages).mockImplementation(async (ids) => {
+      stop = true;
+      return new Map(ids.map((id) => [id, message(id, id, ["INBOX"])]));
+    });
+
+    const changed = await deltaSync(client, "account-1", "100", undefined, undefined, undefined, {
+      chunkSize: 2,
+      shouldStop: () => stop,
+      onPaused,
+    });
+
+    expect(changed).toBe(true);
+    expect(onPaused).toHaveBeenCalledTimes(1);
+    expect(updateAccountSyncState).toHaveBeenCalledExactlyOnceWith("account-1", "102");
+    expect(upsertMessage).not.toHaveBeenCalledWith(expect.objectContaining({ id: "m3" }));
+  });
+
+  it("skips re-fetching messages that are already stored locally with body_cached", async () => {
+    vi.mocked(getThreadMessageStates).mockResolvedValue([state("m1", { body_cached: 1 })]);
+    const client = createMockClient([
+      { id: "101", messagesAdded: [{ message: { id: "m1", threadId: "m1", labelIds: ["INBOX"] } }] },
+    ]);
+
+    await deltaSync(client, "account-1", "100");
+    vi.mocked(getThreadMessageStates).mockResolvedValue([]);
+
+    expect(client.getMessages).not.toHaveBeenCalled();
+    expect(client.getThreads).not.toHaveBeenCalled();
+    expect(updateAccountSyncState).toHaveBeenCalledWith("account-1", "200");
   });
 });
 

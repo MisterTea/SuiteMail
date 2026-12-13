@@ -34,12 +34,20 @@ describe("resolveLabelChange", () => {
     });
   });
 
-  it("adds target and removes source for normal label move", () => {
+  it("stars a thread without removing source folder when dropped on starred", () => {
     const result = resolveLabelChange("starred", "inbox");
     expect(result).toEqual({
       addLabelIds: ["STARRED"],
-      removeLabelIds: ["INBOX"],
+      removeLabelIds: [],
+      stayInView: true,
     });
+  });
+
+  it("rejects drops on sent, drafts, snoozed, and all mail", () => {
+    expect(resolveLabelChange("sent", "inbox")).toBeNull();
+    expect(resolveLabelChange("drafts", "inbox")).toBeNull();
+    expect(resolveLabelChange("snoozed", "inbox")).toBeNull();
+    expect(resolveLabelChange("all", "inbox")).toBeNull();
   });
 
   it("works with user label IDs (not in LABEL_MAP)", () => {

@@ -5,11 +5,12 @@ vi.mock("@/services/db/connection", async (importOriginal) => {
   return {
     ...actual,
     getDb: vi.fn(),
+    withTransaction: vi.fn(),
   };
 });
 
-import { getDb } from "@/services/db/connection";
-import { deleteAllMessagesForAccount, updateMessageThreadIds } from "./messages";
+import { getDb, withTransaction } from "@/services/db/connection";
+import { deleteAllMessagesForAccount, relinkMessageId, updateMessageThreadIds } from "./messages";
 import { createMockDb } from "@/test/mocks";
 
 const mockDb = createMockDb();
@@ -18,6 +19,9 @@ describe("messages service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getDb).mockResolvedValue(mockDb as unknown as Awaited<ReturnType<typeof getDb>>);
+    vi.mocked(withTransaction).mockImplementation(async (fn) =>
+      fn(mockDb as unknown as Parameters<typeof fn>[0]),
+    );
   });
 
   describe("deleteAllMessagesForAccount", () => {
@@ -87,6 +91,25 @@ describe("messages service", () => {
       // Second chunk should have just 1 message
       const secondCall = mockDb.execute.mock.calls[1]!;
       expect(secondCall[1]).toHaveLength(3); // threadId + accountId + 1 ID
+    });
+  });
+
+  describe("relinkMessageId", () => {
+    it("defers foreign keys inside a transaction when rekeying a moved message", async () => {
+      await relinkMessageId("acc-1", "old-id", "new-id", "folder-archive");
+
+      expect(withTransaction).toHaveBeenCalledTimes(1);
+      expect(mockDb.execute).toHaveBeenNthCalledWith(1, "PRAGMA defer_foreign_keys = ON");
+      expect(mockDb.execute).toHaveBeenNthCalledWith(
+        2,
+        "UPDATE messages SET id = $1, imap_folder = COALESCE($2, imap_folder) WHERE account_id = $3 AND id = $4",
+        ["new-id", "folder-archive", "acc-1", "old-id"],
+      );
+      expect(mockDb.execute).toHaveBeenNthCalledWith(
+        3,
+        "UPDATE attachments SET message_id = $1 WHERE account_id = $2 AND message_id = $3",
+        ["new-id", "acc-1", "old-id"],
+      );
     });
   });
 });

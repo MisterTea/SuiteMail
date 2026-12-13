@@ -124,18 +124,33 @@ export async function updateLastDelivered(
   );
 }
 
+const ACTIVE_BUNDLE_THREAD_FILTER = `
+  AND t.is_filtered = 1
+  AND t.is_snoozed = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM thread_labels excluded
+    WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id
+      AND excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM bundled_threads bt
+    WHERE bt.account_id = t.account_id AND bt.thread_id = t.id
+      AND bt.held_until > CAST(strftime('%s', 'now') AS INTEGER)
+  )
+`;
+
 export async function getBundleSummary(
   accountId: string,
   category: string,
 ): Promise<{ count: number; latestSubject: string | null; latestSender: string | null }> {
   const db = await getDb();
-  // Count threads in this category that are in inbox
+  // Count active, unheld, non-Trash/Spam/Snoozed threads in this category that are in inbox
   const countRows = await db.select<{ count: number }[]>(
     `SELECT COUNT(DISTINCT t.id) as count
      FROM threads t
      JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id AND tl.label_id = 'INBOX'
      JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id AND tc.category = $2
-     WHERE t.account_id = $1`,
+     WHERE t.account_id = $1${ACTIVE_BUNDLE_THREAD_FILTER}`,
     [accountId, category],
   );
   const latestRows = await db.select<{ subject: string | null; from_name: string | null }[]>(
@@ -144,7 +159,7 @@ export async function getBundleSummary(
      JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id AND tl.label_id = 'INBOX'
      JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id AND tc.category = $2
      JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
-     WHERE t.account_id = $1
+     WHERE t.account_id = $1${ACTIVE_BUNDLE_THREAD_FILTER}
      ORDER BY t.last_message_at DESC LIMIT 1`,
     [accountId, category],
   );
@@ -162,17 +177,23 @@ export async function getBundleSummary(
 export async function getBundleSummaries(
   accountId: string,
   categories: string[],
+  readFilter?: "all" | "read" | "unread",
 ): Promise<Map<string, { count: number; latestSubject: string | null; latestSender: string | null }>> {
   if (categories.length === 0) return new Map();
   const db = await getDb();
   const placeholders = categories.map((_, i) => `$${i + 2}`).join(", ");
+  const readClause = readFilter === "unread"
+    ? " AND t.is_read = 0"
+    : readFilter === "read"
+      ? " AND t.is_read = 1"
+      : "";
 
   const countRows = await db.select<{ category: string; count: number }[]>(
     `SELECT tc.category, COUNT(DISTINCT t.id) as count
      FROM threads t
      JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id AND tl.label_id = 'INBOX'
      JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id AND tc.category IN (${placeholders})
-     WHERE t.account_id = $1
+     WHERE t.account_id = $1${ACTIVE_BUNDLE_THREAD_FILTER}${readClause}
      GROUP BY tc.category`,
     [accountId, ...categories],
   );
@@ -183,7 +204,7 @@ export async function getBundleSummaries(
      JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id AND tl.label_id = 'INBOX'
      JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id AND tc.category IN (${placeholders})
      JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
-     WHERE t.account_id = $1
+     WHERE t.account_id = $1${ACTIVE_BUNDLE_THREAD_FILTER}${readClause}
      GROUP BY tc.category
      HAVING t.last_message_at = MAX(t.last_message_at)`,
     [accountId, ...categories],

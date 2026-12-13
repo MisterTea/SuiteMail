@@ -174,4 +174,26 @@ public class BackgroundMailWorkerTest {
         // Non-inbox folder ignored
         assertNull(BackgroundMailWorker.extractGraphNotifiableMessage(graphMsg, "me@example.com", "other-folder"));
     }
+
+    @Test public void selectsBatchEntriesWithinQuotaBurstAndRaisesRunCap() throws Exception {
+        assertEquals(80, BackgroundMailWorker.MAX_DOWNLOADS_PER_RUN);
+
+        // 20 single messages (60 units each) -> 16 fit in 1,000-unit burst (960 units).
+        JSONArray messages = new JSONArray();
+        for (int i = 0; i < 20; i++) messages.put("m:msg" + i);
+        assertEquals(16, BackgroundMailWorker.selectBatchEntries(messages, 80, BackgroundMailWorker.GMAIL_BURST_UNITS).size());
+        assertEquals(5, BackgroundMailWorker.selectBatchEntries(messages, 5, BackgroundMailWorker.GMAIL_BURST_UNITS).size());
+
+        // 12 full threads (120 units each) -> 8 fit in 1,000-unit burst (960 units).
+        JSONArray threads = new JSONArray();
+        for (int i = 0; i < 12; i++) threads.put("thread" + i);
+        assertEquals(8, BackgroundMailWorker.selectBatchEntries(threads, 80, BackgroundMailWorker.GMAIL_BURST_UNITS).size());
+    }
+
+    @Test public void buildsMultipartBatchBodyForMixedMessagesAndThreads() {
+        String body = BackgroundMailWorker.buildBatchBody("b_test", Arrays.asList("m:msg1", "thread2"));
+        assertTrue(body.contains("--b_test\r\nContent-Type: application/http\r\nContent-ID: <0>\r\n\r\nGET /gmail/v1/users/me/messages/msg1?format=full\r\n\r\n"));
+        assertTrue(body.contains("--b_test\r\nContent-Type: application/http\r\nContent-ID: <1>\r\n\r\nGET /gmail/v1/users/me/threads/thread2?format=full\r\n\r\n"));
+        assertTrue(body.endsWith("--b_test--\r\n"));
+    }
 }

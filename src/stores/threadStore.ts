@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getActiveVisibleThreadIds } from "@/services/mailListCursor";
 
 export interface Thread {
   id: string;
@@ -32,6 +33,7 @@ interface ThreadState {
   toggleThreadSelection: (id: string) => void;
   selectThreadRange: (id: string) => void;
   clearMultiSelect: () => void;
+  pruneSelection: (visibleIds: readonly string[]) => void;
   selectAll: () => void;
   selectAllFromHere: () => void;
   setLoading: (loading: boolean) => void;
@@ -40,6 +42,19 @@ interface ThreadState {
   removeThreads: (ids: string[]) => void;
   setSearch: (query: string, threadIds: Set<string> | null) => void;
   clearSearch: () => void;
+}
+
+function getSelectableThreadIds(
+  state: Pick<ThreadState, "threads" | "searchThreadIds">,
+): readonly string[] {
+  const activeVisible = getActiveVisibleThreadIds();
+  if (activeVisible !== null) {
+    return activeVisible;
+  }
+  if (state.searchThreadIds !== null) {
+    return state.threads.filter((t) => state.searchThreadIds!.has(t.id)).map((t) => t.id);
+  }
+  return state.threads.map((t) => t.id);
 }
 
 export const useThreadStore = create<ThreadState>((set, get) => ({
@@ -65,33 +80,46 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
     }),
   selectThreadRange: (id) => {
     const state = get();
-    const threads = state.threads;
+    const visibleIds = getSelectableThreadIds(state);
     // Find the anchor: last selected thread or the currently viewed thread
     const anchor = state.selectedThreadId ?? [...state.selectedThreadIds].pop();
     if (!anchor) {
       set({ selectedThreadIds: new Set([id]) });
       return;
     }
-    const anchorIdx = threads.findIndex((t) => t.id === anchor);
-    const targetIdx = threads.findIndex((t) => t.id === id);
+    const anchorIdx = visibleIds.indexOf(anchor);
+    const targetIdx = visibleIds.indexOf(id);
     if (anchorIdx === -1 || targetIdx === -1) return;
     const start = Math.min(anchorIdx, targetIdx);
     const end = Math.max(anchorIdx, targetIdx);
-    const rangeIds = threads.slice(start, end + 1).map((t) => t.id);
+    const rangeIds = visibleIds.slice(start, end + 1);
     set((s) => ({
       selectedThreadIds: new Set([...s.selectedThreadIds, ...rangeIds]),
     }));
   },
   clearMultiSelect: () => set({ selectedThreadIds: new Set() }),
+  pruneSelection: (visibleIds) =>
+    set((state) => {
+      if (state.selectedThreadIds.size === 0) return state;
+      const allowed = new Set(visibleIds);
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of state.selectedThreadIds) {
+        if (allowed.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? { selectedThreadIds: next } : state;
+    }),
   selectAll: () => {
-    const threads = get().threads;
-    set({ selectedThreadIds: new Set(threads.map((t) => t.id)) });
+    const visibleIds = getSelectableThreadIds(get());
+    set({ selectedThreadIds: new Set(visibleIds) });
   },
   selectAllFromHere: () => {
-    const { threads, selectedThreadId } = get();
-    const idx = threads.findIndex((t) => t.id === selectedThreadId);
+    const state = get();
+    const visibleIds = getSelectableThreadIds(state);
+    const idx = state.selectedThreadId ? visibleIds.indexOf(state.selectedThreadId) : -1;
     const startIdx = idx === -1 ? 0 : idx;
-    const ids = threads.slice(startIdx).map((t) => t.id);
+    const ids = visibleIds.slice(startIdx);
     set((s) => ({
       selectedThreadIds: new Set([...s.selectedThreadIds, ...ids]),
     }));
@@ -134,6 +162,16 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
         selectedThreadIds: next,
       };
     }),
-  setSearch: (query, threadIds) => set({ searchQuery: query, searchThreadIds: threadIds }),
+  setSearch: (query, threadIds) =>
+    set((state) => {
+      if (threadIds === null || state.selectedThreadIds.size === 0) {
+        return { searchQuery: query, searchThreadIds: threadIds };
+      }
+      const next = new Set<string>();
+      for (const id of state.selectedThreadIds) {
+        if (threadIds.has(id)) next.add(id);
+      }
+      return { searchQuery: query, searchThreadIds: threadIds, selectedThreadIds: next };
+    }),
   clearSearch: () => set({ searchQuery: "", searchThreadIds: null }),
 }));

@@ -100,6 +100,9 @@ export interface DeltaCheckResult {
   uidvalidity: number;
   new_uids: number[];
   uidvalidity_changed: boolean;
+  existing_uids?: number[];
+  unseen_uids?: number[];
+  flagged_uids?: number[];
 }
 
 // ---------- SMTP types ----------

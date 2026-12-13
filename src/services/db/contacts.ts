@@ -53,8 +53,14 @@ export async function hideRecipientSuggestion(email: string): Promise<void> {
  * Backfill contacts from everyone who has emailed the user in `messages`,
  * skipping the user's own account emails and any previously deleted contacts.
  */
-export async function syncContactsFromMessages(): Promise<void> {
+export async function syncContactsFromMessages(accountId?: string): Promise<void> {
   const db = await getDb();
+  const params: unknown[] = [];
+  let accountClause = "";
+  if (accountId) {
+    params.push(accountId);
+    accountClause = ` AND messages.account_id = $1`;
+  }
   await db.execute(
     `INSERT OR IGNORE INTO contacts (id, email, display_name, frequency, last_contacted_at)
      SELECT
@@ -66,7 +72,7 @@ export async function syncContactsFromMessages(): Promise<void> {
      FROM messages
      WHERE from_address IS NOT NULL
        AND TRIM(from_address) != ''
-       AND INSTR(from_address, '@') > 0
+       AND INSTR(from_address, '@') > 0${accountClause}
        AND NOT EXISTS (
          SELECT 1 FROM accounts a
          WHERE LOWER(TRIM(a.email)) = LOWER(TRIM(messages.from_address))
@@ -79,20 +85,49 @@ export async function syncContactsFromMessages(): Promise<void> {
          SELECT 1 FROM thread_labels tl
          WHERE tl.account_id = messages.account_id
            AND tl.thread_id = messages.thread_id
-           AND tl.label_id = 'SPAM'
+           AND tl.label_id IN ('SPAM', 'TRASH')
        )
      GROUP BY LOWER(TRIM(from_address))`,
+    params.length > 0 ? params : undefined,
   );
 }
 
 /**
  * Get all contacts, ordered by frequency descending.
+ * When `accountId` is provided, scopes message-derived contacts to non-Trash/non-Spam
+ * senders in that account while still preserving manually added contacts.
  */
 export async function getAllContacts(
   limit = 500,
   offset = 0,
+  accountId?: string,
 ): Promise<DbContact[]> {
   const db = await getDb();
+  if (accountId) {
+    return db.select<DbContact[]>(
+      `SELECT c.* FROM contacts c
+       WHERE (
+         EXISTS (
+           SELECT 1 FROM messages m
+           WHERE m.account_id = $1
+             AND LOWER(TRIM(m.from_address)) = LOWER(TRIM(c.email))
+             AND NOT EXISTS (
+               SELECT 1 FROM thread_labels tl
+               WHERE tl.account_id = m.account_id
+                 AND tl.thread_id = m.thread_id
+                 AND tl.label_id IN ('SPAM', 'TRASH')
+             )
+         )
+         OR NOT EXISTS (
+           SELECT 1 FROM messages m2
+           WHERE LOWER(TRIM(m2.from_address)) = LOWER(TRIM(c.email))
+         )
+       )
+       ORDER BY c.frequency DESC, c.display_name ASC
+       LIMIT $2 OFFSET $3`,
+      [accountId, limit, offset],
+    );
+  }
   return db.select<DbContact[]>(
     `SELECT * FROM contacts
      ORDER BY frequency DESC, display_name ASC
@@ -172,7 +207,33 @@ export async function upsertContact(
 
 export async function getContactByEmail(
   email: string,
+  accountId?: string,
 ): Promise<DbContact | null> {
+  if (accountId) {
+    return selectFirstBy<DbContact>(
+      `SELECT c.* FROM contacts c
+       WHERE c.email = $1
+         AND (
+           EXISTS (
+             SELECT 1 FROM messages m
+             WHERE m.account_id = $2
+               AND LOWER(TRIM(m.from_address)) = LOWER(TRIM(c.email))
+               AND NOT EXISTS (
+                 SELECT 1 FROM thread_labels tl
+                 WHERE tl.account_id = m.account_id
+                   AND tl.thread_id = m.thread_id
+                   AND tl.label_id IN ('SPAM', 'TRASH')
+               )
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM messages m2
+             WHERE LOWER(TRIM(m2.from_address)) = LOWER(TRIM(c.email))
+           )
+         )
+       LIMIT 1`,
+      [normalizeEmail(email), accountId],
+    );
+  }
   return selectFirstBy<DbContact>(
     "SELECT * FROM contacts WHERE email = $1 LIMIT 1",
     [normalizeEmail(email)],
@@ -187,12 +248,25 @@ export interface ContactStats {
 
 export async function getContactStats(
   email: string,
+  accountId?: string,
 ): Promise<ContactStats> {
   const db = await getDb();
+  const params: unknown[] = [normalizeEmail(email)];
+  let accountClause = "";
+  if (accountId) {
+    params.push(accountId);
+    accountClause = ` AND m.account_id = $${params.length}`;
+  }
   const rows = await db.select<{ cnt: number; first_date: number | null; last_date: number | null }[]>(
-    `SELECT COUNT(*) as cnt, MIN(date) as first_date, MAX(date) as last_date
-     FROM messages WHERE from_address = $1`,
-    [normalizeEmail(email)],
+    `SELECT COUNT(*) as cnt, MIN(m.date) as first_date, MAX(m.date) as last_date
+     FROM messages m
+     WHERE m.from_address = $1${accountClause}
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )`,
+    params,
   );
   const row = rows[0];
   return {
@@ -205,16 +279,29 @@ export async function getContactStats(
 export async function getRecentThreadsWithContact(
   email: string,
   limit = 5,
+  accountId?: string,
 ): Promise<{ thread_id: string; subject: string | null; last_message_at: number | null }[]> {
   const db = await getDb();
+  const params: unknown[] = [normalizeEmail(email)];
+  let accountClause = "";
+  if (accountId) {
+    params.push(accountId);
+    accountClause = ` AND m.account_id = $${params.length}`;
+  }
+  params.push(limit);
   return db.select(
     `SELECT DISTINCT t.id as thread_id, t.subject, t.last_message_at
      FROM threads t
      INNER JOIN messages m ON m.account_id = t.account_id AND m.thread_id = t.id
-     WHERE m.from_address = $1
+     WHERE m.from_address = $1${accountClause}
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )
      ORDER BY t.last_message_at DESC
-     LIMIT $2`,
-    [normalizeEmail(email), limit],
+     LIMIT $${params.length}`,
+    params,
   );
 }
 
@@ -249,16 +336,29 @@ export async function updateContactNotes(
 export async function getAttachmentsFromContact(
   email: string,
   limit = 5,
+  accountId?: string,
 ): Promise<ContactAttachment[]> {
   const db = await getDb();
+  const params: unknown[] = [normalizeEmail(email)];
+  let accountClause = "";
+  if (accountId) {
+    params.push(accountId);
+    accountClause = ` AND m.account_id = $${params.length}`;
+  }
+  params.push(limit);
   return db.select<ContactAttachment[]>(
     `SELECT a.filename, a.mime_type, a.size, m.date
      FROM attachments a
      INNER JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
-     WHERE m.from_address = $1 AND a.is_inline = 0 AND a.filename IS NOT NULL
+     WHERE m.from_address = $1${accountClause} AND a.is_inline = 0 AND a.filename IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )
      ORDER BY m.date DESC
-     LIMIT $2`,
-    [normalizeEmail(email), limit],
+     LIMIT $${params.length}`,
+    params,
   );
 }
 
@@ -276,6 +376,7 @@ const PUBLIC_DOMAINS = new Set([
 export async function getContactsFromSameDomain(
   email: string,
   limit = 5,
+  accountId?: string,
 ): Promise<SameDomainContact[]> {
   const normalized = normalizeEmail(email);
   const atIdx = normalized.indexOf("@");
@@ -285,6 +386,32 @@ export async function getContactsFromSameDomain(
   if (PUBLIC_DOMAINS.has(domain)) return [];
 
   const db = await getDb();
+  if (accountId) {
+    return db.select<SameDomainContact[]>(
+      `SELECT c.email, c.display_name, c.avatar_url FROM contacts c
+       WHERE c.email LIKE $1 AND c.email != $2
+         AND (
+           EXISTS (
+             SELECT 1 FROM messages m
+             WHERE m.account_id = $3
+               AND LOWER(TRIM(m.from_address)) = LOWER(TRIM(c.email))
+               AND NOT EXISTS (
+                 SELECT 1 FROM thread_labels tl
+                 WHERE tl.account_id = m.account_id
+                   AND tl.thread_id = m.thread_id
+                   AND tl.label_id IN ('SPAM', 'TRASH')
+               )
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM messages m2
+             WHERE LOWER(TRIM(m2.from_address)) = LOWER(TRIM(c.email))
+           )
+         )
+       ORDER BY c.frequency DESC
+       LIMIT $4`,
+      [`%@${domain}`, normalized, accountId, limit],
+    );
+  }
   return db.select<SameDomainContact[]>(
     `SELECT email, display_name, avatar_url FROM contacts
      WHERE email LIKE $1 AND email != $2
@@ -299,13 +426,25 @@ export async function getContactsFromSameDomain(
  */
 export async function getLatestAuthResult(
   email: string,
+  accountId?: string,
 ): Promise<string | null> {
   const db = await getDb();
+  const params: unknown[] = [normalizeEmail(email)];
+  let accountClause = "";
+  if (accountId) {
+    params.push(accountId);
+    accountClause = ` AND m.account_id = $${params.length}`;
+  }
   const rows = await db.select<{ auth_results: string | null }[]>(
-    `SELECT auth_results FROM messages
-     WHERE from_address = $1 AND auth_results IS NOT NULL
-     ORDER BY date DESC LIMIT 1`,
-    [normalizeEmail(email)],
+    `SELECT m.auth_results FROM messages m
+     WHERE m.from_address = $1${accountClause} AND m.auth_results IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+           AND excluded.label_id IN ('TRASH', 'SPAM')
+       )
+     ORDER BY m.date DESC LIMIT 1`,
+    params,
   );
   return rows[0]?.auth_results ?? null;
 }

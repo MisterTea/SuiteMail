@@ -17,8 +17,11 @@ final class BackgroundMail {
     private let identifier = "com.suitemail.app.gmail-refresh"
     private let backfillIdentifier = "com.suitemail.app.gmail-backfill"
     private static let backfillPageSize = 500
-    /// 10 metadata threads = 100 quota units per burst (gentle on Gmail's per-user sliding window).
-    private static let backfillChunkSize = 10
+    /// 25 metadata threads per batch (matches foreground initialSync and fits one Gmail quota burst).
+    private static let backfillChunkSize = 25
+    /// Cap notification metadata lookups per background refresh, batched up to 50 per HTTP request.
+    private static let maxNotificationMetadataPerRun = 80
+    private static let notificationMetadataBatchSize = 50
     private static let defaultSyncDays = 365
     private static let backfillBatchURL = URL(string: "https://www.googleapis.com/batch/gmail/v1")!
     private var foreground = false
@@ -742,58 +745,44 @@ final class BackgroundMail {
         }
         guard !addedMessageIDs.isEmpty else { return }
 
-        // Newest messages first.
-        let ordered = Array(addedMessageIDs.reversed())
+        // Newest messages first, capped per wake-up and fetched via Gmail's batch endpoint when >=2.
+        let ordered = Array(addedMessageIDs.reversed().prefix(Self.maxNotificationMetadataPerRun))
+        let metadataById = await fetchNotificationMetadata(messageIDs: ordered, token: token, deadline: deadline)
         var arrivals: [NotifiableMessage] = []
         for msgId in ordered {
             guard !Task.isCancelled, Date() < deadline else { break }
-            guard let encoded = msgId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                  var components = URLComponents(string: GoogleMail.base + "/messages/" + encoded) else { continue }
-            components.queryItems = [
-                URLQueryItem(name: "format", value: "metadata"),
-                URLQueryItem(name: "metadataHeaders", value: "From"),
-                URLQueryItem(name: "metadataHeaders", value: "Subject"),
-            ]
-            guard let url = components.url else { continue }
-            do {
-                let response = try await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token],
-                                                           timeout: min(5, max(0.1, deadline.timeIntervalSinceNow)))
-                guard response.http.statusCode == 200,
-                      let json = try JSONSerialization.jsonObject(with: response.data) as? [String: Any] else { continue }
-                let labels = json["labelIds"] as? [String] ?? []
-                guard labels.contains("INBOX"), labels.contains("UNREAD"),
-                      !labels.contains("SENT"), !labels.contains("DRAFT"),
-                      !labels.contains("TRASH"), !labels.contains("SPAM") else {
-                    if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
-                    continue
-                }
-                let threadId = json["threadId"] as? String ?? msgId
-                let payload = json["payload"] as? [String: Any]
-                let headers = payload?["headers"] as? [[String: Any]] ?? []
-                let fromRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("From") == .orderedSame }?["value"] as? String ?? ""
-                let subjectRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("Subject") == .orderedSame }?["value"] as? String ?? ""
-                let sender = Self.parseSender(fromRaw)
-                if sender.address.caseInsensitiveCompare(accountEmail) == .orderedSame {
-                    if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
-                    continue
-                }
-                guard await shouldNotifyForAccount(accountId: accountId, fromAddress: sender.address) else { continue }
-                let subject = subjectRaw.trimmingCharacters(in: .whitespacesAndNewlines)
-                let snippet = MailNotificationSummary.decodeHtmlEntities(json["snippet"] as? String ?? "")
-                    .components(separatedBy: .whitespacesAndNewlines)
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
-                arrivals.append(NotifiableMessage(
-                    messageId: msgId,
-                    threadId: threadId,
-                    fromName: sender.name,
-                    fromAddress: sender.address,
-                    subject: subject.isEmpty ? "(No subject)" : subject,
-                    snippet: snippet
-                ))
-            } catch {
+            guard let json = metadataById[msgId] else { continue }
+            let labels = json["labelIds"] as? [String] ?? []
+            guard labels.contains("INBOX"), labels.contains("UNREAD"),
+                  !labels.contains("SENT"), !labels.contains("DRAFT"),
+                  !labels.contains("TRASH"), !labels.contains("SPAM") else {
+                if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
                 continue
             }
+            let threadId = json["threadId"] as? String ?? msgId
+            let payload = json["payload"] as? [String: Any]
+            let headers = payload?["headers"] as? [[String: Any]] ?? []
+            let fromRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("From") == .orderedSame }?["value"] as? String ?? ""
+            let subjectRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("Subject") == .orderedSame }?["value"] as? String ?? ""
+            let sender = Self.parseSender(fromRaw)
+            if sender.address.caseInsensitiveCompare(accountEmail) == .orderedSame {
+                if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
+                continue
+            }
+            guard await shouldNotifyForAccount(accountId: accountId, fromAddress: sender.address) else { continue }
+            let subject = subjectRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let snippet = MailNotificationSummary.decodeHtmlEntities(json["snippet"] as? String ?? "")
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            arrivals.append(NotifiableMessage(
+                messageId: msgId,
+                threadId: threadId,
+                fromName: sender.name,
+                fromAddress: sender.address,
+                subject: subject.isEmpty ? "(No subject)" : subject,
+                snippet: snippet
+            ))
         }
 
         if arrivals.count > Self.maxIndividualNotifications {
@@ -1216,6 +1205,69 @@ final class BackgroundMail {
         }
         if sawUnauthorized { throw BackfillError.http(401) }
         return threads
+    }
+
+    private func fetchNotificationMetadata(messageIDs: [String], token: String, deadline: Date) async -> [String: [String: Any]] {
+        var results: [String: [String: Any]] = [:]
+        var index = 0
+        while index < messageIDs.count {
+            guard !Task.isCancelled, Date() < deadline else { break }
+            let end = min(index + Self.notificationMetadataBatchSize, messageIDs.count)
+            let chunk = Array(messageIDs[index..<end])
+            index = end
+            let remaining = max(0.1, deadline.timeIntervalSinceNow)
+            if chunk.count == 1, let msgId = chunk.first {
+                guard let encoded = msgId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                      var components = URLComponents(string: GoogleMail.base + "/messages/" + encoded) else { continue }
+                components.queryItems = [
+                    URLQueryItem(name: "format", value: "metadata"),
+                    URLQueryItem(name: "metadataHeaders", value: "From"),
+                    URLQueryItem(name: "metadataHeaders", value: "Subject"),
+                ]
+                guard let url = components.url,
+                      let response = try? await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token],
+                                                                   timeout: min(5, remaining)),
+                      response.http.statusCode == 200,
+                      let json = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any] else { continue }
+                results[msgId] = json
+                continue
+            }
+            let boundary = "suitemail_notify_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let body = Self.buildNotificationMetadataBatchBody(boundary: boundary, messageIDs: chunk)
+            guard let response = try? await GoogleMail.request(
+                Self.backfillBatchURL,
+                method: "POST",
+                headers: [
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "multipart/mixed; boundary=" + boundary,
+                ],
+                body: body,
+                timeout: min(10, remaining)
+            ), (200..<300).contains(response.http.statusCode) else { continue }
+            let contentType = response.http.value(forHTTPHeaderField: "Content-Type") ?? ""
+            let text = String(decoding: response.data, as: UTF8.self)
+            let parts = Self.parseBackfillBatchResponse(contentType: contentType, text: text)
+            for (partIndex, msgId) in chunk.enumerated() {
+                guard let part = parts[String(partIndex)],
+                      (200..<300).contains(part.status),
+                      !part.body.isEmpty,
+                      let data = part.body.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                results[msgId] = json
+            }
+        }
+        return results
+    }
+
+    private static func buildNotificationMetadataBatchBody(boundary: String, messageIDs: [String]) -> String {
+        var result = ""
+        for (index, id) in messageIDs.enumerated() {
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+            result += "--\(boundary)\r\nContent-Type: application/http\r\nContent-ID: <\(index)>\r\n\r\n"
+            result += "GET /gmail/v1/users/me/messages/\(encoded)?format=metadata&metadataHeaders=From&metadataHeaders=Subject\r\n\r\n"
+        }
+        result += "--\(boundary)--\r\n"
+        return result
     }
 
     private static func buildBackfillBatchBody(boundary: String, threadIDs: [String]) -> String {

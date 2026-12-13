@@ -21,7 +21,7 @@ beforeEach(() => {
     CREATE TABLE labels (account_id TEXT, id TEXT, imap_folder_path TEXT);
     CREATE TABLE thread_labels (account_id TEXT, thread_id TEXT, label_id TEXT);
     CREATE TABLE threads (account_id TEXT, id TEXT, subject TEXT, snippet TEXT, last_message_at INTEGER,
-      is_read INTEGER, is_starred INTEGER DEFAULT 0, is_pinned INTEGER DEFAULT 0, is_filtered INTEGER DEFAULT 1);
+      is_read INTEGER, is_starred INTEGER DEFAULT 0, is_pinned INTEGER DEFAULT 0, is_filtered INTEGER DEFAULT 1, is_snoozed INTEGER DEFAULT 0);
     CREATE TABLE messages (account_id TEXT, thread_id TEXT, id TEXT, from_name TEXT, from_address TEXT,
       to_addresses TEXT, snippet TEXT, date INTEGER, imap_folder TEXT);
     INSERT INTO accounts VALUES ('work', 'me@work.test'), ('home', 'me@home.test');

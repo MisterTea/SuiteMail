@@ -40,6 +40,7 @@ pub struct GraphAttachmentDto {
     pub content_type: Option<String>,
     pub size: i64,
     pub is_inline: bool,
+    pub content_id: Option<String>,
 }
 
 #[derive(Serialize)]

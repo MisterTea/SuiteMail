@@ -7,7 +7,9 @@ import {
 } from "@/services/db/signatures";
 
 export function SignatureSelector() {
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const viewedAccountId = useAccountStore((s) => s.activeAccountId);
+  const composerAccountId = useComposerStore((s) => s.accountId);
+  const activeAccountId = composerAccountId ?? viewedAccountId;
   const isOpen = useComposerStore((s) => s.isOpen);
   const signatureId = useComposerStore((s) => s.signatureId);
   const setSignatureHtml = useComposerStore((s) => s.setSignatureHtml);
@@ -15,7 +17,10 @@ export function SignatureSelector() {
   const [signatures, setSignatures] = useState<DbSignature[]>([]);
 
   useEffect(() => {
-    if (!isOpen || !activeAccountId) return;
+    if (!isOpen || !activeAccountId) {
+      setSignatures([]);
+      return;
+    }
     let cancelled = false;
     getSignaturesForAccount(activeAccountId).then((sigs) => {
       if (!cancelled) setSignatures(sigs);

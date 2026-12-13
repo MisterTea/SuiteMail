@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { X, ExternalLink } from "lucide-react";
 import { useTaskStore } from "@/stores/taskStore";
+import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
   getTasksForThread,
@@ -45,9 +46,10 @@ export function TaskSidebar({ accountId, threadId }: TaskSidebarProps) {
     // Refresh
     const tasks = await getTasksForThread(accountId, threadId);
     setThreadTasks(tasks);
-    useTaskStore.getState().setIncompleteCount(
-      useTaskStore.getState().incompleteCount + 1,
-    );
+    if (accountId === useAccountStore.getState().activeAccountId) {
+      const count = await getIncompleteTaskCount(accountId);
+      useTaskStore.getState().setIncompleteCount(count);
+    }
     return id;
   }, [accountId, threadId, setThreadTasks]);
 
@@ -65,16 +67,20 @@ export function TaskSidebar({ accountId, threadId }: TaskSidebarProps) {
     const tasks = await getTasksForThread(accountId, threadId);
     setThreadTasks(tasks);
     // Update count
-    const count = await getIncompleteTaskCount(accountId);
-    useTaskStore.getState().setIncompleteCount(count);
+    if (accountId === useAccountStore.getState().activeAccountId) {
+      const count = await getIncompleteTaskCount(accountId);
+      useTaskStore.getState().setIncompleteCount(count);
+    }
   }, [accountId, threadId, setThreadTasks, threadTasks]);
 
   const handleDelete = useCallback(async (id: string) => {
     await dbDeleteTask(id);
     const tasks = await getTasksForThread(accountId, threadId);
     setThreadTasks(tasks);
-    const count = await getIncompleteTaskCount(accountId);
-    useTaskStore.getState().setIncompleteCount(count);
+    if (accountId === useAccountStore.getState().activeAccountId) {
+      const count = await getIncompleteTaskCount(accountId);
+      useTaskStore.getState().setIncompleteCount(count);
+    }
   }, [accountId, threadId, setThreadTasks]);
 
   // Load subtasks for each task

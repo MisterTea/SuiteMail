@@ -24,7 +24,7 @@ import { getMessageIdsForThreads, upsertMessage } from "../db/messages";
 import { upsertThread, setThreadLabels, getThreadLabelIds } from "../db/threads";
 import { markEmailFiltered } from "../filters/filterEngine";
 import { syncConversationLabelsToRemote } from "../imap/metadataSidecarSync";
-import { getDb } from "../db/connection";
+import { getDb, withTransaction } from "../db/connection";
 
 /**
  * Decode base64url (Gmail/RFC 4648 URL-safe, no padding) to a UTF-8 string.
@@ -98,6 +98,90 @@ function extractSnippet(raw: string, maxLen = 200): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLen);
+}
+
+function decodeMimeTransfer(content: string, encoding: string): string {
+  const enc = encoding.trim().toLowerCase();
+  if (enc === "base64") {
+    try {
+      const cleaned = content.replace(/\s+/g, "");
+      const binary = atob(cleaned);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new TextDecoder("utf-8").decode(bytes);
+    } catch {
+      return content;
+    }
+  }
+  if (enc === "quoted-printable") {
+    return content
+      .replace(/=\r?\n/g, "")
+      .replace(/=([0-9A-Fa-f]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return content;
+}
+
+/**
+ * Extract clean text/html and text/plain bodies from a raw RFC 2822 message
+ * (recursively traversing multipart/mixed and multipart/alternative parts).
+ */
+function extractMimeBodies(
+  raw: string,
+  topContentType: string,
+): { bodyHtml: string | null; bodyText: string | null } {
+  const sepIdx = raw.indexOf("\r\n\r\n");
+  if (sepIdx === -1) return { bodyHtml: null, bodyText: null };
+
+  const body = raw.slice(sepIdx + 4);
+  const ctLower = topContentType.toLowerCase();
+  const boundaryMatch = topContentType.match(/boundary="?([^";\s]+)"?/i);
+
+  if (boundaryMatch && ctLower.includes("multipart/")) {
+    const boundary = boundaryMatch[1]!;
+    const parts = body.split(`--${boundary}`);
+    let bodyHtml: string | null = null;
+    let bodyText: string | null = null;
+
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (!trimmed || trimmed === "--" || trimmed.startsWith("--")) continue;
+      const partNormalized = part.replace(/^\r?\n/, "");
+      const partHeaders = parseBasicHeaders(partNormalized);
+      const partCt = partHeaders.get("content-type") ?? "text/plain";
+      const partDisp = (partHeaders.get("content-disposition") ?? "").toLowerCase();
+      if (partDisp.includes("attachment")) continue;
+
+      if (partCt.toLowerCase().includes("multipart/")) {
+        const nested = extractMimeBodies(partNormalized, partCt);
+        if (!bodyHtml && nested.bodyHtml) bodyHtml = nested.bodyHtml;
+        if (!bodyText && nested.bodyText) bodyText = nested.bodyText;
+        continue;
+      }
+
+      const partBodyIdx = partNormalized.indexOf("\r\n\r\n");
+      if (partBodyIdx === -1) continue;
+      const rawPartBody = partNormalized.slice(partBodyIdx + 4).replace(/\r?\n$/, "");
+      const decoded = decodeMimeTransfer(
+        rawPartBody,
+        partHeaders.get("content-transfer-encoding") ?? "",
+      );
+
+      if (partCt.toLowerCase().includes("text/html") && !bodyHtml) {
+        bodyHtml = decoded;
+      } else if (partCt.toLowerCase().includes("text/plain") && !bodyText) {
+        bodyText = decoded;
+      }
+    }
+
+    return { bodyHtml, bodyText };
+  }
+
+  const headers = parseBasicHeaders(raw);
+  const decoded = decodeMimeTransfer(body, headers.get("content-transfer-encoding") ?? "");
+  if (ctLower.includes("text/html")) {
+    return { bodyHtml: decoded, bodyText: null };
+  }
+  return { bodyHtml: null, bodyText: decoded };
 }
 
 /**
@@ -291,7 +375,9 @@ export class ImapSmtpProvider implements EmailProvider {
     const effectiveThreadId = await this.resolveThreadId(threadId, messageIds);
     if (!effectiveThreadId) return;
     const existingLabels = await getThreadLabelIds(this.accountId, effectiveThreadId);
-    const updatedLabels = existingLabels.filter((l) => l !== "INBOX");
+    const updatedLabels = existingLabels.filter(
+      (l) => l !== "INBOX" && l !== "SNOOZED" && l !== "TRASH" && l !== "SPAM",
+    );
     if (!updatedLabels.includes("archive")) {
       updatedLabels.push("archive");
     }
@@ -308,7 +394,9 @@ export class ImapSmtpProvider implements EmailProvider {
     const effectiveThreadId = await this.resolveThreadId(threadId, messageIds);
     if (!effectiveThreadId) return;
     const existingLabels = await getThreadLabelIds(this.accountId, effectiveThreadId);
-    const updatedLabels = existingLabels.filter((l) => l !== "INBOX");
+    const updatedLabels = existingLabels.filter(
+      (l) => l !== "INBOX" && l !== "SNOOZED" && l !== "SPAM",
+    );
     if (!updatedLabels.includes("TRASH")) {
       updatedLabels.push("TRASH");
     }
@@ -317,11 +405,14 @@ export class ImapSmtpProvider implements EmailProvider {
   }
 
   async permanentDelete(
-    _threadId: string,
-    _messageIds: string[],
+    threadId: string,
+    messageIds: string[],
   ): Promise<void> {
+    const ids = messageIds.length > 0
+      ? messageIds
+      : (await getMessageIdsForThreads(this.accountId, [threadId])).get(threadId) ?? [];
     const config = await this.getImapConfig();
-    const grouped = this.groupByFolder(_messageIds);
+    const grouped = this.groupByFolder(ids);
 
     for (const [folder, uids] of grouped) {
       await imapDeleteMessages(config, folder, uids);
@@ -345,12 +436,15 @@ export class ImapSmtpProvider implements EmailProvider {
   }
 
   async star(
-    _threadId: string,
-    _messageIds: string[],
+    threadId: string,
+    messageIds: string[],
     starred: boolean,
   ): Promise<void> {
+    const ids = messageIds.length > 0
+      ? messageIds
+      : (await getMessageIdsForThreads(this.accountId, [threadId])).get(threadId) ?? [];
     const config = await this.getImapConfig();
-    const grouped = this.groupByFolder(_messageIds);
+    const grouped = this.groupByFolder(ids);
 
     for (const [folder, uids] of grouped) {
       await imapSetFlags(config, folder, uids, ["Flagged"], starred);
@@ -369,12 +463,14 @@ export class ImapSmtpProvider implements EmailProvider {
     const existingLabels = await getThreadLabelIds(this.accountId, effectiveThreadId);
     let updatedLabels: string[];
     if (isSpam) {
-      updatedLabels = existingLabels.filter((l) => l !== "INBOX");
+      updatedLabels = existingLabels.filter(
+        (l) => l !== "INBOX" && l !== "SNOOZED" && l !== "TRASH",
+      );
       if (!updatedLabels.includes("SPAM")) {
         updatedLabels.push("SPAM");
       }
     } else {
-      updatedLabels = existingLabels.filter((l) => l !== "SPAM");
+      updatedLabels = existingLabels.filter((l) => l !== "SPAM" && l !== "TRASH");
       if (!updatedLabels.includes("INBOX")) {
         updatedLabels.push("INBOX");
       }
@@ -392,20 +488,32 @@ export class ImapSmtpProvider implements EmailProvider {
     // Do not change the IMAP folder.
     const effectiveThreadId = await this.resolveThreadId(threadId, messageIds);
     if (!effectiveThreadId) return;
-    const mapping = mapFolderToLabel({
-      path: folderPath,
-      name: folderPath.split("/").pop() ?? folderPath,
-      delimiter: "/",
-      special_use: null,
-      raw_path: folderPath,
-      exists: 0,
-      unseen: 0,
-    });
-    const targetLabel = mapping.labelId;
+    let targetLabel: string;
+    if (folderPath.startsWith("label:")) {
+      // User metadata labels (`label:<name>`) are already canonical label IDs;
+      // do not pass them through mapFolderToLabel (which would create `folder-label:<name>`).
+      targetLabel = folderPath;
+    } else {
+      const normalizedPath = folderPath.startsWith("folder-")
+        ? folderPath.slice("folder-".length)
+        : folderPath;
+      const mapping = mapFolderToLabel({
+        path: normalizedPath,
+        name: normalizedPath.split("/").pop() ?? normalizedPath,
+        delimiter: "/",
+        special_use: null,
+        raw_path: normalizedPath,
+        exists: 0,
+        unseen: 0,
+      });
+      targetLabel = mapping.labelId;
+    }
     const existingLabels = await getThreadLabelIds(this.accountId, effectiveThreadId);
     let updatedLabels = existingLabels;
-    if (targetLabel !== "INBOX") {
-      updatedLabels = updatedLabels.filter((l) => l !== "INBOX");
+    if (targetLabel === "INBOX") {
+      updatedLabels = updatedLabels.filter((l) => l !== "TRASH" && l !== "SPAM" && l !== "archive" && l !== "SNOOZED");
+    } else {
+      updatedLabels = updatedLabels.filter((l) => l !== "INBOX" && l !== "TRASH" && l !== "SPAM" && l !== "SNOOZED");
     }
     if (!updatedLabels.includes(targetLabel)) {
       updatedLabels = [...updatedLabels, targetLabel];
@@ -505,66 +613,74 @@ export class ImapSmtpProvider implements EmailProvider {
     // For new compositions, create a new thread.
     const effectiveThreadId = threadId ?? messageId;
 
-    if (threadId) {
-      // Reply: add SENT label to existing thread
-      const existingLabels = await getThreadLabelIds(this.accountId, threadId);
-      if (!existingLabels.includes("SENT")) {
-        const updated = [...existingLabels, "SENT"];
-        await setThreadLabels(this.accountId, threadId, updated);
-        await syncConversationLabelsToRemote(this.accountId, threadId, updated).catch(() => {});
-      }
-    } else {
-      // New thread: create thread record
-      await upsertThread({
-        id: effectiveThreadId,
-        accountId: this.accountId,
-        subject,
-        snippet,
-        lastMessageAt: now,
-        messageCount: 1,
-        isRead: true,
-        isStarred: false,
-        isImportant: false,
-        hasAttachments: false,
-        isFiltered: true,
-      });
-      await setThreadLabels(this.accountId, effectiveThreadId, ["SENT"]);
-      await syncConversationLabelsToRemote(this.accountId, effectiveThreadId, ["SENT"]).catch(() => {});
-      await markEmailFiltered(this.accountId, effectiveThreadId, true).catch(() => {});
-    }
-
     // Extract sender name from "Name <email>" format
     const fromNameMatch = from.match(/^([^<]*)<[^>]+>/);
     const fromName = fromNameMatch ? fromNameMatch[1]!.trim() : null;
     const fromAddress = from.replace(/.*<([^>]+)>.*/, "$1").trim();
 
-    // Parse body for HTML and text
-    const bodyStart = raw.indexOf("\r\n\r\n");
-    const bodyHtml = bodyStart !== -1 ? raw.slice(bodyStart + 4) : null;
+    // Parse body for HTML and plain text (handling multipart/alternative & multipart/mixed)
+    const { bodyHtml, bodyText } = extractMimeBodies(raw, headers.get("content-type") ?? "");
 
-    await upsertMessage({
-      id: messageId,
-      accountId: this.accountId,
-      threadId: effectiveThreadId,
-      fromAddress,
-      fromName,
-      toAddresses: to,
-      ccAddresses: cc,
-      bccAddresses: null, // BCC is intentionally omitted from stored messages
-      replyTo: null,
-      subject,
-      snippet,
-      date: now,
-      isRead: true,
-      isStarred: false,
-      bodyHtml: bodyHtml ? bodyHtml.slice(0, 50000) : null, // Limit stored body size
-      bodyText: snippet,
-      rawSize: raw.length,
-      internalDate: now,
-      messageIdHeader,
-      referencesHeader: references,
-      inReplyToHeader: inReplyTo,
+    let labelsToSyncRemote: string[] | null = null;
+    await withTransaction(async () => {
+      if (threadId) {
+        // Reply: add SENT label to existing thread
+        const existingLabels = await getThreadLabelIds(this.accountId, threadId);
+        if (!existingLabels.includes("SENT")) {
+          const updated = [...existingLabels, "SENT"];
+          await setThreadLabels(this.accountId, threadId, updated);
+          labelsToSyncRemote = updated;
+        }
+      } else {
+        // New thread: create thread + message atomically so no empty thread is ever visible
+        await upsertThread({
+          id: effectiveThreadId,
+          accountId: this.accountId,
+          subject,
+          snippet,
+          lastMessageAt: now,
+          messageCount: 1,
+          isRead: true,
+          isStarred: false,
+          isImportant: false,
+          hasAttachments: false,
+          isFiltered: true,
+        });
+        await setThreadLabels(this.accountId, effectiveThreadId, ["SENT"]);
+        labelsToSyncRemote = ["SENT"];
+      }
+
+      await upsertMessage({
+        id: messageId,
+        accountId: this.accountId,
+        threadId: effectiveThreadId,
+        fromAddress,
+        fromName,
+        toAddresses: to,
+        ccAddresses: cc,
+        bccAddresses: null, // BCC is intentionally omitted from stored messages
+        replyTo: null,
+        subject,
+        snippet,
+        date: now,
+        isRead: true,
+        isStarred: false,
+        bodyHtml: bodyHtml ? bodyHtml.slice(0, 50000) : null, // Limit stored body size
+        bodyText: (bodyText ?? snippet).slice(0, 50000),
+        rawSize: raw.length,
+        internalDate: now,
+        messageIdHeader,
+        referencesHeader: references,
+        inReplyToHeader: inReplyTo,
+      });
     });
+
+    if (labelsToSyncRemote) {
+      await syncConversationLabelsToRemote(this.accountId, effectiveThreadId, labelsToSyncRemote).catch(() => {});
+    }
+    if (!threadId) {
+      await markEmailFiltered(this.accountId, effectiveThreadId, true).catch(() => {});
+    }
   }
 
   async createDraft(

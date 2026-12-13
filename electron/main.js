@@ -14,6 +14,10 @@ import { invokeAppleModel } from './appleModel.js';
 import { createProtonBridge, isEmbeddedProtonHost } from './protonBridge.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 
+if (process.env.SUITEMAIL_USER_DATA_DIR) {
+  app.setPath('userData', process.env.SUITEMAIL_USER_DATA_DIR);
+}
+
 if (process.platform === 'linux') app.setDesktopName(DESKTOP_NAME);
 if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
   app.setAppUserModelId('com.suitemail.app');
@@ -160,8 +164,10 @@ function reportStartupError(detail) {
   });
 }
 
-// 1. Single instance lock
-const gotTheLock = app.requestSingleInstanceLock();
+// 1. Single instance lock (bypassed when running isolated test instances)
+const gotTheLock = process.env.SUITEMAIL_ALLOW_MULTIPLE_INSTANCES === '1'
+  ? true
+  : app.requestSingleInstanceLock();
 if (!gotTheLock) {
   isQuitting = true;
   app.quit();
@@ -185,9 +191,84 @@ function isDevMode() {
   return Boolean(process.defaultApp || !fs.existsSync(path.join(process.resourcesPath, 'app.asar')));
 }
 
-function resolveFsPath(targetPath) {
-  if (path.isAbsolute(targetPath)) return targetPath;
-  return path.join(app.getPath('userData'), targetPath);
+const APPROVED_DIALOG_PATH_TTL_MS = 5 * 60 * 1000;
+const approvedSavePaths = new Map();
+const approvedOpenPaths = new Map();
+
+function recordApprovedDialogPath(map, filePath) {
+  if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) return;
+  const now = Date.now();
+  for (const [k, exp] of map) {
+    if (exp <= now) map.delete(k);
+  }
+  map.set(path.resolve(filePath), now + APPROVED_DIALOG_PATH_TTL_MS);
+}
+
+function hasApprovedDialogPath(map, resolvedPath, consume = false) {
+  const exp = map.get(resolvedPath);
+  if (exp === undefined) return false;
+  if (exp <= Date.now()) {
+    map.delete(resolvedPath);
+    return false;
+  }
+  if (consume) map.delete(resolvedPath);
+  return true;
+}
+
+function isPathInsideDir(rootDir, candidatePath, forbidRoot = false) {
+  const rel = path.relative(rootDir, candidatePath);
+  if (forbidRoot && rel === '') return false;
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function resolveFsPath(targetPath, options = {}) {
+  const { allowApprovedSave = false, allowApprovedOpen = false, forbidRoot = false } = options;
+  if (typeof targetPath !== 'string' || targetPath.length === 0 || targetPath.includes('\0')) {
+    throw new Error('Access denied: invalid path');
+  }
+
+  const rawUserData = path.resolve(app.getPath('userData'));
+  let userDataRoot = rawUserData;
+  try {
+    userDataRoot = fs.realpathSync(rawUserData);
+  } catch {
+    // userData may not exist yet on first launch
+  }
+
+  if (path.isAbsolute(targetPath)) {
+    const resolvedAbs = path.resolve(targetPath);
+    if (allowApprovedSave && hasApprovedDialogPath(approvedSavePaths, resolvedAbs, true)) {
+      return resolvedAbs;
+    }
+    if (allowApprovedOpen && hasApprovedDialogPath(approvedOpenPaths, resolvedAbs, false)) {
+      return resolvedAbs;
+    }
+  }
+
+  const resolved = path.isAbsolute(targetPath)
+    ? path.resolve(targetPath)
+    : path.resolve(userDataRoot, targetPath);
+
+  if (!isPathInsideDir(userDataRoot, resolved, forbidRoot)) {
+    throw new Error('Access denied: path outside userData directory');
+  }
+
+  // Symlink-escape check: verify the nearest existing ancestor also resolves within userDataRoot.
+  let probe = resolved;
+  while (true) {
+    if (fs.existsSync(probe)) {
+      const realProbe = fs.realpathSync(probe);
+      if (!isPathInsideDir(userDataRoot, realProbe, false)) {
+        throw new Error('Access denied: symlink escapes userData directory');
+      }
+      break;
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+
+  return resolved;
 }
 
 function createTray() {
@@ -509,6 +590,7 @@ rendererSecurity.handle('supermail:invoke', async (_event, cmd, args = {}) => {
   if (cmd === 'trigger_test_crash') return crashReporter.triggerTestCrash();
   if (cmd === 'show_main_window') return showMainWindow();
   if (cmd === 'show_grouped_mail_notification') {
+    if (process.env.SUITEMAIL_DISABLE_NOTIFICATIONS === '1') return false;
     if ((process.platform !== 'darwin' && process.platform !== 'win32') || !Notification.isSupported()) return false;
     const { title, body, group, groupTitle, accountId, threadId } = args;
     // When posting a grouped account summary (no threadId), replace any earlier
@@ -646,26 +728,26 @@ rendererSecurity.handle('window:toggleMaximize', () => {
 rendererSecurity.handle('window:close', () => backgroundWindow(mainWindow, process.platform, Boolean(tray)));
 rendererSecurity.handle('window:openThread', (_event, threadId, accountId) => openThreadWindow(threadId, accountId));
 
-// Filesystem operations
+// Filesystem operations (strictly confined to app userData, plus dialog-approved paths for save/open)
 rendererSecurity.handle('fs:mkdir', async (_event, dir, options) => {
   const fullPath = resolveFsPath(dir);
   await fs.promises.mkdir(fullPath, { recursive: options?.recursive ?? true });
 });
 
 rendererSecurity.handle('fs:writeFile', async (_event, file, data) => {
-  const fullPath = resolveFsPath(file);
+  const fullPath = resolveFsPath(file, { allowApprovedSave: true });
   await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
   await fs.promises.writeFile(fullPath, Buffer.from(data));
 });
 
 rendererSecurity.handle('fs:readFile', async (_event, file) => {
-  const fullPath = resolveFsPath(file);
+  const fullPath = resolveFsPath(file, { allowApprovedOpen: true });
   const buf = await fs.promises.readFile(fullPath);
   return new Uint8Array(buf);
 });
 
 rendererSecurity.handle('fs:readTextFile', async (_event, file) => {
-  const fullPath = resolveFsPath(file);
+  const fullPath = resolveFsPath(file, { allowApprovedOpen: true });
   return await fs.promises.readFile(fullPath, 'utf-8');
 });
 
@@ -676,7 +758,7 @@ rendererSecurity.handle('fs:writeTextFile', async (_event, file, text) => {
 });
 
 rendererSecurity.handle('fs:remove', async (_event, targetPath, options) => {
-  const fullPath = resolveFsPath(targetPath);
+  const fullPath = resolveFsPath(targetPath, { forbidRoot: true });
   await fs.promises.rm(fullPath, { recursive: options?.recursive ?? true, force: true });
 });
 
@@ -688,12 +770,22 @@ rendererSecurity.handle('fs:exists', async (_event, targetPath) => {
 // Dialogs & Shell
 rendererSecurity.handle('dialog:save', async (_event, options) => {
   const res = await dialog.showSaveDialog(mainWindow, options);
-  return res.filePath ?? null;
+  if (!res.canceled && res.filePath) {
+    recordApprovedDialogPath(approvedSavePaths, res.filePath);
+    return res.filePath;
+  }
+  return null;
 });
 
 rendererSecurity.handle('dialog:open', async (_event, options) => {
   const res = await dialog.showOpenDialog(mainWindow, options);
-  return res.filePaths;
+  if (!res.canceled && Array.isArray(res.filePaths)) {
+    for (const fp of res.filePaths) {
+      recordApprovedDialogPath(approvedOpenPaths, fp);
+    }
+    return res.filePaths;
+  }
+  return [];
 });
 
 rendererSecurity.handle('shell:openExternal', async (_event, url) => {

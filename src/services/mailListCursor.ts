@@ -5,13 +5,24 @@
  */
 
 let visibleIds: string[] = [];
+let visibleListActive = false;
 
 export function setVisibleMailList(ids: readonly string[]): void {
   visibleIds = [...ids];
+  visibleListActive = true;
+}
+
+export function clearVisibleMailList(): void {
+  visibleIds = [];
+  visibleListActive = false;
 }
 
 export function getVisibleThreadIds(): readonly string[] {
   return visibleIds;
+}
+
+export function getActiveVisibleThreadIds(): readonly string[] | null {
+  return visibleListActive ? visibleIds : null;
 }
 
 export function focusedListThreadId(): string | null {

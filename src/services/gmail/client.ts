@@ -8,6 +8,22 @@ import { getCurrentUnixTimestamp } from "@/utils/timestamp";
 const GMAIL_API_BASE = "https://www.googleapis.com/gmail/v1";
 /** Gmail's batch endpoint. Each call inside still costs its own quota units. */
 const GMAIL_BATCH_URL = "https://www.googleapis.com/batch/gmail/v1";
+
+function getGmailOriginOverride(): string | null {
+  const override = (globalThis as { window?: { supermail?: { gmailBaseUrl?: string | null } } })
+    .window?.supermail?.gmailBaseUrl;
+  return override ? override.replace(/\/+$/, "") : null;
+}
+
+function getGmailApiBase(): string {
+  const origin = getGmailOriginOverride();
+  return origin ? `${origin}/gmail/v1` : GMAIL_API_BASE;
+}
+
+function getGmailBatchUrl(): string {
+  const origin = getGmailOriginOverride();
+  return origin ? `${origin}/batch/gmail/v1` : GMAIL_BATCH_URL;
+}
 /** Gmail accepts 100 calls per batch but recommends at most 50. */
 export const GMAIL_BATCH_LIMIT = 50;
 /** messages.batchModify accepts up to 1,000 message IDs. */
@@ -259,7 +275,7 @@ export class GmailClient {
     const token = await this.getValidToken();
     const url = path.startsWith("http")
       ? path
-      : `${GMAIL_API_BASE}/users/me${path}`;
+      : `${getGmailApiBase()}/users/me${path}`;
 
     const response = await this.fetchWithRetry(url, {
       ...options,
@@ -347,7 +363,7 @@ export class GmailClient {
   }
 
   private callCost(call: GmailBatchCall): number {
-    return gmailRequestCost(`${GMAIL_API_BASE}/users/me${call.path}`, call.method ?? "GET");
+    return gmailRequestCost(`${getGmailApiBase()}/users/me${call.path}`, call.method ?? "GET");
   }
 
   private async runBatch<T>(calls: GmailBatchCall[], indices: number[], results: GmailBatchResult<T>[]): Promise<void> {
@@ -359,7 +375,7 @@ export class GmailClient {
       const body = buildBatchBody(boundary, pending.map((i) => ({ ...calls[i]!, id: `item-${i}` })));
       const cost = pending.reduce((sum, i) => sum + this.callCost(calls[i]!), 0);
       await waitForGmailQuota(this.accountId, cost);
-      const response = await this.fetchBounded(GMAIL_BATCH_URL, {
+      const response = await this.fetchBounded(getGmailBatchUrl(), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/mixed; boundary=${boundary}` },
         body,
@@ -551,12 +567,14 @@ export class GmailClient {
     maxResults?: number;
     pageToken?: string;
     q?: string;
+    includeSpamTrash?: boolean;
   } = {}): Promise<{ threads?: GmailThreadStub[]; nextPageToken?: string; resultSizeEstimate?: number }> {
     const searchParams = new URLSearchParams();
     if (params.labelIds) searchParams.set("labelIds", params.labelIds.join(","));
     if (params.maxResults) searchParams.set("maxResults", String(params.maxResults));
     if (params.pageToken) searchParams.set("pageToken", params.pageToken);
     if (params.q) searchParams.set("q", params.q);
+    if (params.includeSpamTrash) searchParams.set("includeSpamTrash", "true");
     const qs = searchParams.toString();
     return this.request(`/threads${qs ? `?${qs}` : ""}`);
   }
@@ -637,7 +655,7 @@ export class GmailClient {
    */
   async deleteLabel(labelId: string): Promise<void> {
     const token = await this.getValidToken();
-    const url = `${GMAIL_API_BASE}/users/me/labels/${labelId}`;
+    const url = `${getGmailApiBase()}/users/me/labels/${labelId}`;
     const response = await this.fetch(url, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },

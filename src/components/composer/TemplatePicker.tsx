@@ -10,16 +10,24 @@ interface TemplatePickerProps {
 }
 
 export function TemplatePicker({ editor }: TemplatePickerProps) {
-  const activeAccountId = useAccountStore((s) => s.activeAccountId);
-  const { mode, subject, setSubject } = useComposerStore();
+  const viewedAccountId = useAccountStore((s) => s.activeAccountId);
+  const { accountId: composerAccountId, isOpen: composerOpen, mode, subject, setSubject } = useComposerStore();
+  const activeAccountId = composerAccountId ?? viewedAccountId;
   const [templates, setTemplates] = useState<DbTemplate[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!activeAccountId) return;
-    getTemplatesForAccount(activeAccountId).then(setTemplates);
-  }, [activeAccountId]);
+    if (!composerOpen || !activeAccountId) {
+      setTemplates([]);
+      return;
+    }
+    let cancelled = false;
+    getTemplatesForAccount(activeAccountId).then((rows) => {
+      if (!cancelled) setTemplates(rows);
+    });
+    return () => { cancelled = true; };
+  }, [composerOpen, activeAccountId]);
 
   // Close dropdown on outside click
   useEffect(() => {

@@ -8,10 +8,11 @@ import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { navigateToLabel, navigateToThread, navigateBack, getActiveLabel, getSelectedThreadId } from "@/router/navigate";
 import { archiveThread, trashThread, permanentDeleteThread, starThread, spamThread } from "@/services/emailActions";
 import { pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
-import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
+import { deleteDraftsForThread, deleteDraftsForAccountThread } from "@/services/gmail/draftDeletion";
 import { getGmailClient } from "@/services/gmail/tokenManager";
 import { getMessagesForThread } from "@/services/db/messages";
 import { parseUnsubscribeUrl } from "@/components/email/MessageItem";
+import { isSafeUnsubscribeUrl } from "@/services/unsubscribe/unsubscribeManager";
 import { platformOpenUrl as openUrl } from "@/platform";
 import { refreshMail } from "@/services/gmail/refreshMail";
 import {
@@ -87,6 +88,22 @@ function getCachedReverseMap(keyMap: Record<string, string>): ReturnType<typeof 
  * Global keyboard shortcuts handler (Superhuman-inspired).
  * Uses customizable key bindings from the shortcut store.
  */
+const NON_MAIL_LABELS = new Set(["settings", "tasks", "calendar", "attachments", "help"]);
+
+function isNonMailRoute(): boolean {
+  const label = getActiveLabel();
+  return Boolean(label && NON_MAIL_LABELS.has(label));
+}
+
+function isMailListOnlyAction(actionId: string): boolean {
+  return (
+    (actionId.startsWith("action.") && actionId !== "action.compose") ||
+    actionId === "nav.next" ||
+    actionId === "nav.prev" ||
+    actionId === "nav.open"
+  );
+}
+
 export function useKeyboardShortcuts() {
   const pendingKeyRef = useRef<string | null>(null);
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,20 +121,28 @@ export function useKeyboardShortcuts() {
       const isInputFocused =
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
         target.isContentEditable;
+      const isModalOrComposerOpen =
+        useComposerStore.getState().isOpen ||
+        Boolean(document.querySelector('[role="dialog"]'));
+      const nonMailRoute = isNonMailRoute();
 
       const keyMap = useShortcutStore.getState().keyMap;
       const { singleKey, twoKeySequences, ctrlCombos } = getCachedReverseMap(keyMap);
 
-      // Ctrl/Cmd shortcuts work outside text fields. Inside a field, select-all
-      // stays with the field so Cmd+A selects the letters, not the mailbox.
+      // Ctrl/Cmd shortcuts work outside text fields. Inside a field, modal/composer,
+      // or non-mail page, select-all stays local so Cmd+A doesn't select background threads.
       if (e.ctrlKey || e.metaKey) {
         for (const [actionId, binding] of ctrlCombos) {
           if (matchesKey(binding, e)) {
             if (
-              isInputFocused
+              (isInputFocused || isModalOrComposerOpen || nonMailRoute)
               && (actionId === "action.selectAll" || actionId === "action.selectFromHere")
             ) {
+              return;
+            }
+            if (nonMailRoute && isMailListOnlyAction(actionId)) {
               return;
             }
             e.preventDefault();
@@ -151,8 +176,12 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Don't process single-key shortcuts when typing in inputs
+      // Don't process single-key shortcuts when typing in inputs or when a modal/composer is open
       if (isInputFocused) return;
+      if (isModalOrComposerOpen && e.key !== "Escape") {
+        pendingKeyRef.current = null;
+        return;
+      }
 
       const key = e.key;
 
@@ -182,7 +211,7 @@ export function useKeyboardShortcuts() {
 
       // Arrow keys navigate the thread list when no thread is open full-screen
       // (In split-pane mode or list-only view, arrows move between threads)
-      if (key === "ArrowDown" || key === "ArrowUp") {
+      if (!nonMailRoute && (key === "ArrowDown" || key === "ArrowUp")) {
         const selectedId = getSelectedThreadId();
         const paneOff = useUIStore.getState().readingPanePosition === "hidden";
         // Only handle here if no thread is open in full-screen mode
@@ -196,11 +225,14 @@ export function useKeyboardShortcuts() {
 
       // Single key shortcuts
       let actionId = singleKey.get(key);
-      // Delete and Backspace always trigger delete action
-      if (!actionId && (key === "Delete" || key === "Backspace")) {
+      // Delete and Backspace always trigger delete action on mail views
+      if (!actionId && !nonMailRoute && (key === "Delete" || key === "Backspace")) {
         actionId = "action.delete";
       }
       if (actionId) {
+        if (nonMailRoute && isMailListOnlyAction(actionId)) {
+          return;
+        }
         e.preventDefault();
         await executeAction(actionId);
       }
@@ -222,6 +254,9 @@ function actionThreadId(routeId: string | null): string | null {
 }
 
 async function executeAction(actionId: string): Promise<void> {
+  if (isNonMailRoute() && isMailListOnlyAction(actionId)) {
+    return;
+  }
   // The unified view has its own account-scoped thread selection.
   if (getActiveLabel() === "unified") {
     const inlineReply = ["action.reply", "action.replyAll", "action.forward"].includes(actionId);
@@ -368,12 +403,22 @@ async function executeAction(actionId: string): Promise<void> {
           if (isTrashView) {
             await permanentDeleteThread(activeAccountId, id, []);
           } else if (isDraftsView) {
-            try {
-              const client = await getGmailClient(activeAccountId);
-              await deleteDraftsForThread(client, activeAccountId, id);
-              useThreadStore.getState().removeThread(id);
-            } catch (err) {
-              console.error("Draft delete failed:", err);
+            const provider = useAccountStore.getState().accounts.find((a) => a.id === activeAccountId)?.provider;
+            if (provider === "gmail_api" || provider === "gmail") {
+              try {
+                const client = await getGmailClient(activeAccountId);
+                await deleteDraftsForThread(client, activeAccountId, id);
+                useThreadStore.getState().removeThread(id);
+              } catch (err) {
+                console.error("Draft delete failed:", err);
+              }
+            } else {
+              try {
+                await deleteDraftsForAccountThread(activeAccountId, id);
+                useThreadStore.getState().removeThread(id);
+              } catch (err) {
+                console.error("Draft delete failed:", err);
+              }
             }
           } else {
             await trashThread(activeAccountId, id, []);
@@ -384,12 +429,22 @@ async function executeAction(actionId: string): Promise<void> {
         if (isTrashView) {
           await permanentDeleteThread(activeAccountId, cursorId, []);
         } else if (isDraftsView) {
-          try {
-            const client = await getGmailClient(activeAccountId);
-            await deleteDraftsForThread(client, activeAccountId, cursorId);
-            useThreadStore.getState().removeThread(cursorId);
-          } catch (err) {
-            console.error("Draft delete failed:", err);
+          const provider = useAccountStore.getState().accounts.find((a) => a.id === activeAccountId)?.provider;
+          if (provider === "gmail_api" || provider === "gmail") {
+            try {
+              const client = await getGmailClient(activeAccountId);
+              await deleteDraftsForThread(client, activeAccountId, cursorId);
+              useThreadStore.getState().removeThread(cursorId);
+            } catch (err) {
+              console.error("Draft delete failed:", err);
+            }
+          } else {
+            try {
+              await deleteDraftsForAccountThread(activeAccountId, cursorId);
+              useThreadStore.getState().removeThread(cursorId);
+            } catch (err) {
+              console.error("Draft delete failed:", err);
+            }
           }
         } else {
           await trashThread(activeAccountId, cursorId, []);
@@ -458,9 +513,16 @@ async function executeAction(actionId: string): Promise<void> {
           const unsubMsg = msgs.find((m) => m.list_unsubscribe);
           if (unsubMsg) {
             const url = parseUnsubscribeUrl(unsubMsg.list_unsubscribe!);
-            if (url) {
+            if (url && isSafeUnsubscribeUrl(url)) {
               await openUrl(url);
-              await archiveThread(activeAccountId, cursorId, []);
+              const targetThread = threads.find((t) => t.id === cursorId);
+              const shouldArchive =
+                Boolean(targetThread?.labelIds.includes("INBOX")) &&
+                !targetThread?.labelIds.includes("SPAM") &&
+                !targetThread?.labelIds.includes("TRASH");
+              if (shouldArchive) {
+                await archiveThread(activeAccountId, cursorId, []);
+              }
             }
           }
         } catch (err) {
@@ -479,8 +541,15 @@ async function executeAction(actionId: string): Promise<void> {
             await unmuteThreadDb(activeAccountId, id);
             useThreadStore.getState().updateThread(id, { isMuted: false });
           } else {
+            const shouldArchive =
+              Boolean(t?.labelIds.includes("INBOX")) &&
+              !t?.labelIds.includes("SPAM") &&
+              !t?.labelIds.includes("TRASH");
             await muteThreadDb(activeAccountId, id);
-            await archiveThread(activeAccountId, id, []);
+            useThreadStore.getState().updateThread(id, { isMuted: true });
+            if (shouldArchive) {
+              await archiveThread(activeAccountId, id, []);
+            }
           }
         }
       } else if (cursorId && activeAccountId) {
@@ -491,8 +560,15 @@ async function executeAction(actionId: string): Promise<void> {
             await unmuteThreadDb(activeAccountId, cursorId);
             useThreadStore.getState().updateThread(cursorId, { isMuted: false });
           } else {
+            const shouldArchive =
+              thread.labelIds.includes("INBOX") &&
+              !thread.labelIds.includes("SPAM") &&
+              !thread.labelIds.includes("TRASH");
             await muteThreadDb(activeAccountId, cursorId);
-            await archiveThread(activeAccountId, cursorId, []);
+            useThreadStore.getState().updateThread(cursorId, { isMuted: true });
+            if (shouldArchive) {
+              await archiveThread(activeAccountId, cursorId, []);
+            }
           }
         }
       }

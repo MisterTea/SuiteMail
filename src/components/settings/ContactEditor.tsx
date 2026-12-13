@@ -7,30 +7,32 @@ import {
   deleteContact,
   type DbContact,
 } from "@/services/db/contacts";
+import { useAccountStore } from "@/stores/accountStore";
 
 export function ContactEditor() {
+  const activeAccountId = useAccountStore((s) => s.activeAccountId);
   const [contacts, setContacts] = useState<DbContact[]>([]);
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
 
   const loadContacts = useCallback(async () => {
-    const all = await getAllContacts(2000);
+    const all = await getAllContacts(2000, 0, activeAccountId ?? undefined);
     setContacts(all);
-  }, []);
+  }, [activeAccountId]);
 
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        await syncContactsFromMessages();
+        await syncContactsFromMessages(activeAccountId ?? undefined);
       } catch (err) {
         console.warn("Failed to sync contacts from messages:", err);
       }
       if (active) await loadContacts();
     })();
     return () => { active = false; };
-  }, [loadContacts]);
+  }, [activeAccountId, loadContacts]);
 
   const filtered = useMemo(() => {
     if (!search) return contacts;

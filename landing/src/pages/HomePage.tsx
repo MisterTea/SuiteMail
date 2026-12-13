@@ -96,7 +96,7 @@ export function HomePage() {
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-surface border border-line-strong text-ink font-semibold text-sm sm:text-base hover:border-pine hover:text-pine transition-colors"
               >
                 <Play className="w-4 h-4 fill-current" />
-                Watch 20 Feature Storyboards
+                Watch SuiteMail in Action
               </a>
               <a
                 href="https://github.com/MisterTea/SuiteMail"

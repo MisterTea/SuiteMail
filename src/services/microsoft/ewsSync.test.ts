@@ -31,4 +31,21 @@ describe("EWS progressive sync", () => {
       expect(events).toHaveBeenCalledTimes(2);
     } finally { events.mockRestore(); }
   });
+
+  it("pauses cleanly between pages when shouldYield returns true after checkpointing", async () => {
+    vi.mocked(updateAccountSyncState).mockClear();
+    let pages = 0;
+    vi.mocked(ewsSyncPage).mockImplementation(async () => {
+      pages += 1;
+      return { messages: [], removedIds: [], checkpoint: `checkpoint-${pages}`, caughtUp: false };
+    });
+
+    const complete = await syncEwsAccount("account", undefined, undefined, {
+      shouldYield: () => pages >= 1,
+    });
+
+    expect(complete).toBe(false);
+    expect(pages).toBe(1);
+    expect(updateAccountSyncState).toHaveBeenCalledExactlyOnceWith("account", "checkpoint-1");
+  });
 });

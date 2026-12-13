@@ -128,6 +128,12 @@ export async function getCategoryUnreadCounts(
      INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
      LEFT JOIN thread_categories tc ON tc.account_id = t.account_id AND tc.thread_id = t.id
      WHERE t.account_id = $1 AND tl.label_id = 'INBOX' AND t.is_read = 0 AND t.is_filtered = 1
+       AND t.is_snoozed = 0
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels excluded
+         WHERE excluded.account_id = t.account_id AND excluded.thread_id = t.id
+           AND excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED')
+       )
      GROUP BY tc.category`,
     [accountId],
   );

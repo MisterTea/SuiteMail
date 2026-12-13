@@ -35,7 +35,30 @@ const WELL_KNOWN: &[&str] = &[
 
 pub use crate::graph_types::*;
 
+fn msgraph_base_url() -> String {
+    std::env::var("SUITEMAIL_MSGRAPH_URL")
+        .ok()
+        .map(|u| u.trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "https://graph.microsoft.com".to_string())
+}
+
 fn connect(token: &str) -> Result<MsgraphClientStd, String> {
+    if let Ok(override_url) = std::env::var("SUITEMAIL_MSGRAPH_URL") {
+        let trimmed = override_url.trim();
+        if let Some(rest) = trimmed.strip_prefix("http://") {
+            let host_port = rest.split('/').next().unwrap_or(rest);
+            let stream = std::net::TcpStream::connect(host_port)
+                .map_err(|err| format!("Could not connect to override Graph server {host_port}: {err}"))?;
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+            return Ok(MsgraphClientStd::new(
+                stream,
+                token,
+                MsgraphClientStdConnectOptions::default(),
+            ));
+        }
+    }
     MsgraphClientStd::connect(token, MsgraphClientStdConnectOptions::default())
         .map_err(map_graph_error)
 }
@@ -127,6 +150,64 @@ fn attachment_dto(attachment: MsgraphAttachment) -> GraphAttachmentDto {
         content_type: nonempty(attachment.content_type),
         size: attachment.size.unwrap_or(0),
         is_inline: attachment.is_inline.unwrap_or(false),
+        content_id: None,
+    }
+}
+
+/// Populate `content_id` on inline attachments via Graph REST (io-msgraph's MsgraphAttachment omits contentId).
+async fn hydrate_inline_content_ids(token: &str, messages: &mut [GraphMessageDto]) {
+    let base = msgraph_base_url();
+    let http = reqwest::Client::new();
+    for msg in messages.iter_mut() {
+        let needs_cid = msg
+            .attachments
+            .iter()
+            .any(|a| a.is_inline && a.content_id.is_none());
+        if !needs_cid || msg.id.is_empty() {
+            continue;
+        }
+        let encoded_id: String = msg
+            .id
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{:02X}", b),
+            })
+            .collect();
+        let url = format!("{base}/v1.0/me/messages/{encoded_id}/attachments?$select=id,contentId");
+        let Ok(resp) = http.get(&url).bearer_auth(token).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(body) = resp.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(items) = body.get("value").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let mut cid_by_id: HashMap<String, String> = HashMap::new();
+        for item in items {
+            let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if let Some(cid) = item.get("contentId").and_then(|v| v.as_str()) {
+                let cleaned = cid.trim().trim_matches(|c| c == '<' || c == '>').to_string();
+                if !cleaned.is_empty() {
+                    cid_by_id.insert(id.to_string(), cleaned);
+                }
+            }
+        }
+        for att in &mut msg.attachments {
+            if att.content_id.is_none() {
+                if let Some(cid) = cid_by_id.get(&att.id) {
+                    att.content_id = Some(cid.clone());
+                }
+            }
+        }
     }
 }
 
@@ -447,8 +528,9 @@ pub async fn translate_ews_ids(token: String, ids: Vec<String>) -> Result<serde_
     if ids.is_empty() || ids.len() > 1000 {
         return Err("Exchange ID translation requires 1–1000 items".into());
     }
+    let base = msgraph_base_url();
     let response = reqwest::Client::new()
-        .post("https://graph.microsoft.com/v1.0/me/translateExchangeIds")
+        .post(format!("{base}/v1.0/me/translateExchangeIds"))
         .timeout(std::time::Duration::from_secs(30))
         .bearer_auth(token)
         .json(&serde_json::json!({
@@ -476,11 +558,14 @@ pub async fn msgraph_sync_page(
     received_after: Option<String>,
     limit: Option<u32>,
 ) -> Result<GraphSyncPage, String> {
-    blocking(move || {
+    let token_for_cid = token.clone();
+    let mut page = blocking(move || {
         let mut client = connect(&token)?;
         sync_page(&mut client, link, received_after, limit.unwrap_or(40))
     })
-    .await
+    .await?;
+    hydrate_inline_content_ids(&token_for_cid, &mut page.messages).await;
+    Ok(page)
 }
 
 /// List all messages in a specific mail folder, optionally bounded by `receivedDateTime ge <received_after>`.
@@ -504,8 +589,9 @@ pub async fn msgraph_list_folder_messages(
             _ => format!("%{:02X}", b),
         })
         .collect();
+    let base = msgraph_base_url();
     let mut url = format!(
-        "https://graph.microsoft.com/v1.0/me/mailFolders/{encoded_folder}/messages?$top=100&$select=id,subject,receivedDateTime,sentDateTime,body,bodyPreview,parentFolderId,conversationId&$orderby=receivedDateTime%20asc"
+        "{base}/v1.0/me/mailFolders/{encoded_folder}/messages?$top=100&$select=id,subject,receivedDateTime,sentDateTime,body,bodyPreview,parentFolderId,conversationId&$orderby=receivedDateTime%20asc"
     );
     if let Some(after) = &received_after {
         url.push_str(&format!("&$filter=receivedDateTime%20ge%20{after}"));

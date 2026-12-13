@@ -42,6 +42,11 @@ async function indexAttachments(): Promise<void> {
          AND ($2 = 1 OR a.local_path IS NOT NULL)
          AND (a.gmail_attachment_id IS NOT NULL OR a.imap_part_id IS NOT NULL OR a.local_path IS NOT NULL)
          AND (s.attachment_id IS NULL OR s.retry_at <= unixepoch())
+         AND NOT EXISTS (
+           SELECT 1 FROM thread_labels tl
+           WHERE tl.account_id = m.account_id AND tl.thread_id = m.thread_id
+             AND tl.label_id IN ('TRASH', 'SPAM')
+         )
          AND (${Object.keys(INDEXABLE).map((ext) => `lower(a.filename) LIKE '%.${ext}'`).join(" OR ")})
        ORDER BY m.date DESC LIMIT 12`, [MAX_BYTES, Number(online)],
     );
@@ -108,7 +113,14 @@ async function loadSearchIndex(accountId: string) {
       `SELECT v.rowid, v.attachment_id, v.text, v.vector
        FROM attachment_vectors v
        JOIN attachments a ON a.id = v.attachment_id AND a.account_id = $1
-       WHERE v.rowid > $2 ORDER BY v.rowid LIMIT 300`, [accountId, cursor],
+       JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
+       WHERE v.rowid > $2
+         AND NOT EXISTS (
+           SELECT 1 FROM thread_labels tl
+           WHERE tl.account_id = m.account_id AND tl.thread_id = m.thread_id
+             AND tl.label_id IN ('TRASH', 'SPAM')
+         )
+       ORDER BY v.rowid LIMIT 300`, [accountId, cursor],
     );
     if (!rows.length) return index;
     await insertMultiple(index, rows.flatMap((row) => {
@@ -155,7 +167,12 @@ export async function searchAttachmentText(query: string, accountId: string): Pr
   const attachments = await db.select<AttachmentWithContext[]>(
     `SELECT a.*, m.from_address, m.from_name, m.date, m.subject, m.thread_id
      FROM attachments a JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
-     WHERE a.account_id = $1 AND a.id IN (SELECT value FROM json_each($2))`,
+     WHERE a.account_id = $1 AND a.id IN (SELECT value FROM json_each($2))
+       AND NOT EXISTS (
+         SELECT 1 FROM thread_labels tl
+         WHERE tl.account_id = m.account_id AND tl.thread_id = m.thread_id
+           AND tl.label_id IN ('TRASH', 'SPAM')
+       )`,
     [accountId, JSON.stringify([...snippets.keys()])],
   );
   const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]));

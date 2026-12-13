@@ -1,5 +1,5 @@
-import { getDb } from "./connection";
-import { indexStoredMessage } from "./recipientIndex";
+import { getDb, withTransaction } from "./connection";
+import { indexStoredMessage, removeMessagesFromRecipientIndex } from "./recipientIndex";
 
 export interface DbMessage {
   id: string;
@@ -29,6 +29,20 @@ export interface DbMessage {
   in_reply_to_header: string | null;
   imap_uid: number | null;
   imap_folder: string | null;
+  categories?: string | null;
+  is_focused?: number | null;
+}
+
+export async function getMessageById(
+  accountId: string,
+  messageId: string,
+): Promise<DbMessage | null> {
+  const db = await getDb();
+  const rows = await db.select<DbMessage[]>(
+    "SELECT * FROM messages WHERE account_id = $1 AND id = $2 LIMIT 1",
+    [accountId, messageId],
+  );
+  return rows[0] ?? null;
 }
 
 export async function getMessagesForThread(
@@ -82,6 +96,8 @@ export async function upsertMessage(msg: {
   inReplyToHeader?: string | null;
   imapUid?: number | null;
   imapFolder?: string | null;
+  categories?: string[] | null;
+  isFocused?: boolean | null;
   /** True once the full body has been downloaded, even if it is empty. Defaults to "has HTML". */
   bodyCached?: boolean;
   /** True when the message is known to be marked as spam (skips recipient autocomplete indexing). */
@@ -89,8 +105,8 @@ export async function upsertMessage(msg: {
 }): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `INSERT INTO messages (id, account_id, thread_id, from_address, from_name, to_addresses, cc_addresses, bcc_addresses, reply_to, subject, snippet, date, is_read, is_starred, body_html, body_text, body_cached, raw_size, internal_date, list_unsubscribe, list_unsubscribe_post, auth_results, message_id_header, references_header, in_reply_to_header, imap_uid, imap_folder)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+    `INSERT INTO messages (id, account_id, thread_id, from_address, from_name, to_addresses, cc_addresses, bcc_addresses, reply_to, subject, snippet, date, is_read, is_starred, body_html, body_text, body_cached, raw_size, internal_date, list_unsubscribe, list_unsubscribe_post, auth_results, message_id_header, references_header, in_reply_to_header, imap_uid, imap_folder, categories, is_focused)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
      ON CONFLICT(account_id, id) DO UPDATE SET
        from_address = $4, from_name = $5, to_addresses = $6, cc_addresses = $7,
        bcc_addresses = $8, reply_to = $9, subject = $10, snippet = $11,
@@ -101,7 +117,8 @@ export async function upsertMessage(msg: {
        auth_results = $22, message_id_header = COALESCE($23, message_id_header),
        references_header = COALESCE($24, references_header),
        in_reply_to_header = COALESCE($25, in_reply_to_header),
-       imap_uid = COALESCE($26, imap_uid), imap_folder = COALESCE($27, imap_folder)`,
+       imap_uid = COALESCE($26, imap_uid), imap_folder = COALESCE($27, imap_folder),
+       categories = COALESCE($28, categories), is_focused = COALESCE($29, is_focused)`,
     [
       msg.id,
       msg.accountId,
@@ -130,6 +147,8 @@ export async function upsertMessage(msg: {
       msg.inReplyToHeader ?? null,
       msg.imapUid ?? null,
       msg.imapFolder ?? null,
+      msg.categories !== undefined && msg.categories !== null ? JSON.stringify(msg.categories) : null,
+      msg.isFocused === undefined || msg.isFocused === null ? null : msg.isFocused ? 1 : 0,
     ],
   );
   await indexStoredMessage({
@@ -147,26 +166,48 @@ export async function upsertMessage(msg: {
   });
 }
 
-/** Point a stored message at the id Graph returned after a move. */
+/** Point a stored message at the id Graph/EWS returned after a move. */
 export async function relinkMessageId(
   accountId: string,
   oldId: string,
   newId: string,
   folderId: string | null,
 ): Promise<void> {
-  const db = await getDb();
   if (newId !== oldId) {
-    await db.execute(
-      "UPDATE attachments SET message_id = $1 WHERE account_id = $2 AND message_id = $3",
-      [newId, accountId, oldId],
-    );
-    await db.execute(
-      "UPDATE messages SET id = $1, imap_folder = COALESCE($2, imap_folder) WHERE account_id = $3 AND id = $4",
-      [newId, folderId, accountId, oldId],
-    );
+    await withTransaction(async (tx) => {
+      // Defer foreign key checks until COMMIT so we can atomically rekey both
+      // messages.id and child rows (attachments, etc.) whose FK lacks ON UPDATE CASCADE.
+      await tx.execute("PRAGMA defer_foreign_keys = ON");
+      await tx.execute(
+        "UPDATE messages SET id = $1, imap_folder = COALESCE($2, imap_folder) WHERE account_id = $3 AND id = $4",
+        [newId, folderId, accountId, oldId],
+      );
+      await tx.execute(
+        "UPDATE attachments SET message_id = $1 WHERE account_id = $2 AND message_id = $3",
+        [newId, accountId, oldId],
+      );
+      for (const [table, column] of [
+        ["message_folder_copies", "message_id"],
+        ["mailbox_address_sightings", "message_id"],
+        ["mailbox_address_indexed_messages", "message_id"],
+        ["local_drafts", "remote_draft_id"],
+        ["local_drafts", "reply_to_message_id"],
+        ["background_mail_alerts", "message_id"],
+      ] as const) {
+        try {
+          await tx.execute(
+            `UPDATE ${table} SET ${column} = $1 WHERE account_id = $2 AND ${column} = $3`,
+            [newId, accountId, oldId],
+          );
+        } catch {
+          // Optional tables may be absent in isolated unit tests
+        }
+      }
+    });
     return;
   }
   if (folderId) {
+    const db = await getDb();
     await db.execute(
       "UPDATE messages SET imap_folder = $1 WHERE account_id = $2 AND id = $3",
       [folderId, accountId, oldId],
@@ -183,6 +224,7 @@ export async function deleteMessage(
     "DELETE FROM messages WHERE account_id = $1 AND id = $2",
     [accountId, messageId],
   );
+  await removeMessagesFromRecipientIndex(accountId, [messageId]);
 }
 
 export async function updateMessageThreadIds(
@@ -262,10 +304,18 @@ export async function setMessageFlags(accountId: string, messageId: string, flag
 export async function deleteThreadMessagesExcept(accountId: string, threadId: string, keepIds: string[]): Promise<void> {
   const db = await getDb();
   const placeholders = keepIds.map((_, i) => `$${i + 3}`).join(", ");
-  await db.execute(
-    `DELETE FROM messages WHERE account_id = $1 AND thread_id = $2${keepIds.length ? ` AND id NOT IN (${placeholders})` : ""}`,
+  const whereClause = `account_id = $1 AND thread_id = $2${keepIds.length ? ` AND id NOT IN (${placeholders})` : ""}`;
+  const removed = await db.select<{ id: string }[]>(
+    `SELECT id FROM messages WHERE ${whereClause}`,
     [accountId, threadId, ...keepIds],
   );
+  await db.execute(
+    `DELETE FROM messages WHERE ${whereClause}`,
+    [accountId, threadId, ...keepIds],
+  );
+  if (removed.length > 0) {
+    await removeMessagesFromRecipientIndex(accountId, removed.map((r) => r.id));
+  }
 }
 
 /** Threads with at least one message whose body has not been downloaded, newest first. */

@@ -1109,6 +1109,33 @@ export const MIGRATIONS = [
     sql: "",
     repair: repairGmailSnippets,
   },
+  {
+    version: 43,
+    description: "Persist per-message Exchange/Graph categories and focused classification",
+    sql: `
+      ALTER TABLE messages ADD COLUMN categories TEXT;
+      ALTER TABLE messages ADD COLUMN is_focused INTEGER;
+    `,
+  },
+  {
+    version: 44,
+    description: "Track secondary IMAP folder/UID copies for deduplicated multi-folder messages",
+    sql: `
+      CREATE TABLE IF NOT EXISTS message_folder_copies (
+        account_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        imap_folder TEXT NOT NULL,
+        imap_uid INTEGER NOT NULL,
+        PRIMARY KEY (account_id, imap_folder, imap_uid),
+        FOREIGN KEY (account_id, message_id) REFERENCES messages(account_id, id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_message_folder_copies_msg
+        ON message_folder_copies(account_id, message_id);
+      CREATE INDEX IF NOT EXISTS idx_message_folder_copies_thread
+        ON message_folder_copies(account_id, thread_id, imap_folder);
+    `,
+  },
 ];
 
 async function repairGmailSnippets(db: SqlDatabase): Promise<void> {

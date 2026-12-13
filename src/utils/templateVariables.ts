@@ -2,6 +2,7 @@ import { getContactByEmail } from "@/services/db/contacts";
 import { escapeHtml } from "@/utils/sanitize";
 
 export interface VariableContext {
+  accountId?: string;
   recipientEmail?: string;
   recipientName?: string;
   senderEmail?: string;
@@ -41,7 +42,7 @@ async function resolveRecipientName(ctx: VariableContext): Promise<string> {
   if (ctx.recipientName) return ctx.recipientName;
   if (!ctx.recipientEmail) return "";
   try {
-    const contact = await getContactByEmail(ctx.recipientEmail);
+    const contact = await getContactByEmail(ctx.recipientEmail, ctx.accountId);
     return contact?.display_name ?? "";
   } catch {
     return "";

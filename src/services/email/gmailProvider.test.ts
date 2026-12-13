@@ -138,7 +138,7 @@ describe("GmailApiProvider", () => {
       expect(mockClient.modifyThread).toHaveBeenCalledWith(
         "thread-1",
         undefined,
-        ["INBOX"],
+        ["INBOX", "TRASH", "SPAM"],
       );
     });
   });
@@ -156,7 +156,7 @@ describe("GmailApiProvider", () => {
       expect(mockClient.modifyThread).toHaveBeenCalledWith(
         "thread-1",
         ["TRASH"],
-        ["INBOX"],
+        ["INBOX", "SPAM"],
       );
     });
   });
@@ -246,7 +246,7 @@ describe("GmailApiProvider", () => {
       expect(mockClient.modifyThread).toHaveBeenCalledWith(
         "thread-1",
         ["SPAM"],
-        ["INBOX"],
+        ["INBOX", "TRASH"],
       );
     });
 
@@ -262,7 +262,7 @@ describe("GmailApiProvider", () => {
       expect(mockClient.modifyThread).toHaveBeenCalledWith(
         "thread-1",
         ["INBOX"],
-        ["SPAM"],
+        ["SPAM", "TRASH"],
       );
     });
   });

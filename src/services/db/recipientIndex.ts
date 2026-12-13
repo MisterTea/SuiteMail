@@ -181,7 +181,7 @@ async function messageAlreadyIndexed(db: SqlDatabase, accountId: string, message
 
 async function threadIsSpam(db: SqlDatabase, accountId: string, threadId: string): Promise<boolean> {
   const rows = await db.select<{ ok: number }[]>(
-    "SELECT 1 AS ok FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SPAM' LIMIT 1",
+    "SELECT 1 AS ok FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('SPAM', 'TRASH') LIMIT 1",
     [accountId, threadId],
   );
   return rows.length > 0;
@@ -231,6 +231,64 @@ async function removeIndexedMessages(
         );
       }
     }
+  }
+}
+
+/** Remove specific messages from the recipient index (e.g. when messages are deleted or expunged). */
+export async function removeMessagesFromRecipientIndex(
+  accountId: string,
+  messageIds: readonly string[],
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  try {
+    // Do not open a transaction here; callers may already hold one.
+    const db = await getDb();
+    await removeIndexedMessages(db, accountId, messageIds);
+  } catch (error) {
+    console.warn("Failed to remove deleted messages from recipient index", error);
+  }
+}
+
+/** Index all messages in a thread into the recipient index (e.g. when rescued from SPAM). */
+export async function indexThreadInRecipientIndex(
+  accountId: string,
+  threadId: string,
+): Promise<void> {
+  try {
+    // Do not open a transaction here; callers may already hold one.
+    const db = await getDb();
+    if (await threadIsSpam(db, accountId, threadId)) return;
+    const rows = await db.select<{
+      id: string;
+      from_address: string | null;
+      from_name: string | null;
+      to_addresses: string | null;
+      cc_addresses: string | null;
+      bcc_addresses: string | null;
+      reply_to: string | null;
+      date: number;
+    }[]>(
+      `SELECT id, from_address, from_name, to_addresses, cc_addresses, bcc_addresses, reply_to, date
+       FROM messages WHERE account_id = $1 AND thread_id = $2`,
+      [accountId, threadId],
+    );
+    for (const row of rows ?? []) {
+      await indexStoredMessage({
+        accountId,
+        threadId,
+        messageId: row.id,
+        fromAddress: row.from_address,
+        fromName: row.from_name,
+        toAddresses: row.to_addresses,
+        ccAddresses: row.cc_addresses,
+        bccAddresses: row.bcc_addresses,
+        replyTo: row.reply_to,
+        date: row.date,
+        isSpam: false,
+      });
+    }
+  } catch (error) {
+    console.warn("Failed to index rescued thread addresses in recipient index", error);
   }
 }
 
@@ -312,7 +370,7 @@ async function purgeSpamFromMailboxIndex(accountId: string): Promise<void> {
      JOIN thread_labels tl
        ON tl.account_id = m.account_id
       AND tl.thread_id = m.thread_id
-      AND tl.label_id = 'SPAM'
+      AND tl.label_id IN ('SPAM', 'TRASH')
      WHERE i.account_id = $1`,
     [accountId],
   );
@@ -339,7 +397,7 @@ async function backfillMailbox(accountId: string): Promise<void> {
            SELECT 1 FROM thread_labels tl
            WHERE tl.account_id = messages.account_id
              AND tl.thread_id = messages.thread_id
-             AND tl.label_id = 'SPAM'
+             AND tl.label_id IN ('SPAM', 'TRASH')
          )
        ORDER BY date ASC
        LIMIT $2`,
@@ -522,10 +580,23 @@ export async function searchRecipientSuggestions(
       ${HIDDEN.replace("$ALIAS", "m")}
     ORDER BY m.sent_to_count DESC, m.seen_count DESC, m.last_seen_at DESC
     LIMIT $4`;
+  const contactScopeClause = options.accountId
+    ? `AND (
+        EXISTS (
+          SELECT 1 FROM mailbox_addresses ma
+          WHERE ma.account_id = $4 AND ma.email = $ALIAS.email
+        )
+        OR NOT EXISTS (
+          SELECT 1 FROM messages m_any
+          WHERE LOWER(TRIM(m_any.from_address)) = LOWER(TRIM($ALIAS.email))
+        )
+      )`
+    : "";
   const contactEmailSql = `SELECT email, display_name, frequency, last_contacted_at
     FROM contacts
     WHERE email >= $1 AND email < $2
       ${HIDDEN.replace("$ALIAS", "contacts")}
+      ${contactScopeClause.replace(/\$ALIAS/g, "contacts")}
     ORDER BY frequency DESC, last_contacted_at DESC
     LIMIT $3`;
   const contactTokenSql = `SELECT c.email, c.display_name, c.frequency, c.last_contacted_at
@@ -533,8 +604,12 @@ export async function searchRecipientSuggestions(
     JOIN contacts c ON c.email = t.email
     WHERE t.token >= $1 AND t.token < $2
       ${HIDDEN.replace("$ALIAS", "c")}
+      ${contactScopeClause.replace(/\$ALIAS/g, "c")}
     ORDER BY c.frequency DESC, c.last_contacted_at DESC
     LIMIT $3`;
+  const contactParams = options.accountId
+    ? [token, upper, cap, options.accountId]
+    : [token, upper, cap];
 
   const [mailboxByEmail, mailboxByName, contactsByEmail, contactsByName] = await Promise.all([
     options.accountId
@@ -543,8 +618,8 @@ export async function searchRecipientSuggestions(
     options.accountId
       ? db.select<MailboxRow[]>(mailboxTokenSql, [options.accountId, token, upper, cap])
       : Promise.resolve([]),
-    db.select<ContactRow[]>(contactEmailSql, [token, upper, cap]),
-    db.select<ContactRow[]>(contactTokenSql, [token, upper, cap]),
+    db.select<ContactRow[]>(contactEmailSql, contactParams),
+    db.select<ContactRow[]>(contactTokenSql, contactParams),
   ]);
 
   const merged = mergeRecipientCandidates(

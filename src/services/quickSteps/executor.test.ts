@@ -209,7 +209,11 @@ describe("executeQuickStep", () => {
     const result = await executeQuickStep(step, ["t1"], "acct-1");
 
     expect(result.success).toBe(true);
-    expect(snoozeThread).toHaveBeenCalledWith("acct-1", "t1", expect.any(Number));
+    expect(snoozeThread).toHaveBeenCalledWith(
+      "acct-1",
+      "t1",
+      Math.floor((Date.parse("2024-01-01T00:00:00Z") + 3600000) / 1000),
+    );
 
     vi.useRealTimers();
   });
