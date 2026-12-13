@@ -45,7 +45,12 @@ export default async function afterPack(context) {
     if (goos !== 'windows') fs.chmodSync(destination, 0o755);
     const license = path.join(path.dirname(prebuilt), 'proton-bridge-LICENSE.txt');
     if (fs.existsSync(license)) {
-      fs.copyFileSync(license, path.join(path.dirname(destination), 'proton-bridge-LICENSE.txt'));
+      // codesign rejects non-code files in Contents/Helpers, so keep the license in Resources on macOS.
+      const licenseDir =
+        electronPlatformName === 'darwin'
+          ? path.join(path.dirname(path.dirname(destination)), 'Resources')
+          : path.dirname(destination);
+      fs.copyFileSync(license, path.join(licenseDir, 'proton-bridge-LICENSE.txt'));
     }
     return;
   }

@@ -32,7 +32,7 @@ function stageBridge(root, { mobileLimits = false, mode = 'desktop' } = {}) {
 
     // Disable Bridge's own auto-updater check (updates are managed by SuiteMail).
     const bridgeFile = path.join(stage, 'internal/bridge/bridge.go');
-    const bridgeSource = fs.readFileSync(bridgeFile, 'utf8');
+    const bridgeSource = fs.readFileSync(bridgeFile, 'utf8').replace(/\r\n/g, '\n');
     const update = 'logPkg.Info("Checking for updates")';
     if (!bridgeSource.includes(update)) {
       throw new Error('Bridge update integration must be refreshed.');
@@ -44,7 +44,7 @@ function stageBridge(root, { mobileLimits = false, mode = 'desktop' } = {}) {
 
     // Do not silently reset the vault if decryption fails; return ErrDecryptFailed instead.
     const vaultFile = path.join(stage, 'internal/vault/vault.go');
-    const vaultSource = fs.readFileSync(vaultFile, 'utf8');
+    const vaultSource = fs.readFileSync(vaultFile, 'utf8').replace(/\r\n/g, '\n');
     const reset = 'if corrupt != nil {\n\t\tnewEnc';
     if (!vaultSource.includes(reset)) {
       throw new Error('Bridge vault integration must be refreshed.');
@@ -62,7 +62,7 @@ function stageBridge(root, { mobileLimits = false, mode = 'desktop' } = {}) {
 
     if (mobileLimits) {
       const limitsFile = path.join(stage, 'internal/services/syncservice/limits.go');
-      const limitsSource = fs.readFileSync(limitsFile, 'utf8');
+      const limitsSource = fs.readFileSync(limitsFile, 'utf8').replace(/\r\n/g, '\n');
       const desktopDownloads = 'MaxParallelDownloads: 32,';
       if (!limitsSource.includes(desktopDownloads)) {
         throw new Error('Bridge sync limits must be refreshed.');
@@ -79,7 +79,7 @@ function stageBridge(root, { mobileLimits = false, mode = 'desktop' } = {}) {
       );
 
       const reporterFile = path.join(stage, 'internal/sentry/reporter.go');
-      let reporterSource = fs.readFileSync(reporterFile, 'utf8');
+      let reporterSource = fs.readFileSync(reporterFile, 'utf8').replace(/\r\n/g, '\n');
       reporterSource = reporterSource.replace('\t"github.com/elastic/go-sysinfo"\n', '');
       const hostInfoFn = 'func getHostInfo() hostInfoData {\n\tdata := newHostInfoData()';
       const hostInfoEnd = '\n\treturn data\n}';
@@ -95,7 +95,7 @@ function stageBridge(root, { mobileLimits = false, mode = 'desktop' } = {}) {
       fs.writeFileSync(reporterFile, reporterSource);
 
       const updatesFile = path.join(stage, 'internal/bridge/updates.go');
-      let updatesSource = fs.readFileSync(updatesFile, 'utf8');
+      let updatesSource = fs.readFileSync(updatesFile, 'utf8').replace(/\r\n/g, '\n');
       updatesSource = updatesSource
         .replace(
           '"github.com/elastic/go-sysinfo"',
@@ -188,10 +188,17 @@ export function buildDesktopProtonBridge({
     if (goos !== 'windows') {
       fs.chmodSync(dest, 0o755);
     }
-    // Copy GPLv3 license alongside the helper binary.
+    // Copy GPLv3 license alongside the helper binary. In a macOS bundle, non-code files
+    // must not live in Contents/Helpers (codesign rejects them), so use Contents/Resources.
+    const helperDir = path.dirname(dest);
+    const licenseDir =
+      path.basename(helperDir) === 'Helpers' && path.basename(path.dirname(helperDir)) === 'Contents'
+        ? path.join(path.dirname(helperDir), 'Resources')
+        : helperDir;
+    fs.mkdirSync(licenseDir, { recursive: true });
     fs.copyFileSync(
       path.join(root, 'submodules/proton-bridge/LICENSE'),
-      path.join(path.dirname(dest), 'proton-bridge-LICENSE.txt'),
+      path.join(licenseDir, 'proton-bridge-LICENSE.txt'),
     );
     return dest;
   } finally {
