@@ -10,7 +10,10 @@ vi.mock("@/services/emailActions", () => ({
 
 import { createDraft, updateDraft } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
-vi.mock("@/utils/emailBuilder", () => ({ buildRawEmail: vi.fn(() => "raw") }));
+vi.mock("@/utils/emailBuilder", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/emailBuilder")>()),
+  buildRawEmail: vi.fn(() => "raw"),
+}));
 
 import { createMockAccountStoreState } from "@/test/mocks";
 
@@ -103,10 +106,10 @@ describe("draftAutoSave", () => {
   });
   it("flushes immediate edits without waiting for the debounce and preserves audience", async () => {
     startAutoSave("account-1");
-    useComposerStore.setState({ subject: "Final sentence", cc: ["copy@example.com"], bcc: ["private@example.com"], fromEmail: "alias@example.com", inReplyToMessageId: "message-1" });
+    useComposerStore.setState({ subject: "Final sentence", cc: ["copy@example.com"], bcc: ["private@example.com"], fromEmail: "alias@example.com", inReplyToMessageId: "<message-1@example.com>" });
     await flushAutoSave();
     expect(createDraft).toHaveBeenCalledTimes(1);
-    expect(buildRawEmail).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "Final sentence", cc: ["copy@example.com"], bcc: ["private@example.com"], from: "alias@example.com", inReplyTo: "message-1" }));
+    expect(buildRawEmail).toHaveBeenLastCalledWith(expect.objectContaining({ subject: "Final sentence", cc: ["copy@example.com"], bcc: ["private@example.com"], from: "alias@example.com", inReplyTo: "<message-1@example.com>" }));
     stopAutoSave();
     await vi.advanceTimersByTimeAsync(4000);
     expect(createDraft).toHaveBeenCalledTimes(1);

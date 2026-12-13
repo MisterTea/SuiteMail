@@ -67,7 +67,7 @@ vi.mock("@/stores/accountStore", () => ({
 }));
 vi.mock("@/stores/uiStore", () => ({
   useUIStore: Object.assign(
-    (selector: (s: unknown) => unknown) => selector({ readingPanePosition: "right" }),
+    (selector: (s: unknown) => unknown) => selector({ readingPanePosition: "right", accountSyncProgress: {} }),
     { getState: () => ({ toggleMobileSidebar: vi.fn() }) },
   ),
 }));

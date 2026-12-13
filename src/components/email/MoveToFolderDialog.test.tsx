@@ -29,7 +29,7 @@ vi.mock("@/stores/threadStore", () => ({
     vi.fn(() => ({})),
     {
       getState: () => ({
-        threads: [{ id: "thread-1", labelIds: ["INBOX"] }],
+        threads: [{ id: "thread-1", accountId: "acc-1", labelIds: ["INBOX"] }],
       }),
     },
   ),
@@ -42,6 +42,7 @@ vi.mock("@/services/emailActions", () => ({
   addThreadLabel: vi.fn(() => Promise.resolve({ success: true })),
   removeThreadLabel: vi.fn(() => Promise.resolve({ success: true })),
   moveThread: vi.fn(() => Promise.resolve({ success: true })),
+  removeThreadAndAdvance: vi.fn(),
 }));
 
 // CSSTransition mock: render children immediately when `in` is true
@@ -140,7 +141,9 @@ describe("MoveToFolderDialog", () => {
     fireEvent.click(screen.getByText("Work"));
 
     expect(defaultProps.onClose).toHaveBeenCalled();
-    expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "label-1");
+    await vi.waitFor(() => {
+      expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "label-1");
+    });
     // removeThreadLabel is called after addThreadLabel resolves — wait for microtasks
     await vi.waitFor(() => {
       expect(removeThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
@@ -153,7 +156,9 @@ describe("MoveToFolderDialog", () => {
     fireEvent.click(screen.getByText("Inbox"));
 
     expect(defaultProps.onClose).toHaveBeenCalled();
-    expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
+    await vi.waitFor(() => {
+      expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
+    });
   });
 
   it("closes on Escape key", () => {
