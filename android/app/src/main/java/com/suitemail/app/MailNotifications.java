@@ -325,17 +325,16 @@ final class MailNotifications {
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
         manager.notify(id, builder.build());
         if (grouped) {
+            String mailboxLabel = groupTitle != null ? groupTitle.trim() : "";
             NotificationCompat.Builder summaryBuilder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setContentTitle(groupTitle != null ? groupTitle : context.getString(R.string.app_name))
+                .setContentTitle(mailboxLabel.isEmpty() ? context.getString(R.string.app_name) : mailboxLabel)
+                .setSubText(mailboxLabel.isEmpty() ? null : mailboxLabel)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setShowWhen(false)
                 .setGroup(group)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN);
-            if (groupTitle != null && !groupTitle.isEmpty()) {
-                summaryBuilder.setSubText(groupTitle);
-            }
             manager.notify(group, 0, summaryBuilder.build());
         }
     }
