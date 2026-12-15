@@ -142,17 +142,21 @@ export function buildSearchQuery(
     whereClauses.push(`m.is_starred = 1`);
   }
 
+  // messages.date is stored in Unix milliseconds across all providers;
+  // normalize Unix-second timestamps (from parseSearchQuery / parseDateString) to ms.
+  const toEpochMs = (ts: number): number => (Math.abs(ts) < 1e11 ? ts * 1000 : ts);
+
   // before: date
   if (parsed.before !== undefined) {
     whereClauses.push(`m.date < $${paramIdx}`);
-    params.push(parsed.before);
+    params.push(toEpochMs(parsed.before));
     paramIdx++;
   }
 
   // after: date
   if (parsed.after !== undefined) {
     whereClauses.push(`m.date > $${paramIdx}`);
-    params.push(parsed.after);
+    params.push(toEpochMs(parsed.after));
     paramIdx++;
   }
 

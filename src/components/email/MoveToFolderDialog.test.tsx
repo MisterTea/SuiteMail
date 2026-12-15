@@ -3,17 +3,21 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { MoveToFolderDialog } from "./MoveToFolderDialog";
 
 // Mock dependencies
-vi.mock("@/stores/labelStore", () => ({
-  useLabelStore: vi.fn((selector: (s: { labels: { id: string; name: string; accountId: string; type: string; colorBg: string | null; colorFg: string | null; sortOrder: number }[] }) => unknown) =>
-    selector({
-      labels: [
-        { id: "label-1", name: "Work", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 0 },
-        { id: "label-2", name: "Personal", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 1 },
-        { id: "label-3", name: "Finance", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 2 },
-      ],
-    }),
-  ),
-}));
+vi.mock("@/stores/labelStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/stores/labelStore")>();
+  return {
+    ...actual,
+    useLabelStore: vi.fn((selector: (s: { labels: { id: string; name: string; accountId: string; type: string; colorBg: string | null; colorFg: string | null; sortOrder: number }[] }) => unknown) =>
+      selector({
+        labels: [
+          { id: "label-1", name: "Work", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 0 },
+          { id: "label-2", name: "Personal", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 1 },
+          { id: "label-3", name: "Finance", accountId: "acc-1", type: "user", colorBg: null, colorFg: null, sortOrder: 2 },
+        ],
+      }),
+    ),
+  };
+});
 
 vi.mock("@/stores/accountStore", () => ({
   useAccountStore: vi.fn((selector: (s: { activeAccountId: string; accounts: { id: string; provider?: string }[] }) => unknown) =>

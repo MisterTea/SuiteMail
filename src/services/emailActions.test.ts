@@ -26,6 +26,8 @@ vi.mock("@/services/db/accounts", () => ({
 
 vi.mock("@/services/db/pendingOperations", () => ({
   enqueuePendingOperation: vi.fn(() => Promise.resolve("op-1")),
+  cancelPendingOperation: vi.fn(() => Promise.resolve(true)),
+  getPendingOpsCount: vi.fn(() => Promise.resolve(0)),
 }));
 
 vi.mock("@/services/db/connection", () => ({

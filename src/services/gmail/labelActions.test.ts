@@ -3,13 +3,13 @@ import { gmailLabelDelta } from "./labelActions";
 
 describe("gmailLabelDelta", () => {
   it.each([
-    ["archive", {}, { addLabelIds: [], removeLabelIds: ["INBOX"] }],
+    ["archive", {}, { addLabelIds: [], removeLabelIds: ["INBOX", "TRASH", "SPAM"] }],
     ["markRead", { read: true }, { addLabelIds: [], removeLabelIds: ["UNREAD"] }],
     ["markRead", { read: false }, { addLabelIds: ["UNREAD"], removeLabelIds: [] }],
     ["star", { starred: true }, { addLabelIds: ["STARRED"], removeLabelIds: [] }],
     ["star", { starred: false }, { addLabelIds: [], removeLabelIds: ["STARRED"] }],
-    ["spam", { isSpam: true }, { addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"] }],
-    ["spam", { isSpam: false }, { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"] }],
+    ["spam", { isSpam: true }, { addLabelIds: ["SPAM"], removeLabelIds: ["INBOX", "TRASH"] }],
+    ["spam", { isSpam: false }, { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM", "TRASH"] }],
     ["moveToFolder", { folderPath: "Label_7" }, { addLabelIds: ["Label_7"], removeLabelIds: [] }],
     ["addLabel", { labelId: "Label_1" }, { addLabelIds: ["Label_1"], removeLabelIds: [] }],
     ["removeLabel", { labelId: "Label_1" }, { addLabelIds: [], removeLabelIds: ["Label_1"] }],

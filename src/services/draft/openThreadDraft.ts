@@ -1,4 +1,4 @@
-import { useComposerStore } from "@/stores/composerStore";
+import { useComposerStore, type ComposerAttachment } from "@/stores/composerStore";
 import { useAccountStore } from "@/stores/accountStore";
 import type { Thread } from "@/stores/threadStore";
 import { peelDraftContract } from "../contracts/contractMessage";
@@ -8,8 +8,9 @@ import { deleteThread, getThreadLabelIds, setThreadLabels } from "../db/threads"
 import { useThreadStore } from "@/stores/threadStore";
 import { getGmailClient } from "../gmail/tokenManager";
 import { getDraftFolderPaths, isDraftFolder } from "../gmail/draftDeletion";
-
-const addresses = (raw: string | null) => (raw ?? "").split(",").map((address) => address.trim()).filter(Boolean);
+import { loadForwardAttachments } from "../attachments/loadForwardAttachments";
+import { splitAddressList } from "@/utils/emailUtils";
+import { normalizeMessageIdHeader } from "@/utils/emailBuilder";
 
 export async function openThreadDraft(thread: Thread): Promise<void> {
   try {
@@ -80,19 +81,56 @@ export async function openThreadDraft(thread: Thread): Promise<void> {
 
     if (!draft) return;
 
+    let attachments: ComposerAttachment[] = [];
+    try {
+      attachments = await loadForwardAttachments(thread.accountId, draft.id);
+    } catch (err) {
+      console.error("Couldn’t load draft attachments", err);
+    }
+
+    const to = splitAddressList(draft.to_addresses);
+    const cc = splitAddressList(draft.cc_addresses);
+    const bcc = splitAddressList(draft.bcc_addresses);
+
+    const draftInReplyTo = normalizeMessageIdHeader(draft.in_reply_to_header);
+    const draftReferences = draft.references_header?.trim() || null;
+    let inReplyToMessageId: string | null = null;
+    if (draftInReplyTo) {
+      const matchedParent = messages.find(
+        (m) => m.id !== draft.id && normalizeMessageIdHeader(m.message_id_header) === draftInReplyTo,
+      );
+      inReplyToMessageId = matchedParent?.id ?? draftInReplyTo;
+    } else if (draftReferences) {
+      const refTokens = draftReferences
+        .split(/\s+/)
+        .map((tok) => normalizeMessageIdHeader(tok))
+        .filter((tok): tok is string => Boolean(tok));
+      const lastRef = refTokens[refTokens.length - 1] ?? null;
+      if (lastRef) {
+        const matchedParent = messages.find(
+          (m) => m.id !== draft.id && normalizeMessageIdHeader(m.message_id_header) === lastRef,
+        );
+        inReplyToMessageId = matchedParent?.id ?? lastRef;
+      }
+    }
+
+    const isReplyDraft = Boolean(inReplyToMessageId || draftReferences);
     const contract = peelDraftContract(draft.body_html ?? draft.body_text ?? "");
     const composer = useComposerStore.getState();
     composer.openComposer({
       accountId: thread.accountId,
-      mode: "new",
-      to: addresses(draft.to_addresses),
-      cc: addresses(draft.cc_addresses),
-      bcc: addresses(draft.bcc_addresses),
+      mode: isReplyDraft ? (cc.length > 0 ? "replyAll" : "reply") : "new",
+      to,
+      cc,
+      bcc,
       subject: draft.subject ?? "",
       bodyHtml: contract.html,
       threadId: thread.id,
+      inReplyToMessageId,
+      referencesHeader: draftReferences,
       draftId,
       draftMessageId: draft.id,
+      attachments,
       contractActive: contract.contractText != null,
       contractText: contract.contractText ?? "",
     });
@@ -113,7 +151,23 @@ export async function deleteStoredDraft(accountId: string, threadId: string, mes
   if ((await getMessagesForThread(accountId, threadId)).length > 0) {
     // A reply draft: keep the conversation, but take it out of Drafts.
     const labels = await getThreadLabelIds(accountId, threadId);
-    if (labels.includes("DRAFT")) await setThreadLabels(accountId, threadId, labels.filter((label) => label !== "DRAFT"));
+    if (labels.includes("DRAFT")) {
+      const nextLabels = labels.filter((label) => label !== "DRAFT");
+      await setThreadLabels(accountId, threadId, nextLabels);
+      // For IMAP/Proton accounts, also clear DRAFT from the CRDT metadata sidecar so
+      // a subsequent delta sync cannot resurrect the deleted draft label.
+      try {
+        const provider =
+          useAccountStore.getState().accounts.find((a) => a.id === accountId)?.provider ??
+          (await getAccount(accountId))?.provider;
+        if (provider === "imap") {
+          const { syncConversationLabelsToRemote } = await import("../imap/metadataSidecarSync");
+          await syncConversationLabelsToRemote(accountId, threadId, nextLabels);
+        }
+      } catch {
+        // Best-effort sidecar sync (also ignored in isolated unit tests).
+      }
+    }
     return;
   }
   await deleteThread(accountId, threadId);

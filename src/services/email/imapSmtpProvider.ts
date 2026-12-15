@@ -511,9 +511,19 @@ export class ImapSmtpProvider implements EmailProvider {
     const existingLabels = await getThreadLabelIds(this.accountId, effectiveThreadId);
     let updatedLabels = existingLabels;
     if (targetLabel === "INBOX") {
-      updatedLabels = updatedLabels.filter((l) => l !== "TRASH" && l !== "SPAM" && l !== "archive" && l !== "SNOOZED");
+      updatedLabels = updatedLabels.filter(
+        (l) => l !== "TRASH" && l !== "SPAM" && l !== "archive" && l !== "SNOOZED" && !l.startsWith("folder-"),
+      );
     } else {
-      updatedLabels = updatedLabels.filter((l) => l !== "INBOX" && l !== "TRASH" && l !== "SPAM" && l !== "SNOOZED");
+      updatedLabels = updatedLabels.filter(
+        (l) =>
+          l !== "INBOX" &&
+          l !== "TRASH" &&
+          l !== "SPAM" &&
+          l !== "archive" &&
+          l !== "SNOOZED" &&
+          !(l !== targetLabel && l.startsWith("folder-")),
+      );
     }
     if (!updatedLabels.includes(targetLabel)) {
       updatedLabels = [...updatedLabels, targetLabel];
@@ -624,12 +634,19 @@ export class ImapSmtpProvider implements EmailProvider {
     let labelsToSyncRemote: string[] | null = null;
     await withTransaction(async () => {
       if (threadId) {
-        // Reply: add SENT label to existing thread
+        // Reply: add SENT label to existing thread.
+        // Never push the transient folder-derived DRAFT label into the remote CRDT sidecar,
+        // or a subsequent delta sync will resurrect DRAFT after the sent draft is deleted.
         const existingLabels = await getThreadLabelIds(this.accountId, threadId);
+        const updated = existingLabels.includes("SENT")
+          ? existingLabels
+          : [...existingLabels, "SENT"];
         if (!existingLabels.includes("SENT")) {
-          const updated = [...existingLabels, "SENT"];
           await setThreadLabels(this.accountId, threadId, updated);
-          labelsToSyncRemote = updated;
+        }
+        const withoutDraft = updated.filter((label) => label !== "DRAFT");
+        if (!existingLabels.includes("SENT") || existingLabels.includes("DRAFT")) {
+          labelsToSyncRemote = withoutDraft;
         }
       } else {
         // New thread: create thread + message atomically so no empty thread is ever visible

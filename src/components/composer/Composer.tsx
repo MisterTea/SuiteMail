@@ -30,7 +30,7 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/stores/toastStore";
 import { sendEmail, archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
-import { buildRawEmail, buildReplyThreadingHeaders, normalizeMessageIdHeader } from "@/utils/emailBuilder";
+import { buildRawEmail, buildReplyThreadingHeaders, mergeReplyThreadingHeaders } from "@/utils/emailBuilder";
 import { getMessageById } from "@/services/db/messages";
 import { upsertContact } from "@/services/db/contacts";
 import { getMailboxComposingSetting } from "@/services/db/mailboxComposingSettings";
@@ -500,18 +500,6 @@ export function Composer() {
     }
   }, [addAttachment]);
 
-  const getFullHtml = useCallback(() => {
-    const editorHtml = editor?.getHTML() ?? "";
-    let finalHtml = editorHtml;
-    if (quotedHtml) {
-      finalHtml += `<br><br>${quotedHtml}`;
-    }
-    if (signatureHtml) {
-      finalHtml += `<div style="margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px">${sanitizeHtml(signatureHtml)}</div>`;
-    }
-    return finalHtml;
-  }, [editor, quotedHtml, signatureHtml]);
-
   const getOutgoingHtml = useCallback(async () => {
     const state = useComposerStore.getState();
     const from = state.fromEmail ?? activeAccount?.email ?? "";
@@ -540,7 +528,7 @@ export function Composer() {
       from: state.fromEmail ?? activeAccount.email,
       to: state.to, cc: state.cc, bcc: state.bcc, mode: state.mode,
       text: `${state.subject} ${authoredText}`,
-      hasAttachment: state.attachments.some((attachment) => Boolean(attachment.content) || attachment.size === 0),
+      hasAttachment: state.attachments.some((attachment) => Boolean(attachment.content) || Boolean(attachment.sourceAttachment) || attachment.size === 0),
     })) return;
     const current = useComposerStore.getState();
     if (!current.isOpen || current.subject !== state.subject || current.to !== state.to || current.cc !== state.cc
@@ -587,21 +575,21 @@ export function Composer() {
     if (emptyAtt) {
       throw new Error(`Could not load attachment "${emptyAtt.filename}". Please retry.`);
     }
-    let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+    let parentHeaders: { inReplyTo?: string; references?: string } = {};
     if (state.inReplyToMessageId) {
       try {
         const parentMsg = await getMessageById(activeAccountId, state.inReplyToMessageId);
         if (parentMsg) {
-          threadingHeaders = buildReplyThreadingHeaders(parentMsg);
-        } else {
-          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+          parentHeaders = buildReplyThreadingHeaders(parentMsg);
         }
       } catch {
-        const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-        if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+        // Fall back to direct Message-ID / referencesHeader below
       }
     }
+    const threadingHeaders =
+      state.inReplyToMessageId || state.referencesHeader
+        ? mergeReplyThreadingHeaders(parentHeaders, state.inReplyToMessageId, state.referencesHeader)
+        : {};
     const raw = buildRawEmail({
       from: senderEmail,
       to: state.to,
@@ -622,6 +610,8 @@ export function Composer() {
     const delaySetting = await getMailboxComposingSetting(activeAccountId, "undo_send_delay_seconds");
     const delay = parseInt(delaySetting, 10) * 1000;
     const currentDraftId = savedDraftId;
+    const currentDraftMessageId = state.draftMessageId;
+    const currentThreadId = state.threadId;
 
     const restoreDraft = () => {
       sendingRef.current = false;
@@ -641,9 +631,20 @@ export function Composer() {
         const result = await sendEmail(activeAccountId, raw, state.threadId ?? undefined);
         if (!result.success) throw new Error(result.error || "Could not send message");
 
-        // Delete draft if it was saved
+        // Delete draft if it was saved (both remote provider copy and local SQLite stored draft)
         if (currentDraftId) {
           try { await deleteDraftAction(activeAccountId, currentDraftId); } catch { /* ignore */ }
+        }
+        if (currentDraftMessageId && currentThreadId) {
+          try { await deleteStoredDraft(activeAccountId, currentThreadId, currentDraftMessageId); } catch { /* ignore */ }
+        }
+        if (currentDraftId && currentDraftId !== currentDraftMessageId && currentThreadId) {
+          try { await deleteStoredDraft(activeAccountId, currentThreadId, currentDraftId); } catch { /* ignore */ }
+        }
+        if (currentDraftId || currentDraftMessageId) {
+          window.dispatchEvent(new Event("suitemail-thread-changed"));
+          window.dispatchEvent(new CustomEvent("suitemail-sync-done"));
+          window.dispatchEvent(new CustomEvent("draft-count-changed"));
         }
 
         // Send & archive: remove from inbox if replying to a thread
@@ -698,7 +699,7 @@ export function Composer() {
       to: state.to, cc: state.cc, bcc: state.bcc, mode: state.mode,
       text: `${state.subject} ${authoredText}`,
       scheduled: true,
-      hasAttachment: state.attachments.some((attachment) => Boolean(attachment.content) || attachment.size === 0),
+      hasAttachment: state.attachments.some((attachment) => Boolean(attachment.content) || Boolean(attachment.sourceAttachment) || attachment.size === 0),
     })) return;
     const current = useComposerStore.getState();
     if (!current.isOpen || current.subject !== state.subject || current.to !== state.to || current.cc !== state.cc
@@ -706,31 +707,59 @@ export function Composer() {
       || (editor?.getText() ?? "") !== authoredText) return;
 
     const html = await getOutgoingHtml();
-    const editableHtml = getFullHtml();
+    const authoredHtml = editor?.getHTML() ?? "";
 
-    const attachmentData = state.attachments.length > 0
-      ? JSON.stringify(state.attachments.map((a) => ({
-          filename: a.filename,
-          mimeType: a.mimeType,
-          content: a.content,
+    const resolvedScheduledAttachments = state.attachments.length > 0
+      ? await Promise.all(
+          state.attachments.map(async (a) => {
+            if (!a.content && a.sourceAttachment) {
+              const bytes = await readAttachmentBytes(a.sourceAttachment);
+              if (bytes) {
+                return {
+                  filename: a.filename,
+                  mimeType: a.mimeType,
+                  content: bytesToBase64(bytes),
+                  size: bytes.byteLength,
+                };
+              }
+            }
+            return {
+              filename: a.filename,
+              mimeType: a.mimeType,
+              content: a.content,
+              size: a.size,
+            };
+          }),
+        )
+      : undefined;
+    const emptyScheduledAtt = resolvedScheduledAttachments?.find((a) => !a.content && a.size > 0);
+    if (emptyScheduledAtt) {
+      setSaveError(`Could not load attachment "${emptyScheduledAtt.filename}". Please retry.`);
+      return;
+    }
+    const attachmentData = resolvedScheduledAttachments
+      ? JSON.stringify(resolvedScheduledAttachments.map(({ filename, mimeType, content }) => ({
+          filename,
+          mimeType,
+          content,
         })))
       : null;
 
-    let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+    let parentHeaders: { inReplyTo?: string; references?: string } = {};
     if (state.inReplyToMessageId) {
       try {
         const parentMsg = await getMessageById(activeAccountId, state.inReplyToMessageId);
         if (parentMsg) {
-          threadingHeaders = buildReplyThreadingHeaders(parentMsg);
-        } else {
-          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+          parentHeaders = buildReplyThreadingHeaders(parentMsg);
         }
       } catch {
-        const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-        if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+        // Fall back to direct Message-ID / referencesHeader below
       }
     }
+    const threadingHeaders =
+      state.inReplyToMessageId || state.referencesHeader
+        ? mergeReplyThreadingHeaders(parentHeaders, state.inReplyToMessageId, state.referencesHeader)
+        : {};
 
     const scheduled = {
       accountId: activeAccountId,
@@ -753,12 +782,31 @@ export function Composer() {
       rawMime: buildScheduledRawMime(scheduled, activeAccount.email, threadingHeaders),
     });
 
+    await waitForPendingAutoSave();
     stopAutoSave();
-    // Delete the draft if exists
-    if (state.draftId) {
+    const { draftId: latestDraftId, draftMessageId: latestDraftMessageId } = useComposerStore.getState();
+    const draftIdToDelete = latestDraftId ?? state.draftId;
+    const draftMsgIdToDelete = latestDraftMessageId ?? state.draftMessageId;
+    // Delete the draft if exists (both remote provider copy and local SQLite stored draft)
+    if (draftIdToDelete) {
       try {
-        await deleteDraftAction(activeAccountId, state.draftId);
+        await deleteDraftAction(activeAccountId, draftIdToDelete);
       } catch { /* ignore */ }
+    }
+    if (draftMsgIdToDelete && state.threadId) {
+      try {
+        await deleteStoredDraft(activeAccountId, state.threadId, draftMsgIdToDelete);
+      } catch { /* ignore */ }
+    }
+    if (draftIdToDelete && draftIdToDelete !== draftMsgIdToDelete && state.threadId) {
+      try {
+        await deleteStoredDraft(activeAccountId, state.threadId, draftIdToDelete);
+      } catch { /* ignore */ }
+    }
+    if (draftIdToDelete || draftMsgIdToDelete) {
+      window.dispatchEvent(new Event("suitemail-thread-changed"));
+      window.dispatchEvent(new CustomEvent("suitemail-sync-done"));
+      window.dispatchEvent(new CustomEvent("draft-count-changed"));
     }
 
     // Set rewarding scheduled toast with undo affordance
@@ -778,11 +826,12 @@ export function Composer() {
         cc: [...state.cc],
         bcc: [...state.bcc],
         subject: state.subject,
-        bodyHtml: editableHtml,
+        bodyHtml: authoredHtml,
         quotedHtml: state.quotedHtml,
         attachments: state.attachments.map((a) => ({ ...a })),
         threadId: state.threadId,
         inReplyToMessageId: state.inReplyToMessageId,
+        referencesHeader: state.referencesHeader,
         contractActive: state.contractActive,
         contractText: state.contractText,
       },
@@ -791,7 +840,7 @@ export function Composer() {
     setShowSchedule(false);
     dismissKeyboard();
     closeComposer();
-  }, [activeAccountId, activeAccount, closeComposer, getFullHtml, getOutgoingHtml, commitRecipientInputs, dismissKeyboard, approveSend, editor]);
+  }, [activeAccountId, activeAccount, closeComposer, getOutgoingHtml, commitRecipientInputs, dismissKeyboard, approveSend, editor]);
 
   const handlePopOutComposer = useCallback(async () => {
     try {

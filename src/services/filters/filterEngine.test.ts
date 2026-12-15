@@ -20,6 +20,8 @@ const mockEmailActions = {
   removeThreadLabel: vi.fn(),
   markThreadRead: vi.fn(),
   starThread: vi.fn(),
+  archiveThread: vi.fn(),
+  trashThread: vi.fn(),
 };
 const mockCrdtDocs: Record<string, any> = {};
 const mockEnsureMetadataDownloadedForEmail = vi.fn();
@@ -36,6 +38,8 @@ vi.mock("../emailActions", () => ({
   removeThreadLabel: vi.fn((...args) => mockEmailActions.removeThreadLabel(...args)),
   markThreadRead: vi.fn((...args) => mockEmailActions.markThreadRead(...args)),
   starThread: vi.fn((...args) => mockEmailActions.starThread(...args)),
+  archiveThread: vi.fn((...args) => mockEmailActions.archiveThread(...args)),
+  trashThread: vi.fn((...args) => mockEmailActions.trashThread(...args)),
 }));
 
 vi.mock("../db/threadCrdtDocs", () => ({

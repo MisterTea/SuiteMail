@@ -16,6 +16,8 @@ const mockEmailActions = {
   removeThreadLabel: vi.fn(),
   markThreadRead: vi.fn(),
   starThread: vi.fn(),
+  archiveThread: vi.fn(),
+  trashThread: vi.fn(),
 };
 
 vi.mock("@/services/emailActions", () => ({
@@ -23,6 +25,8 @@ vi.mock("@/services/emailActions", () => ({
   removeThreadLabel: vi.fn((...args) => mockEmailActions.removeThreadLabel(...args)),
   markThreadRead: vi.fn((...args) => mockEmailActions.markThreadRead(...args)),
   starThread: vi.fn((...args) => mockEmailActions.starThread(...args)),
+  archiveThread: vi.fn((...args) => mockEmailActions.archiveThread(...args)),
+  trashThread: vi.fn((...args) => mockEmailActions.trashThread(...args)),
 }));
 
 import { getDb } from "@/services/db/connection";
@@ -232,8 +236,9 @@ describe("filter preview and execution", () => {
 
       expect(mockEmailActions.addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "lbl-work");
       expect(mockEmailActions.addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-2", "lbl-work");
-      expect(mockEmailActions.removeThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
-      expect(mockEmailActions.removeThreadLabel).toHaveBeenCalledWith("acc-1", "thread-2", "INBOX");
+      expect(mockEmailActions.archiveThread).toHaveBeenCalledWith("acc-1", "thread-1", [], { silent: true });
+      expect(mockEmailActions.archiveThread).toHaveBeenCalledWith("acc-1", "thread-2", [], { silent: true });
+      expect(mockEmailActions.removeThreadLabel).not.toHaveBeenCalled();
       expect(mockEmailActions.markThreadRead).toHaveBeenCalledWith("acc-1", "thread-1", [], true);
       expect(mockEmailActions.markThreadRead).toHaveBeenCalledWith("acc-1", "thread-2", [], true);
       expect(mockEmailActions.starThread).toHaveBeenCalledWith("acc-1", "thread-1", [], true);

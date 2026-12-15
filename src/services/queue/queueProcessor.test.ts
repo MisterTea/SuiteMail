@@ -282,7 +282,7 @@ describe("queueProcessor Gmail batchModify grouping", () => {
     await triggerQueueFlush();
 
     expect(mockBatchModify).toHaveBeenCalledTimes(2);
-    expect(mockBatchModify).toHaveBeenCalledWith(["t1-m1", "t1-m2", "t2-m1", "t2-m2", "t3-m1", "t3-m2"], undefined, ["INBOX"]);
+    expect(mockBatchModify).toHaveBeenCalledWith(["t1-m1", "t1-m2", "t2-m1", "t2-m2", "t3-m1", "t3-m2"], undefined, ["INBOX", "TRASH", "SPAM"]);
     expect(mockBatchModify).toHaveBeenCalledWith(["t4-m1", "t4-m2", "t5-m1", "t5-m2"], undefined, ["UNREAD"]);
     expect(vi.mocked(executeQueuedAction).mock.calls.map(([, type, params]) => [type, (params as { threadId: string }).threadId]))
       .toEqual([["star", "t6"], ["trash", "t7"], ["trash", "t8"]]);

@@ -6,6 +6,7 @@ import {
 } from "@/services/sync/mailboxFolderVisibility";
 import { CSSTransition } from "react-transition-group";
 import { useLabelStore, isSystemLabel, type Label } from "@/stores/labelStore";
+import { categoryNameFromLabelId } from "@/services/microsoft/graphModel";
 import { getLabelsForAccount } from "@/services/db/labels";
 import { getThreadLabelIds } from "@/services/db/threads";
 import { getDb } from "@/services/db/connection";
@@ -132,6 +133,7 @@ export function MoveToFolderDialog({
     [accounts, activeAccountId],
   );
   const isImap = account?.provider === "imap";
+  const isExchange = account?.provider === "msgraph" || account?.provider === "ews";
   const [showFolders, setShowFolders] = useState(() =>
     defaultShowFoldersForProvider(account?.provider),
   );
@@ -213,6 +215,30 @@ export function MoveToFolderDialog({
       if (!activeAccountId || threadIds.length === 0) return;
       onClose();
 
+      const isSourceFolderToRemove = (labelId: string, destId: string): boolean => {
+        if (labelId === destId) return false;
+        if (labelId === "archive" || labelId === "ARCHIVE") return false;
+        if (typeof isSystemLabel === "function" && isSystemLabel(labelId)) return false;
+        if (
+          labelId === "INBOX" ||
+          labelId === "SENT" ||
+          labelId === "DRAFT" ||
+          labelId === "TRASH" ||
+          labelId === "SPAM" ||
+          labelId === "STARRED" ||
+          labelId === "UNREAD" ||
+          labelId === "IMPORTANT" ||
+          labelId === "SNOOZED" ||
+          labelId === "CHAT" ||
+          labelId === "FOCUSED" ||
+          labelId.startsWith("CATEGORY_")
+        ) {
+          return false;
+        }
+        if (categoryNameFromLabelId(labelId) !== null) return false;
+        return true;
+      };
+
       for (const threadId of threadIds) {
         if (dest.id === "__archive__") {
           await archiveThread(activeAccountId, threadId, []);
@@ -228,16 +254,41 @@ export function MoveToFolderDialog({
             const storeThread = useThreadStore
               .getState()
               .threads.find((t) => t.id === threadId && t.accountId === activeAccountId);
-            const currentLabels = storeThread?.labelIds
-              ?? await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            const currentLabels = storeThread?.labelIds && storeThread.labelIds.length > 0
+              ? storeThread.labelIds
+              : await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            const customSourceLabels = currentLabels.filter((l) => isSourceFolderToRemove(l, "INBOX"));
             removeThreadAndAdvance(threadId, activeAccountId);
-            // Gmail / Exchange: add INBOX label and remove TRASH/SPAM if recovering from Trash or Spam
-            await addThreadLabel(activeAccountId, threadId, "INBOX");
-            if (currentLabels.includes("TRASH")) {
-              await removeThreadLabel(activeAccountId, threadId, "TRASH");
-            }
-            if (currentLabels.includes("SPAM")) {
-              await removeThreadLabel(activeAccountId, threadId, "SPAM");
+            // Gmail / Exchange: add INBOX label and remove TRASH/SPAM and source custom folders/labels.
+            // On Gmail, run add + removals concurrently so local SQLite updates atomically without
+            // waiting on remote quota/network latency and GmailClient can coalesce the modifies.
+            // On Exchange, custom-folder removeLabel is a local-only cleanup (remote no-op), while
+            // TRASH/SPAM removal must wait until addLabel("INBOX") moves the messages remotely.
+            if (isExchange) {
+              await Promise.all([
+                addThreadLabel(activeAccountId, threadId, "INBOX"),
+                ...customSourceLabels.map((srcLabel) =>
+                  removeThreadLabel(activeAccountId, threadId, srcLabel),
+                ),
+              ]);
+              if (currentLabels.includes("TRASH")) {
+                await removeThreadLabel(activeAccountId, threadId, "TRASH");
+              }
+              if (currentLabels.includes("SPAM")) {
+                await removeThreadLabel(activeAccountId, threadId, "SPAM");
+              }
+            } else {
+              const labelsToRemove = [
+                ...(currentLabels.includes("TRASH") ? ["TRASH"] : []),
+                ...(currentLabels.includes("SPAM") ? ["SPAM"] : []),
+                ...customSourceLabels,
+              ];
+              await Promise.all([
+                addThreadLabel(activeAccountId, threadId, "INBOX"),
+                ...labelsToRemove.map((srcLabel) =>
+                  removeThreadLabel(activeAccountId, threadId, srcLabel),
+                ),
+              ]);
             }
           }
         } else if (dest.type === "label") {
@@ -248,31 +299,57 @@ export function MoveToFolderDialog({
             const storeThread = useThreadStore
               .getState()
               .threads.find((t) => t.id === threadId && t.accountId === activeAccountId);
-            const currentLabels = storeThread?.labelIds
-              ?? await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            const currentLabels = storeThread?.labelIds && storeThread.labelIds.length > 0
+              ? storeThread.labelIds
+              : await getThreadLabelIds(activeAccountId, threadId).catch(() => []);
+            const isExchangeCategory = categoryNameFromLabelId(dest.id) !== null;
             removeThreadAndAdvance(threadId, activeAccountId);
-            // Gmail: add destination label + remove from current location (archive)
-            await addThreadLabel(activeAccountId, threadId, dest.id);
-            // Remove INBOX to complete the "move" semantics
-            if (currentLabels.includes("INBOX")) {
-              await removeThreadLabel(activeAccountId, threadId, "INBOX");
-            }
-            if (currentLabels.includes("TRASH")) {
-              await removeThreadLabel(activeAccountId, threadId, "TRASH");
-            }
-            if (currentLabels.includes("SPAM")) {
-              await removeThreadLabel(activeAccountId, threadId, "SPAM");
-            }
-            if (currentLabels.includes("SNOOZED")) {
-              const db = await getDb();
-              await db.execute(
-                "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SNOOZED'",
-                [activeAccountId, threadId],
-              );
-              await db.execute(
-                "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
-                [activeAccountId, threadId],
-              );
+            // Gmail / Exchange: add destination folder/label + remove source location to complete "move"
+            if (isExchangeCategory) {
+              await addThreadLabel(activeAccountId, threadId, dest.id);
+            } else {
+              const customSourceLabels = currentLabels.filter((l) => isSourceFolderToRemove(l, dest.id));
+              if (isExchange) {
+                await Promise.all([
+                  addThreadLabel(activeAccountId, threadId, dest.id),
+                  ...customSourceLabels.map((srcLabel) =>
+                    removeThreadLabel(activeAccountId, threadId, srcLabel),
+                  ),
+                ]);
+                if (currentLabels.includes("INBOX")) {
+                  await removeThreadLabel(activeAccountId, threadId, "INBOX");
+                }
+                if (currentLabels.includes("TRASH")) {
+                  await removeThreadLabel(activeAccountId, threadId, "TRASH");
+                }
+                if (currentLabels.includes("SPAM")) {
+                  await removeThreadLabel(activeAccountId, threadId, "SPAM");
+                }
+              } else {
+                const labelsToRemove = [
+                  ...(currentLabels.includes("INBOX") ? ["INBOX"] : []),
+                  ...(currentLabels.includes("TRASH") ? ["TRASH"] : []),
+                  ...(currentLabels.includes("SPAM") ? ["SPAM"] : []),
+                  ...customSourceLabels,
+                ];
+                await Promise.all([
+                  addThreadLabel(activeAccountId, threadId, dest.id),
+                  ...labelsToRemove.map((srcLabel) =>
+                    removeThreadLabel(activeAccountId, threadId, srcLabel),
+                  ),
+                ]);
+              }
+              if (currentLabels.includes("SNOOZED")) {
+                const db = await getDb();
+                await db.execute(
+                  "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = 'SNOOZED'",
+                  [activeAccountId, threadId],
+                );
+                await db.execute(
+                  "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
+                  [activeAccountId, threadId],
+                );
+              }
             }
           }
         }
@@ -289,7 +366,7 @@ export function MoveToFolderDialog({
         duration: 3000,
       });
     },
-    [activeAccountId, threadIds, isImap, onClose],
+    [activeAccountId, threadIds, isImap, isExchange, onClose],
   );
 
   const handleCreateAndMove = useCallback(

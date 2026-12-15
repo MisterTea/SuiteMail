@@ -55,6 +55,7 @@ export function ScheduledSendToast() {
         attachments: toastData.savedDraft.attachments,
         threadId: toastData.savedDraft.threadId,
         inReplyToMessageId: toastData.savedDraft.inReplyToMessageId,
+        referencesHeader: toastData.savedDraft.referencesHeader,
         contractActive: toastData.savedDraft.contractActive,
         contractText: toastData.savedDraft.contractText,
       });

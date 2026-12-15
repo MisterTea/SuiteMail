@@ -28,8 +28,8 @@ async function preCacheRecent(): Promise<void> {
 
   if (currentCacheSize >= maxCacheBytes) return;
 
-  // Find uncached small recent attachments
-  const cutoff = Math.floor(Date.now() / 1000) - RECENT_DAYS * 24 * 60 * 60;
+  // Find uncached small recent attachments (messages.date is stored in Unix milliseconds)
+  const cutoff = Date.now() - RECENT_DAYS * 24 * 60 * 60 * 1000;
   const attachments = await db.select<{
     id: string;
     message_id: string;

@@ -157,6 +157,45 @@ export function buildReplyThreadingHeaders(
 }
 
 /**
+ * Merge threading headers computed from a parent message (if found) with fallback
+ * `In-Reply-To` and `References` values (for example from a resumed reply draft).
+ */
+export function mergeReplyThreadingHeaders(
+  parentHeaders: { inReplyTo?: string; references?: string },
+  fallbackInReplyTo?: string | null,
+  fallbackReferences?: string | null,
+): { inReplyTo?: string; references?: string } {
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  const addToken = (tok: string | null) => {
+    if (!tok) return;
+    const key = tok.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push(tok);
+  };
+
+  if (fallbackReferences) {
+    for (const part of sanitizeHeaderValue(fallbackReferences).split(/\s+/)) {
+      addToken(normalizeMessageIdHeader(part));
+    }
+  }
+  if (parentHeaders.references) {
+    for (const part of sanitizeHeaderValue(parentHeaders.references).split(/\s+/)) {
+      addToken(normalizeMessageIdHeader(part));
+    }
+  }
+  const directMid = normalizeMessageIdHeader(fallbackInReplyTo);
+  const inReplyTo = parentHeaders.inReplyTo ?? directMid ?? (refs.length > 0 ? refs[refs.length - 1] : undefined);
+  addToken(inReplyTo ?? null);
+
+  return {
+    ...(inReplyTo ? { inReplyTo } : {}),
+    ...(refs.length > 0 ? { references: refs.join(" ") } : {}),
+  };
+}
+
+/**
  * Generate a unique Message-ID for outgoing emails.
  */
 function generateMessageId(from: string): string {

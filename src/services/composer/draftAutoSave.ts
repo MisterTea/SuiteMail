@@ -3,10 +3,12 @@ import { decodeHTML } from "entities/decode";
 import { saveIOSDraft } from "@/services/draft/iosDrafts";
 import { useComposerStore, type ComposerState } from "@/stores/composerStore";
 import { createDraft as createDraftAction, updateDraft as updateDraftAction } from "@/services/emailActions";
-import { buildRawEmail, buildReplyThreadingHeaders, normalizeMessageIdHeader } from "@/utils/emailBuilder";
+import { buildRawEmail, buildReplyThreadingHeaders, mergeReplyThreadingHeaders } from "@/utils/emailBuilder";
 import { getMessageById } from "@/services/db/messages";
 import { useAccountStore } from "@/stores/accountStore";
 import { embedDraftContract } from "@/services/contracts/contractMessage";
+import { readAttachmentBytes } from "@/services/attachments/readAttachmentBytes";
+import { bytesToBase64 } from "@/services/attachments/loadForwardAttachments";
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -53,21 +55,50 @@ async function saveDraft(expectedSession: number): Promise<void> {
       const id = await saveIOSDraft(accountId, state);
       if (expectedSession === session) state.setDraftId(id);
     } else {
-      let threadingHeaders: { inReplyTo?: string; references?: string } = {};
+      let parentHeaders: { inReplyTo?: string; references?: string } = {};
       if (state.inReplyToMessageId) {
         try {
           const parentMsg = await getMessageById(accountId, state.inReplyToMessageId);
           if (parentMsg) {
-            threadingHeaders = buildReplyThreadingHeaders(parentMsg);
-          } else {
-            const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-            if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+            parentHeaders = buildReplyThreadingHeaders(parentMsg);
           }
         } catch {
-          const directMid = normalizeMessageIdHeader(state.inReplyToMessageId);
-          if (directMid) threadingHeaders = { inReplyTo: directMid, references: directMid };
+          // Fall back to direct Message-ID / referencesHeader below
         }
       }
+      const threadingHeaders =
+        state.inReplyToMessageId || state.referencesHeader
+          ? mergeReplyThreadingHeaders(parentHeaders, state.inReplyToMessageId, state.referencesHeader)
+          : {};
+
+      const resolvedAttachments = state.attachments.length > 0
+        ? await Promise.all(
+            state.attachments.map(async (a) => {
+              if (!a.content && a.sourceAttachment) {
+                const bytes = await readAttachmentBytes(a.sourceAttachment);
+                if (bytes) {
+                  return {
+                    filename: a.filename,
+                    mimeType: a.mimeType,
+                    content: bytesToBase64(bytes),
+                    size: bytes.byteLength,
+                  };
+                }
+              }
+              return {
+                filename: a.filename,
+                mimeType: a.mimeType,
+                content: a.content,
+                size: a.size,
+              };
+            }),
+          )
+        : undefined;
+      const missingAtt = resolvedAttachments?.find((a) => !a.content && a.size > 0);
+      if (missingAtt) {
+        throw new Error(`Could not load attachment "${missingAtt.filename}" for draft save`);
+      }
+
       const raw = buildRawEmail({
         from: state.fromEmail ?? account.email,
         cc: state.cc.length ? state.cc : undefined,
@@ -80,13 +111,11 @@ async function saveDraft(expectedSession: number): Promise<void> {
           state.contractActive ? state.contractText : "",
         ),
         threadId: state.threadId ?? undefined,
-        attachments: state.attachments.length > 0
-          ? state.attachments.map((a) => ({
-              filename: a.filename,
-              mimeType: a.mimeType,
-              content: a.content,
-            }))
-          : undefined,
+        attachments: resolvedAttachments?.map(({ filename, mimeType, content }) => ({
+          filename,
+          mimeType,
+          content,
+        })),
       });
 
       const result = state.draftId

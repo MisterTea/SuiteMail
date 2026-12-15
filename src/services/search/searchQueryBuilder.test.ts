@@ -57,20 +57,22 @@ describe("buildSearchQuery", () => {
     expect(sql).toContain("m.is_starred = 1");
   });
 
-  it("builds before: date filter", () => {
-    const ts = Math.floor(new Date(2024, 0, 15).getTime() / 1000);
+  it("builds before: date filter in milliseconds", () => {
+    const ms = new Date(2024, 0, 15).getTime();
+    const ts = Math.floor(ms / 1000);
     const parsed: ParsedSearchQuery = { freeText: "", before: ts };
     const { sql, params } = buildSearchQuery(parsed);
     expect(sql).toContain("m.date <");
-    expect(params).toContain(ts);
+    expect(params).toContain(ts * 1000);
   });
 
-  it("builds after: date filter", () => {
-    const ts = Math.floor(new Date(2024, 5, 1).getTime() / 1000);
+  it("builds after: date filter in milliseconds", () => {
+    const ms = new Date(2024, 5, 1).getTime();
+    const ts = Math.floor(ms / 1000);
     const parsed: ParsedSearchQuery = { freeText: "", after: ts };
     const { sql, params } = buildSearchQuery(parsed);
     expect(sql).toContain("m.date >");
-    expect(params).toContain(ts);
+    expect(params).toContain(ts * 1000);
   });
 
   it("builds label: filter", () => {

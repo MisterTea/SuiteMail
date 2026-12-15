@@ -1113,6 +1113,390 @@ export interface ExchangeCustomFolderTrashUndoCheck {
   ewsServerLocation: string;
 }
 
+export interface ExchangeTrashSpamArchiveCaseResult {
+  sourceFolder: "TRASH" | "SPAM";
+  subject: string;
+  setupLabelsBeforeArchive: string[];
+  archiveClicked: boolean;
+  labelsAfterArchive: string[];
+  messageFolderAfterArchive: string | null;
+  serverInArchive: boolean;
+  serverInTrash: boolean;
+  serverInSpam: boolean;
+  serverLocation: string;
+}
+
+export interface ExchangeTrashSpamArchiveNoopCheck {
+  graphAccountId: string;
+  graphEmail: string;
+  ewsAccountId: string;
+  ewsEmail: string;
+  ok: boolean;
+  error?: string | null;
+  graphTrash: ExchangeTrashSpamArchiveCaseResult;
+  graphSpam: ExchangeTrashSpamArchiveCaseResult;
+  ewsTrash: ExchangeTrashSpamArchiveCaseResult;
+  ewsSpam: ExchangeTrashSpamArchiveCaseResult;
+}
+
+export interface OfflineUndoZombieQueueCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "msgraph" | "ews" | "imap";
+  email: string;
+  action: "archive" | "trash";
+  subject: string;
+  threadId: string | null;
+  setupLabelsBeforeAction: string[];
+  actionClicked: boolean;
+  undoClicked: boolean;
+  labelsAfterOfflineUndo: string[];
+  pendingOpsAfterOfflineUndo: string[];
+  labelsAfterReconnect: string[];
+  pendingOpsAfterReconnect: string[];
+  serverChecked: boolean;
+  serverInInbox: boolean;
+  serverInArchive: boolean;
+  serverInTrash: boolean;
+  serverLocation: string;
+}
+
+export interface OfflineUndoZombieQueueCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: OfflineUndoZombieQueueCaseResult[];
+}
+
+export interface OfflineGmailBatchModifyCaseResult {
+  accountId: string;
+  email: string;
+  scenario: "trash_to_archive" | "spam_to_archive" | "trash_to_spam";
+  subject: string;
+  threadId: string | null;
+  setupLabelsBeforeAction: string[];
+  actionClicked: boolean;
+  labelsAfterOfflineAction: string[];
+  pendingOpsAfterOfflineAction: string[];
+  labelsAfterReconnect: string[];
+  pendingOpsAfterReconnect: string[];
+  serverChecked: boolean;
+  serverLabels: string[];
+}
+
+export interface OfflineGmailBatchModifyCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: OfflineGmailBatchModifyCaseResult[];
+}
+
+export interface ExchangeRepliedThreadUndoCaseResult {
+  accountId: string;
+  providerKind: "msgraph" | "ews";
+  email: string;
+  action: "archive" | "trash";
+  subjectToken: string;
+  threadId: string | null;
+  setupLabelsBeforeAction: string[];
+  setupMessageCount: number;
+  actionClicked: boolean;
+  undoClicked: boolean;
+  labelsAfterUndo: string[];
+  serverChecked: boolean;
+  serverRecvInInbox: boolean;
+  serverRecvInSent: boolean;
+  serverRecvInArchive: boolean;
+  serverRecvInTrash: boolean;
+  serverRecvLocation: string;
+  serverReplyInSent: boolean;
+  serverReplyLocation: string;
+}
+
+export interface ExchangeRepliedThreadUndoCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: ExchangeRepliedThreadUndoCaseResult[];
+}
+
+export interface DateFilterSearchCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "imap" | "msgraph";
+  email: string;
+  accountTag: string;
+  oldSubject: string;
+  newSubject: string;
+  cutoffDate: string;
+  cutoffMs: number;
+  oldDateMs: number | null;
+  newDateMs: number | null;
+  oldStarred: number | null;
+  newStarred: number | null;
+  oldIsRead: number | null;
+  newIsRead: number | null;
+  controlOldVisible: boolean;
+  controlNewVisible: boolean;
+  beforeOldVisible: boolean;
+  beforeNewVisible: boolean;
+  afterOldVisible: boolean;
+  afterNewVisible: boolean;
+  sfOpened: boolean;
+  sfOldVisible: boolean;
+  sfNewVisible: boolean;
+  sfBadgeObserved: number | null;
+  expectedRecentStarredUnreadCount: number;
+  ancientStarredUnreadCount: number;
+}
+
+export interface DateFilterSearchCheck {
+  ok: boolean;
+  error?: string | null;
+  wavePrefix: string;
+  cutoffDate: string;
+  cases: DateFilterSearchCaseResult[];
+  unifiedTested: boolean;
+  unifiedControlOldCount: number;
+  unifiedControlNewCount: number;
+  unifiedBeforeOldCount: number;
+  unifiedBeforeNewCount: number;
+  unifiedAfterOldCount: number;
+  unifiedAfterNewCount: number;
+}
+
+export interface CustomFolderMoveCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+  email: string;
+  folderAName: string;
+  folderBName: string;
+  folderAServerId: string;
+  folderBServerId: string;
+  subjectToFolderB: string;
+  subjectToInbox: string;
+  folderALabelId: string | null;
+  folderBLabelId: string | null;
+  toFolderBLabelsBefore: string[];
+  toInboxLabelsBefore: string[];
+  toFolderBLabelsImmediate: string[];
+  toInboxLabelsImmediate: string[];
+  toFolderBLabelsPostSync: string[];
+  toInboxLabelsPostSync: string[];
+  uiFolderAOpenedAfterMove: boolean;
+  uiFolderAStillShowsToFolderB: boolean;
+  uiFolderAStillShowsToInbox: boolean;
+  serverChecked: boolean;
+  serverToFolderBHasFolderA: boolean;
+  serverToFolderBHasFolderB: boolean;
+  serverToFolderBLocation: string;
+  serverToInboxHasFolderA: boolean;
+  serverToInboxHasInbox: boolean;
+  serverToInboxLocation: string;
+  caseError?: string | null;
+}
+
+export interface CustomFolderMoveCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: CustomFolderMoveCaseResult[];
+}
+
+export interface DraftResumeFidelityCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+  email: string;
+  draftASubject: string;
+  draftAAttachmentName: string;
+  draftAAttachmentPayload: string;
+  editedBodyToken: string;
+  draftBSubject: string;
+  draftBAttachmentName: string;
+  draftBAttachmentPayload: string;
+  draftBBodyToken: string;
+  parentMessageId: string;
+  // Pre-UI SQLite ground truth (proving sync ingested attachments, recipients, and threading headers)
+  sqliteDraftAFound: boolean;
+  sqliteDraftAAttachments: string[];
+  sqliteDraftATo: string | null;
+  sqliteDraftACc: string | null;
+  sqliteDraftBFound: boolean;
+  sqliteDraftBAttachments: string[];
+  sqliteDraftBInReplyTo: string | null;
+  sqliteDraftBReferences: string | null;
+  // Live Composer DOM observations when resuming Draft A via openThreadDraft
+  composerDraftAOpened: boolean;
+  composerDraftAAttachments: string[];
+  composerDraftAChips: string[];
+  composerDraftABogusChips: string[];
+  draftAEditSaved: boolean;
+  // Live Composer DOM observations when resuming Draft B via openThreadDraft and sending
+  composerDraftBOpened: boolean;
+  composerDraftBAttachments: string[];
+  draftBSendClicked: boolean;
+  // Remote server verification (enriched by run.ts)
+  serverChecked: boolean;
+  serverUpdatedDraftAFound: boolean;
+  serverUpdatedDraftAHasAttachment: boolean;
+  serverUpdatedDraftADetail: string;
+  serverSentReplyBFound: boolean;
+  serverSentReplyBHasAttachment: boolean;
+  serverSentReplyBHasAttachmentPayload: boolean;
+  serverSentReplyBInReplyTo: string | null;
+  serverSentReplyBReferences: string | null;
+  caseError?: string | null;
+}
+
+export interface DraftResumeFidelityCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: DraftResumeFidelityCaseResult[];
+}
+
+export interface ResumedDraftCleanupCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+  email: string;
+  draftASubject: string;
+  draftABodyToken: string;
+  draftBSubject: string;
+  draftBBodyToken: string;
+  parentSubject: string;
+  draftCSubject: string;
+  draftCBodyToken: string;
+  // Seeded SQLite state before UI actions
+  sqliteDraftAFound: boolean;
+  sqliteDraftAThreadId: string | null;
+  sqliteDraftAMessageId: string | null;
+  sqliteDraftBFound: boolean;
+  sqliteDraftBThreadId: string | null;
+  sqliteDraftBMessageId: string | null;
+  sqliteParentBMessageId: string | null;
+  sqliteDraftCFound: boolean;
+  sqliteDraftCThreadId: string | null;
+  sqliteDraftCMessageId: string | null;
+  sqliteDraftCountBefore: number;
+  sidebarDraftsBadgeBefore: number;
+  // Part 1: Resumed standalone Draft A -> Send (immediate pre-sync state)
+  draftASendClicked: boolean;
+  draftAMessageStillInSqlite: boolean;
+  draftAThreadStillInSqlite: boolean;
+  draftAStillHasDraftLabel: boolean;
+  draftAStillVisibleInDraftsUi: boolean;
+  sqliteDraftCountAfterSendA: number;
+  sidebarDraftsBadgeAfterSendA: number;
+  // Part 2: Resumed reply Draft B -> Send (immediate pre-sync state)
+  draftBSendClicked: boolean;
+  draftBParentStillInSqlite: boolean;
+  draftBMessageStillInSqlite: boolean;
+  draftBStillHasDraftLabel: boolean;
+  draftBStillVisibleInDraftsUi: boolean;
+  sqliteDraftCountAfterSendB: number;
+  sidebarDraftsBadgeAfterSendB: number;
+  // Part 3: Resumed standalone Draft C -> Schedule Send (immediate pre-sync state)
+  draftCScheduledClicked: boolean;
+  draftCScheduledRowInserted: boolean;
+  draftCMessageStillInSqlite: boolean;
+  draftCThreadStillInSqlite: boolean;
+  draftCStillHasDraftLabel: boolean;
+  draftCStillVisibleInDraftsUi: boolean;
+  sqliteDraftCountAfterSchedC: number;
+  sidebarDraftsBadgeAfterSchedC: number;
+  // Enriched post-sync / server checks (populated in run.ts)
+  serverChecked: boolean;
+  serverDraftASent: boolean;
+  serverDraftAStillOnServerDrafts: boolean;
+  serverDraftBSent: boolean;
+  serverDraftBStillOnServerDrafts: boolean;
+  serverDraftCStillOnServerDrafts: boolean;
+  postSyncDraftBStillHasDraftLabel: boolean;
+  gmailDraftApiTrace?: string | null;
+  caseError?: string | null;
+}
+
+export interface ScheduledUndoQuoteResult {
+  tested: boolean;
+  accountId: string;
+  email: string;
+  parentSubject: string;
+  quoteToken: string;
+  authoredBodyToken: string;
+  composerOpened: boolean;
+  scheduledClicked: boolean;
+  undoClicked: boolean;
+  composerReopenedAfterUndo: boolean;
+  editorTextAfterUndo: string;
+  editorContainsQuoteAfterUndo: boolean;
+  sentAfterUndo: boolean;
+  // Enriched from fake Gmail server in run.ts
+  serverSentFound: boolean;
+  serverSentQuoteOccurrencesHtml: number;
+  serverSentQuoteOccurrencesText: number;
+  error?: string | null;
+}
+
+export interface ResumedDraftCleanupAndSchedUndoCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: ResumedDraftCleanupCaseResult[];
+  schedUndoQuote: ScheduledUndoQuoteResult | null;
+}
+
+export interface ClientFilterActionFidelityCaseResult {
+  accountId: string;
+  providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+  email: string;
+  // Part 1 (MSGraph & EWS): Incoming filter { applyLabel: customFolderId } without archive
+  part1Tested: boolean;
+  customFolderName: string;
+  customFolderServerId: string;
+  customFolderLabelId: string | null;
+  applyOnlySubject: string;
+  applyOnlyThreadId: string | null;
+  applyOnlyImapFolderBeforeArchive: string | null;
+  applyOnlyLabelsBeforeArchive: string[];
+  applyOnlyVisibleInInboxUi: boolean;
+  applyOnlyArchiveClicked: boolean;
+  applyOnlyLabelsAfterArchive: string[];
+  applyOnlyImapFolderAfterArchive: string | null;
+  serverApplyOnlyFolderId: string | null;
+  serverApplyOnlyFolderName: string | null;
+  serverArchiveFolderId: string | null;
+  // Part 2 (IMAP & Proton): Filter { archive: true } (incoming unread + live UI retroactive read)
+  part2Tested: boolean;
+  archiveIncomingSubject: string;
+  archiveIncomingThreadId: string | null;
+  archiveIncomingLabels: string[];
+  archiveExistingReadSubject: string;
+  archiveExistingReadThreadId: string | null;
+  archiveExistingRetroApplied: boolean;
+  archiveExistingReadLabels: string[];
+  serverIncomingSidecarPersonalLabels: string[] | null;
+  serverExistingReadSidecarPersonalLabels: string[] | null;
+  // Part 3 (All 5 providers): Live UI retroactive filter { trash: true } on Snoozed thread
+  part3Tested: boolean;
+  snoozedTrashSubject: string;
+  snoozedTrashThreadId: string | null;
+  snoozedInitially: boolean;
+  retroTrashApplied: boolean;
+  snoozedTrashLabelsAfter: string[];
+  snoozedTrashIsSnoozedAfter: number | null;
+  snoozedTrashSnoozeUntilAfter: number | null;
+  snoozedTrashStillVisibleInSnoozedUi: boolean;
+  serverSnoozedTrashSidecarPersonalLabels: string[] | null;
+  // Part 3B (MSGraph & EWS): Retroactive filter { trash: true } on custom-folder thread
+  folderTrashTested: boolean;
+  folderTrashSubject: string;
+  folderTrashThreadId: string | null;
+  folderTrashLabelsAfter: string[];
+  folderTrashImapFolderAfter: string | null;
+  serverFolderTrashFolderId: string | null;
+  serverFolderTrashFolderName: string | null;
+  serverDeletedItemsFolderId: string | null;
+  caseError?: string | null;
+}
+
+export interface ClientFilterActionFidelityCheck {
+  ok: boolean;
+  error?: string | null;
+  cases: ClientFilterActionFidelityCaseResult[];
+}
+
 export interface ReplyDraftPreserveCheck {
   accountId: string;
   providerKind: string;
@@ -19609,22 +19993,18 @@ export class ChaosOracle {
       accountId: string;
       email: string;
       folderName: string;
+      folderId: string;
       subject: string;
     }): Promise<{ folderLabelBefore: string | null; undoClicked: boolean; labelsAfterUndo: string[] }> => {
       const labelsBefore = readSqliteLabels(opts.accountId, opts.subject);
-      const folderLabelBefore = pickCustomFolderLabel(labelsBefore);
+      const folderLabelBefore = labelsBefore.includes(opts.folderId) ? opts.folderId : pickCustomFolderLabel(labelsBefore);
 
       await this.uiSwitchAccount(opts.email, true);
       await this.page!.waitForTimeout(700);
 
-      // Prefer clicking the custom folder directly if visible in sidebar, else All Mail
-      const customFolderBtn = this.page!.locator(`aside button:has-text("${opts.folderName}")`).first();
-      if (await customFolderBtn.isVisible({ timeout: 1_500 }).catch(() => false)) {
-        await customFolderBtn.click();
-        await this.page!.waitForTimeout(900);
-      } else {
-        await clickSidebarNav("All Mail");
-      }
+      // Open the thread via All Mail (custom folder sidebar entries can be overlapped by
+      // the collapsible folder-list toggle in a long sidebar, which intercepts pointer events).
+      await clickSidebarNav("All Mail");
 
       const row = this.page!
         .locator('[role="option"], [data-thread-id], button')
@@ -19664,19 +20044,21 @@ export class ChaosOracle {
       await this.page.keyboard.press("Escape").catch(() => {});
       await this.page.waitForTimeout(200);
 
-      // Wait for both injected custom-folder threads to sync into SQLite
-      const deadline = Date.now() + 25_000;
+      // Wait for both injected custom-folder threads to sync into SQLite carrying their folder label
+      const deadline = Date.now() + 30_000;
       while (Date.now() < deadline) {
-        const gLabel = pickCustomFolderLabel(readSqliteLabels(params.graphAccountId, params.graphSubject));
-        const eLabel = pickCustomFolderLabel(readSqliteLabels(params.ewsAccountId, params.ewsSubject));
-        if (gLabel && eLabel) break;
-        await this.page.waitForTimeout(500);
+        const gLabels = readSqliteLabels(params.graphAccountId, params.graphSubject);
+        const eLabels = readSqliteLabels(params.ewsAccountId, params.ewsSubject);
+        if (gLabels.includes(params.graphFolderId) && eLabels.includes(params.ewsFolderId)) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
       }
 
       const graphRes = await runProviderFlow({
         accountId: params.graphAccountId,
         email: params.graphEmail,
         folderName: params.graphFolderName,
+        folderId: params.graphFolderId,
         subject: params.graphSubject,
       });
       graphFolderLabelBefore = graphRes.folderLabelBefore;
@@ -19687,6 +20069,7 @@ export class ChaosOracle {
         accountId: params.ewsAccountId,
         email: params.ewsEmail,
         folderName: params.ewsFolderName,
+        folderId: params.ewsFolderId,
         subject: params.ewsSubject,
       });
       ewsFolderLabelBefore = ewsRes.folderLabelBefore;
@@ -19800,6 +20183,3926 @@ export class ChaosOracle {
         chk.ewsServerInTrash,
         chk.ewsServerLocation,
       );
+    }
+  }
+
+  /**
+   * Wave 110: MSGraph & EWS Archive on Trash & Spam Threads Silent Remote No-Op & Divergence.
+   *
+   * Targets:
+   * - `src/services/email/msgraphProvider.ts:191-194` & `46-63` (`MsGraphProvider.archive`)
+   * - `src/services/email/ewsProvider.ts:191-194` & `42-59` (`EwsProvider.archive`)
+   * - vs `src/services/emailActions.ts:213-221` (`applyLocalDbUpdate` deletes `TRASH` & `SPAM`),
+   *   `src/services/email/gmailProvider.ts:154-156` (removes `["INBOX", "TRASH", "SPAM"]`),
+   *   and `src/services/email/imapSmtpProvider.ts:378-385`.
+   *
+   * When a user opens a thread in Trash or Spam on MSGraph or EWS and clicks `Archive (e)`:
+   * 1. Local SQLite immediately strips `TRASH`/`SPAM` from `thread_labels` and removes the
+   *    thread from Trash/Spam view with a "Conversation archived" toast.
+   * 2. Both `MsGraphProvider.archive()` and `EwsProvider.archive()` call
+   *    `this.messageIds(threadId, messageIds, "INBOX")`, which filters exclusively to messages
+   *    whose `imap_folder` equals Inbox and returns `[]` for Trash/Spam messages — silently
+   *    no-oping the remote move!
+   * 3. The message stays trapped in Deleted Items (`deleteditems`) or Junk Email (`junkemail`)
+   *    on the Exchange server (exposed to 30-day server auto-purge!) while SuiteMail claims it
+   *    is safely archived.
+   */
+  async uiWave110ExchangeTrashSpamArchiveNoopTest(params: {
+    graphAccountId: string;
+    graphEmail: string;
+    graphTrashSubject: string;
+    graphSpamSubject: string;
+    ewsAccountId: string;
+    ewsEmail: string;
+    ewsTrashSubject: string;
+    ewsSpamSubject: string;
+  }): Promise<ExchangeTrashSpamArchiveNoopCheck> {
+    const emptyCase = (sourceFolder: "TRASH" | "SPAM", subject: string): ExchangeTrashSpamArchiveCaseResult => ({
+      sourceFolder,
+      subject,
+      setupLabelsBeforeArchive: [],
+      archiveClicked: false,
+      labelsAfterArchive: [],
+      messageFolderAfterArchive: null,
+      serverInArchive: false,
+      serverInTrash: false,
+      serverInSpam: false,
+      serverLocation: "unknown",
+    });
+
+    const graphTrash = emptyCase("TRASH", params.graphTrashSubject);
+    const graphSpam = emptyCase("SPAM", params.graphSpamSubject);
+    const ewsTrash = emptyCase("TRASH", params.ewsTrashSubject);
+    const ewsSpam = emptyCase("SPAM", params.ewsSpamSubject);
+
+    const makeResult = (ok: boolean, error?: string): ExchangeTrashSpamArchiveNoopCheck => ({
+      graphAccountId: params.graphAccountId,
+      graphEmail: params.graphEmail,
+      ewsAccountId: params.ewsAccountId,
+      ewsEmail: params.ewsEmail,
+      ok,
+      error: error ?? null,
+      graphTrash,
+      graphSpam,
+      ewsTrash,
+      ewsSpam,
+    });
+
+    if (!this.page || !this.dbPath) {
+      return makeResult(false, "Page or DB not attached");
+    }
+
+    const readSqliteThreadState = (
+      accountId: string,
+      subject: string,
+    ): { labels: string[]; imapFolder: string | null } => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return { labels: [], imapFolder: null };
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          const msg = db
+            .prepare("SELECT imap_folder FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY date DESC LIMIT 1")
+            .get(accountId, row.id) as { imap_folder: string | null } | undefined;
+          return { labels, imapFolder: msg?.imap_folder ?? null };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { labels: [], imapFolder: null };
+      }
+    };
+
+    const clickSidebarNav = async (label: string) => {
+      const btn = this.page!.locator(`aside button:has-text("${label}")`).first();
+      await btn.waitFor({ state: "visible", timeout: 6_000 });
+      await btn.click();
+      await this.page!.waitForTimeout(900);
+    };
+
+    const runProviderPair = async (opts: {
+      accountId: string;
+      email: string;
+      trashCase: ExchangeTrashSpamArchiveCaseResult;
+      spamCase: ExchangeTrashSpamArchiveCaseResult;
+    }) => {
+      const switched = await this.uiSwitchAccount(opts.email, true);
+      if (!switched) throw new Error(`Could not switch to account ${opts.email}`);
+      await this.page!.waitForTimeout(800);
+
+      // Step 1: Move trashCase thread from All Mail / Inbox to Trash via ActionBar Delete (#)
+      await clickSidebarNav("All Mail");
+      const trashSeedRow = this.page!.locator("[data-thread-id]").filter({ hasText: opts.trashCase.subject }).first();
+      await trashSeedRow.waitFor({ state: "visible", timeout: 12_000 });
+      await trashSeedRow.click();
+      await this.page!.waitForTimeout(600);
+      const deleteBtn = this.page!.locator('button[title="Delete (#)"], button[title="Move to Trash (#)"]').first();
+      await deleteBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await deleteBtn.click();
+      await this.page!.waitForTimeout(1_800);
+
+      // Step 2: Move spamCase thread from All Mail / Inbox to Spam via ActionBar Report Spam (!)
+      const spamSeedRow = this.page!.locator("[data-thread-id]").filter({ hasText: opts.spamCase.subject }).first();
+      await spamSeedRow.waitFor({ state: "visible", timeout: 12_000 });
+      await spamSeedRow.click();
+      await this.page!.waitForTimeout(600);
+      const spamBtn = this.page!.locator('button[title="Report Spam (!)"]').first();
+      await spamBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await spamBtn.click();
+      await this.page!.waitForTimeout(1_800);
+
+      // Step 3: Navigate to Trash, open trashCase thread, click Archive (e)
+      await clickSidebarNav("Trash");
+      opts.trashCase.setupLabelsBeforeArchive = readSqliteThreadState(opts.accountId, opts.trashCase.subject).labels;
+      const trashRow = this.page!.locator("[data-thread-id]").filter({ hasText: opts.trashCase.subject }).first();
+      await trashRow.waitFor({ state: "visible", timeout: 10_000 });
+      await trashRow.click();
+      await this.page!.waitForTimeout(600);
+      const trashArchiveBtn = this.page!.locator('button[title="Archive (e)"]').first();
+      await trashArchiveBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await trashArchiveBtn.click();
+      opts.trashCase.archiveClicked = true;
+      await this.page!.waitForTimeout(2_000);
+      const trashAfter = readSqliteThreadState(opts.accountId, opts.trashCase.subject);
+      opts.trashCase.labelsAfterArchive = trashAfter.labels;
+      opts.trashCase.messageFolderAfterArchive = trashAfter.imapFolder;
+
+      // Step 4: Navigate to Spam, open spamCase thread, click Archive (e)
+      await clickSidebarNav("Spam");
+      opts.spamCase.setupLabelsBeforeArchive = readSqliteThreadState(opts.accountId, opts.spamCase.subject).labels;
+      const spamRow = this.page!.locator("[data-thread-id]").filter({ hasText: opts.spamCase.subject }).first();
+      await spamRow.waitFor({ state: "visible", timeout: 10_000 });
+      await spamRow.click();
+      await this.page!.waitForTimeout(600);
+      const spamArchiveBtn = this.page!.locator('button[title="Archive (e)"]').first();
+      await spamArchiveBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await spamArchiveBtn.click();
+      opts.spamCase.archiveClicked = true;
+      await this.page!.waitForTimeout(2_000);
+      const spamAfter = readSqliteThreadState(opts.accountId, opts.spamCase.subject);
+      opts.spamCase.labelsAfterArchive = spamAfter.labels;
+      opts.spamCase.messageFolderAfterArchive = spamAfter.imapFolder;
+    };
+
+    try {
+      await this.page.keyboard.press("Escape").catch(() => {});
+      await this.page.waitForTimeout(200);
+
+      // Wait for all 4 injected threads to appear in SQLite
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const ready =
+          readSqliteThreadState(params.graphAccountId, params.graphTrashSubject).labels.length > 0 &&
+          readSqliteThreadState(params.graphAccountId, params.graphSpamSubject).labels.length > 0 &&
+          readSqliteThreadState(params.ewsAccountId, params.ewsTrashSubject).labels.length > 0 &&
+          readSqliteThreadState(params.ewsAccountId, params.ewsSpamSubject).labels.length > 0;
+        if (ready) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
+      }
+
+      await runProviderPair({
+        accountId: params.graphAccountId,
+        email: params.graphEmail,
+        trashCase: graphTrash,
+        spamCase: graphSpam,
+      });
+
+      await runProviderPair({
+        accountId: params.ewsAccountId,
+        email: params.ewsEmail,
+        trashCase: ewsTrash,
+        spamCase: ewsSpam,
+      });
+
+      return makeResult(true);
+    } catch (err) {
+      return makeResult(false, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * Wave 110: Assert that archiving a Trash or Spam thread on MSGraph or EWS actually moves
+   * the message out of Deleted Items / Junk Email into Archive on the remote Exchange server
+   * AND keeps SQLite `thread_labels` and `messages.imap_folder` consistent with the server.
+   */
+  checkUiExchangeTrashSpamArchiveNoop(checks: ExchangeTrashSpamArchiveNoopCheck[]): void {
+    const readFinalSqliteState = (
+      accountId: string,
+      subject: string,
+    ): { labels: string[]; imapFolder: string | null } => {
+      if (!this.dbPath) return { labels: [], imapFolder: null };
+      try {
+        const db = new DatabaseSync(this.dbPath, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return { labels: [], imapFolder: null };
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          const msg = db
+            .prepare("SELECT imap_folder FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY date DESC LIMIT 1")
+            .get(accountId, row.id) as { imap_folder: string | null } | undefined;
+          return { labels, imapFolder: msg?.imap_folder ?? null };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { labels: [], imapFolder: null };
+      }
+    };
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `[${chk.graphAccountId}+${chk.ewsAccountId}] Wave 110 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      const verifyCase = (
+        accountId: string,
+        providerLabel: "msgraph" | "ews",
+        c: ExchangeTrashSpamArchiveCaseResult,
+      ) => {
+        if (!c.archiveClicked || !c.setupLabelsBeforeArchive.includes(c.sourceFolder)) {
+          this.record(
+            "error",
+            "convergence",
+            `[${accountId}/${providerLabel}] Wave 110 setup/UI failed for ${c.sourceFolder}->Archive "${c.subject}": setupLabels=[${c.setupLabelsBeforeArchive.join(",")}], archiveClicked=${c.archiveClicked}`,
+          );
+          return;
+        }
+        const finalSqlite = readFinalSqliteState(accountId, c.subject);
+        const stillInBadServerFolder = c.sourceFolder === "TRASH" ? c.serverInTrash : c.serverInSpam;
+        const providerFile =
+          providerLabel === "msgraph"
+            ? "src/services/email/msgraphProvider.ts:191-194 & 46-63"
+            : "src/services/email/ewsProvider.ts:191-194 & 42-59";
+
+        if (!c.serverInArchive || stillInBadServerFolder) {
+          this.record(
+            "fatal",
+            "state-divergence",
+            `[${accountId}/${providerLabel}] Wave 110 ${c.sourceFolder}->ARCHIVE SILENT REMOTE NO-OP: Clicked "Archive (e)" on ${c.sourceFolder} thread "${c.subject}", local SQLite stripped ${c.sourceFolder} (labels after Archive=[${c.labelsAfterArchive.join(",")}], after settle sync=[${finalSqlite.labels.join(",")}], messages.imap_folder=${finalSqlite.imapFolder}), YET on the remote ${providerLabel} server the message remained in ${c.serverLocation} (serverInArchive=${c.serverInArchive}, serverInTrash=${c.serverInTrash}, serverInSpam=${c.serverInSpam})! Root cause: ${providerFile} calls this.messageIds(threadId, messageIds, "INBOX") inside archive(), returning [] for any message whose imap_folder is Trash/Spam instead of Inbox, silently skipping moveAll(ids, "archive") while src/services/emailActions.ts:213-221 deletes TRASH/SPAM locally!`,
+          );
+        } else if (finalSqlite.labels.includes("TRASH") || finalSqlite.labels.includes("SPAM")) {
+          this.record(
+            "fatal",
+            "state-divergence",
+            `[${accountId}/${providerLabel}] Wave 110 ${c.sourceFolder}->ARCHIVE SQLITE DIVERGENCE: Thread "${c.subject}" retained TRASH/SPAM in SQLite after Archive + settle sync! labels=[${finalSqlite.labels.join(",")}], server=${c.serverLocation}.`,
+          );
+        }
+      };
+
+      verifyCase(chk.graphAccountId, "msgraph", chk.graphTrash);
+      verifyCase(chk.graphAccountId, "msgraph", chk.graphSpam);
+      verifyCase(chk.ewsAccountId, "ews", chk.ewsTrash);
+      verifyCase(chk.ewsAccountId, "ews", chk.ewsSpam);
+    }
+  }
+
+  /**
+   * Wave 111: Offline Archive & Trash Toast "Undo" Leaves Zombie `pending_operations`
+   * That Re-Archive / Re-Trash Undone Threads Upon Reconnect.
+   *
+   * Targets:
+   * - `src/services/emailActions.ts:701-734` (`executeEmailAction` enqueues `"archive"`/`"trash"`
+   *   into SQLite `pending_operations` when `!useUIStore.getState().isOnline` or on retryable error).
+   * - `src/services/emailActions.ts:849-909` (`archiveThread` Undo toast handler) &
+   *   `src/services/emailActions.ts:944-1012` (`trashThread` Undo toast handler):
+   *   Clicking "Undo" restores SQLite `thread_labels` locally, NEVER cancels/deletes the queued
+   *   `"archive"`/`"trash"` op in `pending_operations`, and calls `provider.removeLabel` /
+   *   `provider.addLabel` directly without checking `isOnline` (no-op on untouched server or
+   *   silently swallowed error).
+   * - `src/App.tsx:167-170` + `src/services/queue/queueProcessor.ts:30-115`:
+   *   When connectivity returns (`window` `"online"` event -> `triggerQueueFlush()`),
+   *   `processQueue()` replays the stale `"archive"`/`"trash"` rows from `pending_operations`
+   *   against the remote server (and for IMAP, overwrites local SQLite `thread_labels` too),
+   *   silently re-archiving / re-trashing threads the user explicitly clicked Undo on!
+   */
+  async uiWave111OfflineUndoZombieQueueTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "msgraph" | "ews" | "imap";
+      email: string;
+      archiveSubject: string;
+      trashSubject: string;
+    }>;
+  }): Promise<OfflineUndoZombieQueueCheck> {
+    const cases: OfflineUndoZombieQueueCaseResult[] = [];
+    for (const t of params.targets) {
+      cases.push(
+        {
+          accountId: t.accountId,
+          providerKind: t.providerKind,
+          email: t.email,
+          action: "archive",
+          subject: t.archiveSubject,
+          threadId: null,
+          setupLabelsBeforeAction: [],
+          actionClicked: false,
+          undoClicked: false,
+          labelsAfterOfflineUndo: [],
+          pendingOpsAfterOfflineUndo: [],
+          labelsAfterReconnect: [],
+          pendingOpsAfterReconnect: [],
+          serverChecked: false,
+          serverInInbox: false,
+          serverInArchive: false,
+          serverInTrash: false,
+          serverLocation: "unknown",
+        },
+        {
+          accountId: t.accountId,
+          providerKind: t.providerKind,
+          email: t.email,
+          action: "trash",
+          subject: t.trashSubject,
+          threadId: null,
+          setupLabelsBeforeAction: [],
+          actionClicked: false,
+          undoClicked: false,
+          labelsAfterOfflineUndo: [],
+          pendingOpsAfterOfflineUndo: [],
+          labelsAfterReconnect: [],
+          pendingOpsAfterReconnect: [],
+          serverChecked: false,
+          serverInInbox: false,
+          serverInArchive: false,
+          serverInTrash: false,
+          serverLocation: "unknown",
+        },
+      );
+    }
+
+    if (!this.page || !this.dbPath) {
+      return { ok: false, error: "Page or DB not attached", cases };
+    }
+
+    const readSqliteThread = (
+      accountId: string,
+      subject: string,
+    ): { threadId: string | null; labels: string[]; pendingOps: string[] } => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return { threadId: null, labels: [], pendingOps: [] };
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          const pendingOps = (
+            db
+              .prepare("SELECT operation_type, status FROM pending_operations WHERE account_id = ? AND resource_id = ? ORDER BY created_at ASC")
+              .all(accountId, row.id) as { operation_type: string; status: string }[]
+          ).map((r) => `${r.operation_type}:${r.status}`);
+          return { threadId: row.id, labels, pendingOps };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { threadId: null, labels: [], pendingOps: [] };
+      }
+    };
+
+    const countActivePendingOps = (accountId: string): number => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT COUNT(*) as cnt FROM pending_operations WHERE account_id = ? AND status IN ('pending', 'executing')")
+            .get(accountId) as { cnt: number } | undefined;
+          return row?.cnt ?? 0;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return 0;
+      }
+    };
+
+    const clickSidebarNav = async (label: string) => {
+      const btn = this.page!.locator(`aside button:has-text("${label}")`).first();
+      await btn.waitFor({ state: "visible", timeout: 6_000 });
+      await btn.click();
+      await this.page!.waitForTimeout(900);
+    };
+
+    try {
+      await this.page.keyboard.press("Escape").catch(() => {});
+      await this.page.waitForTimeout(200);
+
+      // Wait until all seeded threads are synced into SQLite with INBOX label
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const allReady = cases.every((c) => readSqliteThread(c.accountId, c.subject).labels.includes("INBOX"));
+        if (allReady) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
+      }
+
+      // Process one provider at a time so at most 2 pending_operations exist per reconnect
+      // (strictly below LARGE_DIFF_THRESHOLD = 5, avoiding any confirmation modal).
+      for (const target of params.targets) {
+        const archiveCase = cases.find((c) => c.accountId === target.accountId && c.action === "archive")!;
+        const trashCase = cases.find((c) => c.accountId === target.accountId && c.action === "trash")!;
+
+        const switched = await this.uiSwitchAccount(target.email, true);
+        if (!switched) throw new Error(`Could not switch to account ${target.email}`);
+        await this.page.waitForTimeout(800);
+        await clickSidebarNav("All Mail");
+
+        // Enter offline mode via the real browser "offline" event listened to in src/App.tsx:174-177
+        await this.page.evaluate(() => {
+          window.dispatchEvent(new Event("offline"));
+        });
+        await this.page.waitForTimeout(400);
+
+        // --- Action 1: Offline Archive + Click Undo on Toast ---
+        {
+          const before = readSqliteThread(archiveCase.accountId, archiveCase.subject);
+          archiveCase.threadId = before.threadId;
+          archiveCase.setupLabelsBeforeAction = before.labels;
+
+          const row = this.page.locator("[data-thread-id]").filter({ hasText: archiveCase.subject }).first();
+          await row.waitFor({ state: "visible", timeout: 10_000 });
+          await row.click();
+          await this.page.waitForTimeout(500);
+
+          const archiveBtn = this.page.locator('button[title="Archive (e)"]').first();
+          await archiveBtn.waitFor({ state: "visible", timeout: 5_000 });
+          // Use the keyboard shortcut ("e") since OfflineBanner (fixed top-8 z-50) sits over ActionBar
+          await this.page.keyboard.press("e");
+          archiveCase.actionClicked = true;
+          await this.page.waitForTimeout(450);
+
+          const undoBtn = this.page.locator('[data-action-feedback] button:has-text("Undo")').first();
+          await undoBtn.waitFor({ state: "visible", timeout: 4_000 });
+          await undoBtn.click();
+          archiveCase.undoClicked = true;
+          await this.page.waitForTimeout(1_400);
+
+          const afterUndo = readSqliteThread(archiveCase.accountId, archiveCase.subject);
+          archiveCase.labelsAfterOfflineUndo = afterUndo.labels;
+          archiveCase.pendingOpsAfterOfflineUndo = afterUndo.pendingOps;
+        }
+
+        // --- Action 2: Offline Trash + Click Undo on Toast ---
+        {
+          const before = readSqliteThread(trashCase.accountId, trashCase.subject);
+          trashCase.threadId = before.threadId;
+          trashCase.setupLabelsBeforeAction = before.labels;
+
+          const row = this.page.locator("[data-thread-id]").filter({ hasText: trashCase.subject }).first();
+          await row.waitFor({ state: "visible", timeout: 10_000 });
+          await row.click();
+          await this.page.waitForTimeout(500);
+
+          const deleteBtn = this.page.locator('button[title="Delete (#)"], button[title="Move to Trash (#)"]').first();
+          await deleteBtn.waitFor({ state: "visible", timeout: 5_000 });
+          // Use the keyboard shortcut ("#") since OfflineBanner (fixed top-8 z-50) sits over ActionBar
+          await this.page.keyboard.press("#");
+          trashCase.actionClicked = true;
+          await this.page.waitForTimeout(450);
+
+          const undoBtn = this.page.locator('[data-action-feedback] button:has-text("Undo")').first();
+          await undoBtn.waitFor({ state: "visible", timeout: 4_000 });
+          await undoBtn.click();
+          trashCase.undoClicked = true;
+          await this.page.waitForTimeout(1_400);
+
+          const afterUndo = readSqliteThread(trashCase.accountId, trashCase.subject);
+          trashCase.labelsAfterOfflineUndo = afterUndo.labels;
+          trashCase.pendingOpsAfterOfflineUndo = afterUndo.pendingOps;
+        }
+
+        // Reconnect via the real browser "online" event listened to in src/App.tsx:167-176
+        // which calls setOnline(true) and triggerQueueFlush() -> processQueue()
+        await this.page.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+        });
+
+        // Wait for queued operations for this account to drain
+        const drainDeadline = Date.now() + 15_000;
+        while (Date.now() < drainDeadline) {
+          if (countActivePendingOps(target.accountId) === 0) break;
+          await this.page.waitForTimeout(400);
+        }
+        await this.page.waitForTimeout(1_500);
+
+        const archiveAfterReconnect = readSqliteThread(archiveCase.accountId, archiveCase.subject);
+        archiveCase.labelsAfterReconnect = archiveAfterReconnect.labels;
+        archiveCase.pendingOpsAfterReconnect = archiveAfterReconnect.pendingOps;
+
+        const trashAfterReconnect = readSqliteThread(trashCase.accountId, trashCase.subject);
+        trashCase.labelsAfterReconnect = trashAfterReconnect.labels;
+        trashCase.pendingOpsAfterReconnect = trashAfterReconnect.pendingOps;
+      }
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+      };
+    } finally {
+      // Always restore online state even on failure
+      await this.page
+        .evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+        })
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * Wave 111: Assert that clicking "Undo" on an offline-queued Archive or Trash toast
+   * cancels the queued `pending_operations` entry and never re-archives or re-trashes
+   * the undone thread upon reconnect + settle sync.
+   */
+  checkUiOfflineUndoZombieQueue(checks: OfflineUndoZombieQueueCheck[]): void {
+    const readFinalSqliteLabels = (accountId: string, subject: string): string[] => {
+      if (!this.dbPath) return [];
+      try {
+        const db = new DatabaseSync(this.dbPath, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return [];
+          return (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return [];
+      }
+    };
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 111 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        if (!c.setupLabelsBeforeAction.includes("INBOX") || !c.actionClicked || !c.undoClicked) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 111 setup/UI failed for offline ${c.action}+Undo "${c.subject}": setupLabels=[${c.setupLabelsBeforeAction.join(",")}], actionClicked=${c.actionClicked}, undoClicked=${c.undoClicked}`,
+          );
+          continue;
+        }
+        if (!c.labelsAfterOfflineUndo.includes("INBOX") || c.labelsAfterOfflineUndo.includes("TRASH")) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 111 offline Undo did not restore SQLite INBOX before reconnect for "${c.subject}": labelsAfterOfflineUndo=[${c.labelsAfterOfflineUndo.join(",")}]`,
+          );
+          continue;
+        }
+
+        const finalSqliteLabels = readFinalSqliteLabels(c.accountId, c.subject);
+        const hasZombieOp = c.pendingOpsAfterOfflineUndo.some(
+          (op) => op.startsWith(`${c.action}:`),
+        );
+        const sqliteLostInbox = !finalSqliteLabels.includes("INBOX");
+        const sqliteHasTrash = finalSqliteLabels.includes("TRASH");
+        const sqliteHasArchive = finalSqliteLabels.includes("archive");
+        const serverDestroyed =
+          c.serverChecked &&
+          (!c.serverInInbox || (c.action === "archive" && c.serverInArchive) || (c.action === "trash" && c.serverInTrash));
+
+        if (hasZombieOp || sqliteLostInbox || sqliteHasTrash || sqliteHasArchive || serverDestroyed) {
+          this.record(
+            "fatal",
+            "data-loss",
+            `[${c.accountId}/${c.providerKind}] Wave 111 OFFLINE ${c.action.toUpperCase()} + UNDO ZOMBIE QUEUE RE-DESTRUCTION: User clicked "${c.action}" while offline and immediately clicked "Undo" on the toast for "${c.subject}". Local SQLite restored INBOX (labelsAfterOfflineUndo=[${c.labelsAfterOfflineUndo.join(",")}]), YET pending_operations STILL retained [${c.pendingOpsAfterOfflineUndo.join(",")}]! Upon reconnect ("online" -> triggerQueueFlush -> processQueue), the stale queued "${c.action}" replayed and destroyed the undone thread: labelsAfterReconnect=[${c.labelsAfterReconnect.join(",")}], finalSqliteLabelsAfterSync=[${finalSqliteLabels.join(",")}], server=${c.serverLocation} (inInbox=${c.serverInInbox}, inArchive=${c.serverInArchive}, inTrash=${c.serverInTrash})! Root cause: src/services/emailActions.ts:853-907 (archiveThread Undo) and 948-1010 (trashThread Undo) never cancel/delete the queued pending_operations row enqueued by executeEmailAction() at lines 703-734.`,
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 112: Offline Gmail `messages.batchModify` Label-Delta Corruption (`executeGmailLabelGroups`).
+   *
+   * Reproduces a real offline-queue divergence in `src/services/gmail/labelActions.ts:13-20`
+   * called by `src/services/queue/queueProcessor.ts:135-178` (`executeGmailLabelGroups`):
+   * - `GmailApiProvider.archive()` removes `["INBOX", "TRASH", "SPAM"]`, and
+   *   `GmailApiProvider.spam(true)` adds `["SPAM"]` & removes `["INBOX", "TRASH"]`.
+   * - Local SQLite (`applyLocalDbUpdate` in `emailActions.ts:218-227, 324-348`) mirrors that
+   *   mutual exclusion immediately while offline.
+   * - However, when 2+ identical Gmail actions are queued offline and flushed on reconnect,
+   *   `executeGmailLabelGroups()` computes the batch delta via `gmailLabelDelta()`:
+   *     - `archive` -> `{ addLabelIds: [], removeLabelIds: ["INBOX"] }` (OMITS `"TRASH"` & `"SPAM"`!)
+   *     - `spam (isSpam: true)` -> `{ addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"] }` (OMITS `"TRASH"`!)
+   * - Result: `messages.batchModify` NEVER strips `TRASH`/`SPAM` on the Gmail server, deletes the
+   *   queued ops as succeeded, and on the next sync:
+   *     1) 2 threads archived from Trash snap back into Gmail Trash (risking 30-day auto-deletion),
+   *     2) 2 threads archived from Spam snap back into Gmail Spam, and
+   *     3) 2 threads marked Spam from Trash end up with BOTH `TRASH` AND `SPAM` simultaneously!
+   */
+  async uiWave112OfflineGmailBatchModifyTest(params: {
+    accountId: string;
+    email: string;
+    trashArchiveSubjects: [string, string];
+    spamArchiveSubjects: [string, string];
+    trashSpamSubjects: [string, string];
+  }): Promise<OfflineGmailBatchModifyCheck> {
+    const cases: OfflineGmailBatchModifyCaseResult[] = [
+      ...params.trashArchiveSubjects.map((subject): OfflineGmailBatchModifyCaseResult => ({
+        accountId: params.accountId,
+        email: params.email,
+        scenario: "trash_to_archive",
+        subject,
+        threadId: null,
+        setupLabelsBeforeAction: [],
+        actionClicked: false,
+        labelsAfterOfflineAction: [],
+        pendingOpsAfterOfflineAction: [],
+        labelsAfterReconnect: [],
+        pendingOpsAfterReconnect: [],
+        serverChecked: false,
+        serverLabels: [],
+      })),
+      ...params.spamArchiveSubjects.map((subject): OfflineGmailBatchModifyCaseResult => ({
+        accountId: params.accountId,
+        email: params.email,
+        scenario: "spam_to_archive",
+        subject,
+        threadId: null,
+        setupLabelsBeforeAction: [],
+        actionClicked: false,
+        labelsAfterOfflineAction: [],
+        pendingOpsAfterOfflineAction: [],
+        labelsAfterReconnect: [],
+        pendingOpsAfterReconnect: [],
+        serverChecked: false,
+        serverLabels: [],
+      })),
+      ...params.trashSpamSubjects.map((subject): OfflineGmailBatchModifyCaseResult => ({
+        accountId: params.accountId,
+        email: params.email,
+        scenario: "trash_to_spam",
+        subject,
+        threadId: null,
+        setupLabelsBeforeAction: [],
+        actionClicked: false,
+        labelsAfterOfflineAction: [],
+        pendingOpsAfterOfflineAction: [],
+        labelsAfterReconnect: [],
+        pendingOpsAfterReconnect: [],
+        serverChecked: false,
+        serverLabels: [],
+      })),
+    ];
+
+    if (!this.page || !this.dbPath) {
+      return { ok: false, error: "Page or DB not attached", cases };
+    }
+
+    const readSqliteThread = (
+      subject: string,
+    ): { threadId: string | null; labels: string[]; pendingOps: string[] } => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(params.accountId, subject) as { id: string } | undefined;
+          if (!row) return { threadId: null, labels: [], pendingOps: [] };
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(params.accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          const pendingOps = (
+            db
+              .prepare("SELECT operation_type, status FROM pending_operations WHERE account_id = ? AND resource_id = ? ORDER BY created_at ASC")
+              .all(params.accountId, row.id) as { operation_type: string; status: string }[]
+          ).map((r) => `${r.operation_type}:${r.status}`);
+          return { threadId: row.id, labels, pendingOps };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { threadId: null, labels: [], pendingOps: [] };
+      }
+    };
+
+    const countActivePendingOps = (): number => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT COUNT(*) as cnt FROM pending_operations WHERE account_id = ? AND status IN ('pending', 'executing')")
+            .get(params.accountId) as { cnt: number } | undefined;
+          return row?.cnt ?? 0;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return 0;
+      }
+    };
+
+    const clickSidebarNav = async (label: string) => {
+      const btn = this.page!.locator(`aside button:has-text("${label}")`).first();
+      await btn.waitFor({ state: "visible", timeout: 6_000 });
+      await btn.click();
+      await this.page!.waitForTimeout(900);
+    };
+
+    const waitForLabel = async (subject: string, requiredLabel: string, timeoutMs = 10_000) => {
+      const until = Date.now() + timeoutMs;
+      while (Date.now() < until) {
+        if (readSqliteThread(subject).labels.includes(requiredLabel)) return;
+        await this.page!.waitForTimeout(300);
+      }
+    };
+
+    try {
+      await this.page.keyboard.press("Escape").catch(() => {});
+      await this.page.waitForTimeout(200);
+
+      // Wait until all 6 seeded Gmail threads are synced into SQLite with INBOX
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const allReady = cases.every((c) => readSqliteThread(c.subject).labels.includes("INBOX"));
+        if (allReady) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
+      }
+
+      const switched = await this.uiSwitchAccount(params.email, true);
+      if (!switched) throw new Error(`Could not switch to Gmail account ${params.email}`);
+      await this.page.waitForTimeout(800);
+      await clickSidebarNav("All Mail");
+
+      // Phase 1 (Online setup): Place each pair into its initial Trash or Spam folder via real UI
+      for (const subject of [...params.trashArchiveSubjects, ...params.trashSpamSubjects]) {
+        const row = this.page.locator("[data-thread-id]").filter({ hasText: subject }).first();
+        await row.waitFor({ state: "visible", timeout: 10_000 });
+        await row.click();
+        await this.page.waitForTimeout(450);
+        const delBtn = this.page.locator('button[title="Delete (#)"], button[title="Move to Trash (#)"]').first();
+        await delBtn.waitFor({ state: "visible", timeout: 5_000 });
+        await delBtn.click();
+        await waitForLabel(subject, "TRASH");
+        await this.page.waitForTimeout(500);
+      }
+      for (const subject of params.spamArchiveSubjects) {
+        const row = this.page.locator("[data-thread-id]").filter({ hasText: subject }).first();
+        await row.waitFor({ state: "visible", timeout: 10_000 });
+        await row.click();
+        await this.page.waitForTimeout(450);
+        const spamBtn = this.page.locator('button[title="Report Spam (!)"]').first();
+        await spamBtn.waitFor({ state: "visible", timeout: 5_000 });
+        await spamBtn.click();
+        await waitForLabel(subject, "SPAM");
+        await this.page.waitForTimeout(500);
+      }
+
+      // Sync once while online so setup state is settled before going offline
+      await this.triggerSync();
+      await this.page.waitForTimeout(2_000);
+
+      // Helper: execute one pair (2 threads) in an isolated offline -> reconnect cycle
+      // so queue length is exactly 2 (>= 2 triggers executeGmailLabelGroups batchModify,
+      // and < LARGE_DIFF_THRESHOLD=5 avoids any outgoing-sync confirmation modal).
+      const runOfflinePair = async (
+        viewLabel: "Trash" | "Spam",
+        shortcutKey: "e" | "!",
+        pairCases: OfflineGmailBatchModifyCaseResult[],
+      ) => {
+        await clickSidebarNav(viewLabel);
+        await this.page!.waitForTimeout(600);
+
+        for (const c of pairCases) {
+          const before = readSqliteThread(c.subject);
+          c.threadId = before.threadId;
+          c.setupLabelsBeforeAction = before.labels;
+        }
+
+        // Go offline via the real browser "offline" event
+        await this.page!.evaluate(() => {
+          window.dispatchEvent(new Event("offline"));
+        });
+        await this.page!.waitForTimeout(400);
+
+        for (const c of pairCases) {
+          const row = this.page!.locator("[data-thread-id]").filter({ hasText: c.subject }).first();
+          await row.waitFor({ state: "visible", timeout: 10_000 });
+          await row.click();
+          await this.page!.waitForTimeout(450);
+          // Use keyboard shortcut because OfflineBanner sits at fixed top-8 z-50 over ActionBar
+          await this.page!.keyboard.press(shortcutKey);
+          c.actionClicked = true;
+          await this.page!.waitForTimeout(800);
+
+          const afterOffline = readSqliteThread(c.subject);
+          c.labelsAfterOfflineAction = afterOffline.labels;
+          c.pendingOpsAfterOfflineAction = afterOffline.pendingOps;
+        }
+
+        // Reconnect via the real browser "online" event -> App.tsx triggerQueueFlush() -> processQueue() -> executeGmailLabelGroups()
+        await this.page!.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+        });
+
+        const drainDeadline = Date.now() + 15_000;
+        while (Date.now() < drainDeadline) {
+          if (countActivePendingOps() === 0) break;
+          await this.page!.waitForTimeout(400);
+        }
+        await this.page!.waitForTimeout(1_200);
+
+        for (const c of pairCases) {
+          const afterReconnect = readSqliteThread(c.subject);
+          c.labelsAfterReconnect = afterReconnect.labels;
+          c.pendingOpsAfterReconnect = afterReconnect.pendingOps;
+        }
+      };
+
+      await runOfflinePair("Trash", "e", cases.filter((c) => c.scenario === "trash_to_archive"));
+      await runOfflinePair("Spam", "e", cases.filter((c) => c.scenario === "spam_to_archive"));
+      await runOfflinePair("Trash", "!", cases.filter((c) => c.scenario === "trash_to_spam"));
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+      };
+    } finally {
+      await this.page
+        .evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+        })
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * Wave 112: Assert that flushing 2+ offline Gmail Archive-from-Trash, Archive-from-Spam,
+   * or Mark-Spam-from-Trash operations via `executeGmailLabelGroups()` (`batchModifyMessages`)
+   * removes `TRASH`/`SPAM` on the Gmail server and keeps SQLite and Gmail mutually exclusive
+   * after the subsequent settle sync.
+   */
+  checkUiOfflineGmailBatchModify(checks: OfflineGmailBatchModifyCheck[]): void {
+    const readFinalSqliteLabels = (accountId: string, subject: string): string[] => {
+      if (!this.dbPath) return [];
+      try {
+        const db = new DatabaseSync(this.dbPath, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return [];
+          return (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return [];
+      }
+    };
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 112 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        const expectedSetupLabel = c.scenario === "spam_to_archive" ? "SPAM" : "TRASH";
+        if (!c.setupLabelsBeforeAction.includes(expectedSetupLabel) || !c.actionClicked) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/gmail] Wave 112 setup/UI failed for ${c.scenario} "${c.subject}": setupLabels=[${c.setupLabelsBeforeAction.join(",")}], actionClicked=${c.actionClicked}`,
+          );
+          continue;
+        }
+        if (c.pendingOpsAfterReconnect.length > 0) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/gmail] Wave 112 queue did not drain for ${c.scenario} "${c.subject}": pendingOpsAfterReconnect=[${c.pendingOpsAfterReconnect.join(",")}]`,
+          );
+          continue;
+        }
+
+        const finalSqliteLabels = readFinalSqliteLabels(c.accountId, c.subject);
+        const srv = c.serverLabels;
+
+        if (c.scenario === "trash_to_archive") {
+          const serverStillTrash = c.serverChecked && srv.includes("TRASH");
+          const sqliteSnappedBackTrash = finalSqliteLabels.includes("TRASH");
+          if (serverStillTrash || sqliteSnappedBackTrash) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/gmail] Wave 112 OFFLINE GMAIL BATCH-ARCHIVE FROM TRASH SNAPBACK: Archived 2+ Trash threads while offline ("${c.subject}"). Local SQLite stripped TRASH (labelsAfterOfflineAction=[${c.labelsAfterOfflineAction.join(",")}], queued=[${c.pendingOpsAfterOfflineAction.join(",")}]), and reconnect drained the queue via executeGmailLabelGroups() -> messages.batchModify. YET Gmail server STILL has TRASH (serverLabels=[${srv.join(",")}]) and settle sync snapped SQLite back into Trash (finalSqliteLabels=[${finalSqliteLabels.join(",")}])! Root cause: src/services/gmail/labelActions.ts:13-14 returns removeLabelIds:["INBOX"] (omitting "TRASH" & "SPAM") instead of GmailApiProvider.archive()'s ["INBOX","TRASH","SPAM"].`,
+            );
+          }
+        } else if (c.scenario === "spam_to_archive") {
+          const serverStillSpam = c.serverChecked && srv.includes("SPAM");
+          const sqliteSnappedBackSpam = finalSqliteLabels.includes("SPAM");
+          if (serverStillSpam || sqliteSnappedBackSpam) {
+            this.record(
+              "fatal",
+              "convergence",
+              `[${c.accountId}/gmail] Wave 112 OFFLINE GMAIL BATCH-ARCHIVE FROM SPAM SNAPBACK: Archived 2+ Spam threads while offline ("${c.subject}"). Local SQLite stripped SPAM (labelsAfterOfflineAction=[${c.labelsAfterOfflineAction.join(",")}], queued=[${c.pendingOpsAfterOfflineAction.join(",")}]), and reconnect drained the queue via executeGmailLabelGroups() -> messages.batchModify. YET Gmail server STILL has SPAM (serverLabels=[${srv.join(",")}]) and settle sync snapped SQLite back into Spam (finalSqliteLabels=[${finalSqliteLabels.join(",")}])! Root cause: src/services/gmail/labelActions.ts:13-14 returns removeLabelIds:["INBOX"] (omitting "TRASH" & "SPAM") instead of GmailApiProvider.archive()'s ["INBOX","TRASH","SPAM"].`,
+            );
+          }
+        } else if (c.scenario === "trash_to_spam") {
+          const serverStillTrash = c.serverChecked && srv.includes("TRASH");
+          const serverMissingSpam = c.serverChecked && !srv.includes("SPAM");
+          const sqliteBothOrWrong = finalSqliteLabels.includes("TRASH") || !finalSqliteLabels.includes("SPAM");
+          if (serverStillTrash || serverMissingSpam || sqliteBothOrWrong) {
+            this.record(
+              "fatal",
+              "convergence",
+              `[${c.accountId}/gmail] Wave 112 OFFLINE GMAIL BATCH-SPAM FROM TRASH MUTUAL-EXCLUSION CORRUPTION: Marked 2+ Trash threads as Spam while offline ("${c.subject}"). Local SQLite stripped TRASH and added SPAM (labelsAfterOfflineAction=[${c.labelsAfterOfflineAction.join(",")}], queued=[${c.pendingOpsAfterOfflineAction.join(",")}]), and reconnect drained the queue via executeGmailLabelGroups() -> messages.batchModify. YET Gmail server kept TRASH alongside SPAM (serverLabels=[${srv.join(",")}]) and settle sync corrupted SQLite (finalSqliteLabels=[${finalSqliteLabels.join(",")}])! Root cause: src/services/gmail/labelActions.ts:19-20 returns removeLabelIds:["INBOX"] for spam(true) (omitting "TRASH") instead of GmailApiProvider.spam()'s ["INBOX","TRASH"].`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 113: Exchange (MSGraph & EWS) Replied-to Inbox Thread (`INBOX` + `SENT`)
+   * Archive->Undo and Trash->Undo Sent-Items Hijack.
+   *
+   * Drives the real UI on MSGraph and EWS for 2-message conversations where message #1
+   * is a received email in `inbox` and message #2 is a sent reply in `sentitems` (so
+   * `thread_labels` contains both `INBOX` and `SENT`):
+   *   1. Click Archive (`e`) -> immediately click `Undo` on the toast.
+   *   2. Click Delete (`#`) -> immediately click `Undo` on the toast.
+   * Records local SQLite state before/after Undo; server folder truth and post-settle
+   * SQLite labels are verified in `checkUiExchangeRepliedThreadUndo()`.
+   */
+  async uiWave113ExchangeRepliedThreadUndoTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "msgraph" | "ews";
+      email: string;
+      archiveSubjectToken: string;
+      trashSubjectToken: string;
+    }>;
+  }): Promise<ExchangeRepliedThreadUndoCheck> {
+    const cases: ExchangeRepliedThreadUndoCaseResult[] = [];
+    for (const t of params.targets) {
+      cases.push({
+        accountId: t.accountId,
+        providerKind: t.providerKind,
+        email: t.email,
+        action: "archive",
+        subjectToken: t.archiveSubjectToken,
+        threadId: null,
+        setupLabelsBeforeAction: [],
+        setupMessageCount: 0,
+        actionClicked: false,
+        undoClicked: false,
+        labelsAfterUndo: [],
+        serverChecked: false,
+        serverRecvInInbox: false,
+        serverRecvInSent: false,
+        serverRecvInArchive: false,
+        serverRecvInTrash: false,
+        serverRecvLocation: "unchecked",
+        serverReplyInSent: false,
+        serverReplyLocation: "unchecked",
+      });
+      cases.push({
+        accountId: t.accountId,
+        providerKind: t.providerKind,
+        email: t.email,
+        action: "trash",
+        subjectToken: t.trashSubjectToken,
+        threadId: null,
+        setupLabelsBeforeAction: [],
+        setupMessageCount: 0,
+        actionClicked: false,
+        undoClicked: false,
+        labelsAfterUndo: [],
+        serverChecked: false,
+        serverRecvInInbox: false,
+        serverRecvInSent: false,
+        serverRecvInArchive: false,
+        serverRecvInTrash: false,
+        serverRecvLocation: "unchecked",
+        serverReplyInSent: false,
+        serverReplyLocation: "unchecked",
+      });
+    }
+
+    if (!this.page || !this.dbPath) {
+      return { ok: false, error: "Page or DB not attached", cases };
+    }
+
+    const readThreadState = (
+      accountId: string,
+      subjectToken: string,
+    ): { threadId: string | null; labels: string[]; messageCount: number } => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT id FROM threads
+               WHERE account_id = ? AND subject LIKE '%' || ? || '%'
+               ORDER BY last_message_at DESC LIMIT 1`,
+            )
+            .get(accountId, subjectToken) as { id: string } | undefined;
+          if (!row) return { threadId: null, labels: [], messageCount: 0 };
+          const labels = (
+            db
+              .prepare(
+                "SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id",
+              )
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          const countRow = db
+            .prepare("SELECT COUNT(*) as cnt FROM messages WHERE account_id = ? AND thread_id = ?")
+            .get(accountId, row.id) as { cnt: number } | undefined;
+          return { threadId: row.id, labels, messageCount: Number(countRow?.cnt ?? 0) };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { threadId: null, labels: [], messageCount: 0 };
+      }
+    };
+
+    const clickSidebarNav = async (label: string) => {
+      const btn = this.page!.locator(`aside button:has-text("${label}")`).first();
+      await btn.waitFor({ state: "visible", timeout: 6_000 });
+      await btn.click();
+      await this.page!.waitForTimeout(900);
+    };
+
+    const dismissToast = async () => {
+      const dismissBtn = this.page!.locator('[data-action-feedback] button[aria-label="Dismiss"]').first();
+      if (await dismissBtn.isVisible().catch(() => false)) {
+        await dismissBtn.click().catch(() => {});
+        await this.page!.waitForTimeout(250);
+      }
+    };
+
+    try {
+      await this.page.keyboard.press("Escape").catch(() => {});
+      await this.page.waitForTimeout(200);
+
+      // Wait until every seeded 2-message replied thread has synced into SQLite with both INBOX and SENT labels.
+      const deadline = Date.now() + 35_000;
+      while (Date.now() < deadline) {
+        const allReady = cases.every((c) => {
+          const st = readThreadState(c.accountId, c.subjectToken);
+          return st.labels.includes("INBOX") && st.labels.includes("SENT") && st.messageCount >= 2;
+        });
+        if (allReady) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
+      }
+
+      for (const c of cases) {
+        const before = readThreadState(c.accountId, c.subjectToken);
+        c.threadId = before.threadId;
+        c.setupLabelsBeforeAction = before.labels;
+        c.setupMessageCount = before.messageCount;
+        if (!before.threadId || !before.labels.includes("INBOX") || !before.labels.includes("SENT")) {
+          continue;
+        }
+
+        await this.uiSwitchAccount(c.email, true);
+        await this.page.waitForTimeout(700);
+
+        // Open the thread via All Mail (works identically across MSGraph and EWS Focused/Other).
+        await clickSidebarNav("All Mail");
+
+        const row = this.page
+          .locator('[role="option"], [data-thread-id], button')
+          .filter({ hasText: c.subjectToken })
+          .first();
+        await row.waitFor({ state: "visible", timeout: 12_000 });
+        await row.click();
+        await this.page.waitForTimeout(600);
+
+        await dismissToast();
+
+        const btnSelector = c.action === "archive" ? 'button[title="Archive (e)"]' : 'button[title="Delete (#)"]';
+        const actionBtn = this.page.locator(btnSelector).first();
+        await actionBtn.waitFor({ state: "visible", timeout: 5_000 });
+        await actionBtn.click();
+        c.actionClicked = true;
+        await this.page.waitForTimeout(450);
+
+        // Click Undo immediately on the "Conversation archived" / "Moved to Trash" toast.
+        const undoBtn = this.page.locator('[data-action-feedback] button:has-text("Undo")').first();
+        if (await undoBtn.isVisible({ timeout: 3_500 }).catch(() => false)) {
+          await undoBtn.click();
+          c.undoClicked = true;
+          // Allow the remote provider Undo label ops to complete.
+          await this.page.waitForTimeout(3_000);
+        }
+
+        const afterUndo = readThreadState(c.accountId, c.subjectToken);
+        c.labelsAfterUndo = afterUndo.labels;
+      }
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+      };
+    }
+  }
+
+  /**
+   * Wave 113 verifier: asserts that undoing Archive or Trash on an Exchange (MSGraph / EWS)
+   * replied-to Inbox thread (`INBOX` + `SENT`) restores the received message back into `inbox`
+   * on the remote server and preserves `INBOX` in SQLite after settle sync — instead of
+   * hijacking the entire conversation into `sentitems` when `applyRemoteUndoLabelOps()` replays
+   * `provider.addLabel(threadId, "SENT")` after `provider.addLabel(threadId, "INBOX")`.
+   */
+  checkUiExchangeRepliedThreadUndo(checks: ExchangeRepliedThreadUndoCheck[]): void {
+    const readFinalSqliteLabels = (accountId: string, subjectToken: string): string[] => {
+      if (!this.dbPath) return [];
+      try {
+        const db = new DatabaseSync(this.dbPath, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT id FROM threads
+               WHERE account_id = ? AND subject LIKE '%' || ? || '%'
+               ORDER BY last_message_at DESC LIMIT 1`,
+            )
+            .get(accountId, subjectToken) as { id: string } | undefined;
+          if (!row) return [];
+          return (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return [];
+      }
+    };
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 113 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        if (
+          !c.setupLabelsBeforeAction.includes("INBOX") ||
+          !c.setupLabelsBeforeAction.includes("SENT") ||
+          c.setupMessageCount < 2
+        ) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 113 setup failed for ${c.action} "${c.subjectToken}": setupLabels=[${c.setupLabelsBeforeAction.join(",")}], msgCount=${c.setupMessageCount}`,
+          );
+          continue;
+        }
+        if (!c.actionClicked || !c.undoClicked) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 113 UI click failed for ${c.action} "${c.subjectToken}": actionClicked=${c.actionClicked}, undoClicked=${c.undoClicked}`,
+          );
+          continue;
+        }
+
+        const finalSqliteLabels = readFinalSqliteLabels(c.accountId, c.subjectToken);
+        const actionLabel = c.action === "archive" ? "ARCHIVE -> UNDO" : "TRASH -> UNDO";
+
+        if (c.serverChecked && (c.serverRecvInSent || !c.serverRecvInInbox)) {
+          this.record(
+            "fatal",
+            "data-loss",
+            `[${c.accountId}/${c.providerKind}] Wave 113 EXCHANGE REPLIED-THREAD ${actionLabel} SENT-ITEMS HIJACK: Undid ${c.action} on a replied-to Inbox thread ("${c.subjectToken}", setupLabels=[${c.setupLabelsBeforeAction.join(",")}]). On the remote ${c.providerKind} server, the RECEIVED Inbox message is NOT in Inbox — it is in ${c.serverRecvLocation} (serverRecvInInbox=${c.serverRecvInInbox}, serverRecvInSent=${c.serverRecvInSent}, serverRecvInArchive=${c.serverRecvInArchive}, serverRecvInTrash=${c.serverRecvInTrash}; reply in ${c.serverReplyLocation}), and after settle sync SQLite labels=[${finalSqliteLabels.join(",")}]! Root cause: emailActions.ts:952-980/1044-1079 replays addLabel("INBOX") then addLabel("SENT") (alphabetical PK order) across all thread messages, and msgraphProvider.ts:265 / ewsProvider.ts:273 fall through to moveToFolder(threadId, [], "SENT") -> graphMoveDestination("SENT")="sentitems", moving the received Inbox message into Sent Items!`,
+          );
+        } else if (!finalSqliteLabels.includes("INBOX") || finalSqliteLabels.includes("TRASH")) {
+          this.record(
+            "fatal",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 113 EXCHANGE REPLIED-THREAD ${actionLabel} SQLITE INBOX LOSS: After ${c.action} + Undo and settle sync on "${c.subjectToken}", SQLite thread_labels=[${finalSqliteLabels.join(",")}] is missing INBOX or still has TRASH (serverRecv=${c.serverRecvLocation}, labelsAfterUndo=[${c.labelsAfterUndo.join(",")}]).`,
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 114: Live UI Search `before:` / `after:` Date Operators, Built-in
+   * `"Starred This Week"` Smart Folder (`is:starred after:__LAST_7_DAYS__`),
+   * and Unified Mailbox `"Search all accounts"` Date-Filter Verification.
+   *
+   * Root cause under audit:
+   *  - All providers store `messages.date` in SQLite as Unix MILLISECONDS (~1.77e12).
+   *  - `parseDateToTimestamp()` (`src/services/search/searchParser.ts:27-38`) returns
+   *    Unix SECONDS (`Math.floor(date.getTime() / 1000)`, ~1.77e9).
+   *  - `buildSearchQuery()` (`src/services/search/searchQueryBuilder.ts:146-157`) binds
+   *    `parsed.before` and `parsed.after` directly against `m.date < $N` / `m.date > $N`.
+   *  - Consequently `before:` is ALWAYS FALSE (0 results) and `after:` is ALWAYS TRUE
+   *    (leaks arbitrarily old emails into search results, `"Starred This Week"` smart
+   *    folder list, and its sidebar unread badge).
+   */
+  async uiWave114DateFilterSearchAndSmartFolderTest(params: {
+    wavePrefix: string;
+    cutoffDate: string;
+    cutoffMs: number;
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "imap" | "msgraph";
+      email: string;
+      accountTag: string;
+      oldSubject: string;
+      newSubject: string;
+    }>;
+  }): Promise<DateFilterSearchCheck> {
+    const cases: DateFilterSearchCaseResult[] = params.targets.map((t) => ({
+      accountId: t.accountId,
+      providerKind: t.providerKind,
+      email: t.email,
+      accountTag: t.accountTag,
+      oldSubject: t.oldSubject,
+      newSubject: t.newSubject,
+      cutoffDate: params.cutoffDate,
+      cutoffMs: params.cutoffMs,
+      oldDateMs: null,
+      newDateMs: null,
+      oldStarred: null,
+      newStarred: null,
+      oldIsRead: null,
+      newIsRead: null,
+      controlOldVisible: false,
+      controlNewVisible: false,
+      beforeOldVisible: false,
+      beforeNewVisible: false,
+      afterOldVisible: false,
+      afterNewVisible: false,
+      sfOpened: false,
+      sfOldVisible: false,
+      sfNewVisible: false,
+      sfBadgeObserved: null,
+      expectedRecentStarredUnreadCount: 0,
+      ancientStarredUnreadCount: 0,
+    }));
+
+    const makeResult = (
+      ok: boolean,
+      error: string | null,
+      unified: {
+        tested: boolean;
+        controlOld: number;
+        controlNew: number;
+        beforeOld: number;
+        beforeNew: number;
+        afterOld: number;
+        afterNew: number;
+      } = { tested: false, controlOld: 0, controlNew: 0, beforeOld: 0, beforeNew: 0, afterOld: 0, afterNew: 0 },
+    ): DateFilterSearchCheck => ({
+      ok,
+      error,
+      wavePrefix: params.wavePrefix,
+      cutoffDate: params.cutoffDate,
+      cases,
+      unifiedTested: unified.tested,
+      unifiedControlOldCount: unified.controlOld,
+      unifiedControlNewCount: unified.controlNew,
+      unifiedBeforeOldCount: unified.beforeOld,
+      unifiedBeforeNewCount: unified.beforeNew,
+      unifiedAfterOldCount: unified.afterOld,
+      unifiedAfterNewCount: unified.afterNew,
+    });
+
+    if (!this.page || !this.dbPath) {
+      return makeResult(false, "Page or DB not attached");
+    }
+
+    const readMsgMeta = (
+      accountId: string,
+      subject: string,
+    ): { date: number; isStarred: number; isRead: number } | null => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT date, is_starred, is_read FROM messages
+               WHERE account_id = ? AND subject = ?
+               ORDER BY date DESC LIMIT 1`,
+            )
+            .get(accountId, subject) as { date: number; is_starred: number; is_read: number } | undefined;
+          if (!row) return null;
+          return { date: Number(row.date), isStarred: Number(row.is_starred), isRead: Number(row.is_read) };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const readStarredWeekCounts = (accountId: string): { recent: number; ancient: number } => {
+      const d = new Date();
+      d.setDate(d.getDate() - 7);
+      const localMidnight7dMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const baseWhere = `
+            m.account_id = ?
+            AND m.is_read = 0
+            AND m.is_starred = 1
+            AND NOT EXISTS (
+              SELECT 1 FROM threads t
+              WHERE t.account_id = m.account_id AND t.id = m.thread_id AND t.is_filtered = 0
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM thread_labels excluded
+              WHERE excluded.account_id = m.account_id AND excluded.thread_id = m.thread_id
+                AND excluded.label_id IN ('TRASH', 'SPAM', 'SNOOZED')
+            )
+          `;
+          const recentRow = db
+            .prepare(`SELECT COUNT(DISTINCT m.id) AS cnt FROM messages m WHERE ${baseWhere} AND m.date > ?`)
+            .get(accountId, localMidnight7dMs) as { cnt: number } | undefined;
+          const ancientRow = db
+            .prepare(`SELECT COUNT(DISTINCT m.id) AS cnt FROM messages m WHERE ${baseWhere} AND m.date <= ?`)
+            .get(accountId, localMidnight7dMs) as { cnt: number } | undefined;
+          return { recent: Number(recentRow?.cnt ?? 0), ancient: Number(ancientRow?.cnt ?? 0) };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { recent: 0, ancient: 0 };
+      }
+    };
+
+    const readSmartFolderBadge = async (name: string): Promise<number | null> => {
+      const btn = this.page!.locator("aside button", { hasText: new RegExp(`^${name}(\\s*\\d+)?$`) }).first();
+      if (!(await btn.isVisible().catch(() => false))) return null;
+      const text = (await btn.innerText().catch(() => "")).trim();
+      const m = text.match(/(\d+)\s*$/);
+      return m ? Number(m[1]) : 0;
+    };
+
+    const runSingleAccountSearch = async (
+      query: string,
+      oldSubject: string,
+      newSubject: string,
+    ): Promise<{ oldVisible: boolean; newVisible: boolean }> => {
+      const searchInput = this.page!.getByLabel("Search mail").first();
+      await searchInput.waitFor({ state: "visible", timeout: 6_000 });
+      await searchInput.click();
+      await searchInput.fill("");
+      await this.page!.waitForTimeout(150);
+      await searchInput.fill(query);
+      await searchInput.press("Enter");
+      await this.page!.waitForTimeout(900);
+      const oldVisible = await this.page!.getByText(oldSubject, { exact: false }).first().isVisible().catch(() => false);
+      const newVisible = await this.page!.getByText(newSubject, { exact: false }).first().isVisible().catch(() => false);
+      return { oldVisible, newVisible };
+    };
+
+    const clearSingleAccountSearch = async (): Promise<void> => {
+      const clearBtn = this.page!.locator('button[aria-label="Clear search"]').first();
+      if (await clearBtn.isVisible().catch(() => false)) {
+        await clearBtn.click().catch(() => {});
+        await this.page!.waitForTimeout(300);
+      } else {
+        const searchInput = this.page!.getByLabel("Search mail").first();
+        if (await searchInput.isVisible().catch(() => false)) {
+          await searchInput.fill("");
+          await searchInput.press("Escape").catch(() => {});
+          await this.page!.waitForTimeout(300);
+        }
+      }
+    };
+
+    try {
+      await this.page.keyboard.press("Escape").catch(() => {});
+      await this.page.waitForTimeout(200);
+
+      // Wait until both OLD and NEW starred messages have synced into SQLite for all target accounts.
+      const deadline = Date.now() + 35_000;
+      while (Date.now() < deadline) {
+        const allReady = cases.every((c) => {
+          const oldMeta = readMsgMeta(c.accountId, c.oldSubject);
+          const newMeta = readMsgMeta(c.accountId, c.newSubject);
+          return Boolean(oldMeta && newMeta && oldMeta.isStarred === 1 && newMeta.isStarred === 1);
+        });
+        if (allReady) break;
+        await this.triggerSync();
+        await this.page.waitForTimeout(1_500);
+      }
+
+      for (const c of cases) {
+        const oldMeta = readMsgMeta(c.accountId, c.oldSubject);
+        const newMeta = readMsgMeta(c.accountId, c.newSubject);
+        c.oldDateMs = oldMeta?.date ?? null;
+        c.newDateMs = newMeta?.date ?? null;
+        c.oldStarred = oldMeta?.isStarred ?? null;
+        c.newStarred = newMeta?.isStarred ?? null;
+        c.oldIsRead = oldMeta?.isRead ?? null;
+        c.newIsRead = newMeta?.isRead ?? null;
+        const counts = readStarredWeekCounts(c.accountId);
+        c.expectedRecentStarredUnreadCount = counts.recent;
+        c.ancientStarredUnreadCount = counts.ancient;
+
+        if (!oldMeta || !newMeta) continue;
+
+        await this.uiSwitchAccount(c.email, true);
+        await this.page.waitForTimeout(700);
+
+        // Navigate to All Mail so both OLD (45d) and NEW (1d) are loaded in EmailList regardless of Focused/Other tabs.
+        const allMailBtn = this.page.locator('aside button:has-text("All Mail")').first();
+        await allMailBtn.waitFor({ state: "visible", timeout: 6_000 });
+        await allMailBtn.click();
+        await this.page.waitForTimeout(900);
+
+        // 1. Control search (no date operator): both OLD and NEW must be visible.
+        const ctrl = await runSingleAccountSearch(`subject:${c.accountTag}`, c.oldSubject, c.newSubject);
+        c.controlOldVisible = ctrl.oldVisible;
+        c.controlNewVisible = ctrl.newVisible;
+
+        // 2. `before:<cutoffDate>` search: OLD (45d ago) MUST be visible; NEW (1d ago) MUST NOT be visible.
+        const bef = await runSingleAccountSearch(
+          `subject:${c.accountTag} before:${params.cutoffDate}`,
+          c.oldSubject,
+          c.newSubject,
+        );
+        c.beforeOldVisible = bef.oldVisible;
+        c.beforeNewVisible = bef.newVisible;
+
+        // 3. `after:<cutoffDate>` search: NEW (1d ago) MUST be visible; OLD (45d ago) MUST NOT be visible.
+        const aft = await runSingleAccountSearch(
+          `subject:${c.accountTag} after:${params.cutoffDate}`,
+          c.oldSubject,
+          c.newSubject,
+        );
+        c.afterOldVisible = aft.oldVisible;
+        c.afterNewVisible = aft.newVisible;
+
+        await clearSingleAccountSearch();
+        await this.page.waitForTimeout(400);
+
+        // 4. Built-in Smart Folder "Starred This Week" (`is:starred after:__LAST_7_DAYS__`):
+        // Read sidebar unread badge and open the smart folder view.
+        c.sfBadgeObserved = await readSmartFolderBadge("Starred This Week");
+        const sfBtn = this.page
+          .locator("aside button", { hasText: /^Starred This Week(\s*\d+)?$/ })
+          .first();
+        if (await sfBtn.isVisible().catch(() => false)) {
+          await sfBtn.click();
+          c.sfOpened = true;
+          await this.page.waitForTimeout(1_100);
+          c.sfOldVisible = await this.page.getByText(c.oldSubject, { exact: false }).first().isVisible().catch(() => false);
+          c.sfNewVisible = await this.page.getByText(c.newSubject, { exact: false }).first().isVisible().catch(() => false);
+        }
+      }
+
+      // 5. Unified Mailbox ("All Accounts") "Search all accounts" date operator verification.
+      const unified = {
+        tested: false,
+        controlOld: 0,
+        controlNew: 0,
+        beforeOld: 0,
+        beforeNew: 0,
+        afterOld: 0,
+        afterNew: 0,
+      };
+      const switcherBtn = this.page.locator("aside button").first();
+      if (await switcherBtn.isVisible().catch(() => false)) {
+        await switcherBtn.click();
+        await this.page.waitForTimeout(350);
+        const allAccountsOpt = this.page.locator('button:has-text("All Accounts")').first();
+        if (await allAccountsOpt.isVisible({ timeout: 3_000 }).catch(() => false)) {
+          await allAccountsOpt.click();
+          const unifiedSection = this.page.locator('section[aria-label="All accounts"]').first();
+          if (await unifiedSection.isVisible({ timeout: 5_000 }).catch(() => false)) {
+            const unifiedSearch = unifiedSection.locator('input[aria-label="Search all accounts"]').first();
+            if (await unifiedSearch.isVisible({ timeout: 4_000 }).catch(() => false)) {
+              unified.tested = true;
+              const runUnifiedQuery = async (q: string): Promise<{ oldCount: number; newCount: number }> => {
+                await unifiedSearch.fill("");
+                await this.page!.waitForTimeout(300);
+                await unifiedSearch.fill(q);
+                await this.page!.waitForTimeout(1_000);
+                let oldCount = 0;
+                let newCount = 0;
+                for (const c of cases) {
+                  if (await unifiedSection.getByText(c.oldSubject, { exact: false }).first().isVisible().catch(() => false)) {
+                    oldCount++;
+                  }
+                  if (await unifiedSection.getByText(c.newSubject, { exact: false }).first().isVisible().catch(() => false)) {
+                    newCount++;
+                  }
+                }
+                return { oldCount, newCount };
+              };
+
+              const uCtrl = await runUnifiedQuery(`subject:${params.wavePrefix}`);
+              unified.controlOld = uCtrl.oldCount;
+              unified.controlNew = uCtrl.newCount;
+
+              const uBef = await runUnifiedQuery(`subject:${params.wavePrefix} before:${params.cutoffDate}`);
+              unified.beforeOld = uBef.oldCount;
+              unified.beforeNew = uBef.newCount;
+
+              const uAft = await runUnifiedQuery(`subject:${params.wavePrefix} after:${params.cutoffDate}`);
+              unified.afterOld = uAft.oldCount;
+              unified.afterNew = uAft.newCount;
+
+              await unifiedSearch.fill("");
+              await this.page.waitForTimeout(300);
+            }
+          }
+        }
+      }
+
+      return makeResult(true, null, unified);
+    } catch (err) {
+      return makeResult(false, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * Wave 114 verifier: enforces strict correctness invariants for `before:`/`after:`
+   * search operators, the built-in `"Starred This Week"` Smart Folder + unread badge,
+   * and Unified Mailbox `"Search all accounts"` date queries.
+   */
+  checkUiDateFilterSearchAndSmartFolder(checks: DateFilterSearchCheck[]): void {
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 114 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        if (c.oldDateMs === null || c.newDateMs === null) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 114 setup failed: dated messages did not sync into SQLite (oldDateMs=${c.oldDateMs}, newDateMs=${c.newDateMs})`,
+          );
+          continue;
+        }
+        if (!(c.oldDateMs < c.cutoffMs && c.cutoffMs < c.newDateMs)) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 114 setup timestamp ordering mismatch: oldDateMs=${c.oldDateMs}, cutoffMs=${c.cutoffMs}, newDateMs=${c.newDateMs}`,
+          );
+          continue;
+        }
+        if (!c.controlOldVisible || !c.controlNewVisible) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 114 control search "subject:${c.accountTag}" failed to display both seeded threads (controlOldVisible=${c.controlOldVisible}, controlNewVisible=${c.controlNewVisible})`,
+          );
+          continue;
+        }
+
+        if (!c.beforeOldVisible || c.beforeNewVisible) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 114 SEARCH before: DATE OPERATOR BROKEN: query "subject:${c.accountTag} before:${c.cutoffDate}" returned beforeOldVisible=${c.beforeOldVisible} (expected true for 45d-old msg date=${c.oldDateMs}ms < cutoff=${c.cutoffMs}ms), beforeNewVisible=${c.beforeNewVisible} (expected false for 1d-old msg date=${c.newDateMs}ms). Root cause: src/services/search/searchParser.ts:27-38 parseDateToTimestamp() returns Unix SECONDS (${Math.floor(c.cutoffMs / 1000)}) while messages.date is stored in Unix MILLISECONDS (${c.oldDateMs}), so src/services/search/searchQueryBuilder.ts:146-150 ("m.date < $N") is ALWAYS FALSE!`,
+          );
+        }
+
+        if (c.afterOldVisible || !c.afterNewVisible) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 114 SEARCH after: DATE OPERATOR BROKEN: query "subject:${c.accountTag} after:${c.cutoffDate}" returned afterOldVisible=${c.afterOldVisible} (expected false — 45d-old msg date=${c.oldDateMs}ms < cutoff=${c.cutoffMs}ms leaked!), afterNewVisible=${c.afterNewVisible} (expected true for 1d-old msg date=${c.newDateMs}ms). Root cause: src/services/search/searchParser.ts:27-38 parseDateToTimestamp() returns Unix SECONDS (${Math.floor(c.cutoffMs / 1000)}) while messages.date is stored in Unix MILLISECONDS (${c.oldDateMs}), so src/services/search/searchQueryBuilder.ts:153-157 ("m.date > $N") is ALWAYS TRUE!`,
+          );
+        }
+
+        if (!c.sfOpened) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 114 could not open built-in Smart Folder "Starred This Week"`,
+          );
+        } else if (c.sfOldVisible || !c.sfNewVisible) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 114 BUILT-IN SMART FOLDER "Starred This Week" (is:starred after:__LAST_7_DAYS__) DATE FILTER LEAK: sfOldVisible=${c.sfOldVisible} (expected false — 45d-old starred message "${c.oldSubject}" leaked into 7-day smart folder!), sfNewVisible=${c.sfNewVisible} (expected true). Root cause: src/services/db/migrations.ts:459,1051 + src/services/search/smartFolderQuery.ts:47-55 + src/services/search/searchParser.ts:37 compare messages.date (ms) against Unix seconds!`,
+          );
+        }
+
+        if (
+          c.sfBadgeObserved !== null &&
+          c.ancientStarredUnreadCount > 0 &&
+          c.sfBadgeObserved > c.expectedRecentStarredUnreadCount
+        ) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 114 SMART FOLDER "Starred This Week" UNREAD BADGE INFLATED BY STALE EMAILS: sidebar badge showed ${c.sfBadgeObserved} unread (expected ${c.expectedRecentStarredUnreadCount} within last 7 days; ${c.ancientStarredUnreadCount} starred unread messages older than 7 days were falsely counted). Root cause: src/services/search/smartFolderQuery.ts:61-86 getSmartFolderUnreadCount() + src/services/search/searchParser.ts:37 compare messages.date (ms) against seconds!`,
+          );
+        }
+      }
+
+      if (chk.unifiedTested && chk.unifiedControlOldCount > 0 && chk.unifiedControlNewCount > 0) {
+        if (chk.unifiedBeforeOldCount < chk.unifiedControlOldCount || chk.unifiedBeforeNewCount > 0) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[unified] Wave 114 UNIFIED MAILBOX "Search all accounts" before:${chk.cutoffDate} BROKEN: matched ${chk.unifiedBeforeOldCount}/${chk.unifiedControlOldCount} old threads (expected ${chk.unifiedControlOldCount}) and ${chk.unifiedBeforeNewCount} new threads (expected 0) — src/services/db/unifiedMail.ts:15 -> searchMessages() -> searchParser.ts:37 seconds-vs-ms mismatch!`,
+          );
+        }
+        if (chk.unifiedAfterOldCount > 0 || chk.unifiedAfterNewCount < chk.unifiedControlNewCount) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[unified] Wave 114 UNIFIED MAILBOX "Search all accounts" after:${chk.cutoffDate} LEAK: matched ${chk.unifiedAfterOldCount} old threads (expected 0 — 45d-old emails leaked!) and ${chk.unifiedAfterNewCount}/${chk.unifiedControlNewCount} new threads — src/services/db/unifiedMail.ts:15 -> searchMessages() -> searchParser.ts:37 seconds-vs-ms mismatch!`,
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 115: Live UI `MoveToFolderDialog` ("Move to folder") Custom-Folder-to-Custom-Folder
+   * & Custom-Folder-to-Inbox Ghost-Label / Failed-Move Corruption across all 5 providers.
+   *
+   * Targets:
+   *  - `src/components/email/MoveToFolderDialog.tsx:223-278`: moving a thread from Custom Folder A
+   *    to Custom Folder B (or back to Inbox) only removes `INBOX`/`TRASH`/`SPAM` (never removes
+   *    the source custom folder/label `folderA`), yet removes the thread from the current list and
+   *    shows a "Moved to ..." toast.
+   *  - `src/services/emailActions.ts:349-417`: `applyLocalDbUpdate` for `addLabel` (used by Gmail,
+   *    MSGraph, EWS) never removes `folderA` from SQLite `thread_labels` even though Exchange
+   *    `provider.addLabel` physically moves the message out of `folderA` on the server; and
+   *    `moveToFolder` (used by IMAP & Proton) only strips `INBOX`/`TRASH`/`SPAM`/`SNOOZED`/`archive`,
+   *    leaving `folderA` permanently attached in SQLite.
+   *  - `src/services/email/imapSmtpProvider.ts:482-523`: `moveToFolder()` only filters out
+   *    `INBOX`/`TRASH`/`SPAM`/`SNOOZED`/`archive`, writing dual `[folderA, folderB]` /
+   *    `[folderA, INBOX]` into both SQLite and the remote CRDT sidecar.
+   */
+  async uiWave115CustomFolderMoveTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+      email: string;
+      folderAName: string;
+      folderBName: string;
+      folderAServerId: string;
+      folderBServerId: string;
+      subjectToFolderB: string;
+      subjectToInbox: string;
+    }>;
+  }): Promise<CustomFolderMoveCheck> {
+    if (!this.page || !this.dbPath) {
+      return { ok: false, error: "Page or DB not attached", cases: [] };
+    }
+
+    const readLabelIdByName = (accountId: string, name: string, serverId: string): string | null => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const byName = db
+            .prepare("SELECT id FROM labels WHERE account_id = ? AND lower(name) = lower(?) LIMIT 1")
+            .get(accountId, name) as { id: string } | undefined;
+          if (byName?.id) return byName.id;
+          if (serverId) {
+            const byServer = db
+              .prepare("SELECT id FROM labels WHERE account_id = ? AND (id = ? OR imap_folder_path = ?) LIMIT 1")
+              .get(accountId, serverId, serverId) as { id: string } | undefined;
+            if (byServer?.id) return byServer.id;
+          }
+          return null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const readThreadLabels = (accountId: string, subject: string): { threadId: string | null; labels: string[] } => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return { threadId: null, labels: [] };
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+          return { threadId: row.id, labels };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { threadId: null, labels: [] };
+      }
+    };
+
+    const clickSidebarNav = async (labelText: string): Promise<boolean> => {
+      const btn = this.page!.locator("aside button").filter({ hasText: labelText }).first();
+      try {
+        await btn.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => {});
+        await btn.waitFor({ state: "visible", timeout: 6_000 });
+        await btn.click();
+        await this.page!.waitForTimeout(900);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const moveThreadViaDialog = async (
+      threadId: string,
+      subject: string,
+      destinationQuery: string,
+    ): Promise<string | null> => {
+      await clickSidebarNav("All Mail");
+
+      let row = this.page!.locator(`[data-thread-id=${JSON.stringify(threadId)}]`).first();
+      if (!(await row.isVisible().catch(() => false))) {
+        row = this.page!
+          .locator('[role="option"], [data-thread-id], button')
+          .filter({ hasText: subject })
+          .first();
+      }
+      await row.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => {});
+      await row.waitFor({ state: "visible", timeout: 12_000 });
+      await row.click();
+      await this.page!.waitForTimeout(500);
+
+      const moveBtn = this.page!.locator('button[aria-label="Move to folder"]').first();
+      await moveBtn.waitFor({ state: "visible", timeout: 8_000 });
+      await moveBtn.click();
+
+      const dialog = this.page!.locator('[role="dialog"][aria-label="Move to folder"]').first();
+      await dialog.waitFor({ state: "visible", timeout: 5_000 });
+      await this.page!.waitForTimeout(250);
+
+      try {
+        const searchInput = dialog.locator('input[placeholder="Move to..."]').first();
+        await searchInput.waitFor({ state: "visible", timeout: 5_000 });
+        await searchInput.fill(destinationQuery);
+        await this.page!.waitForTimeout(350);
+
+        const option = dialog.locator('[role="option"]').filter({ hasText: destinationQuery }).first();
+        await option.waitFor({ state: "visible", timeout: 5_000 });
+        await option.click();
+      } finally {
+        if (await dialog.isVisible().catch(() => false)) {
+          await this.page!.keyboard.press("Escape").catch(() => {});
+        }
+      }
+
+      // Allow async provider move + local SQLite write to finish cleanly
+      await this.page!.waitForTimeout(1_600);
+      return null;
+    };
+
+    const listAccountLabels = (accountId: string): string[] => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const rows = db
+            .prepare("SELECT id, name, imap_folder_path FROM labels WHERE account_id = ? ORDER BY name")
+            .all(accountId) as Array<{ id: string; name: string; imap_folder_path: string | null }>;
+          return rows.map((r) => `${r.name}(${r.id}${r.imap_folder_path ? `,path=${r.imap_folder_path}` : ""})`);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return [];
+      }
+    };
+
+    // Wait until all 5 providers' newly created custom folders and seeded threads finish syncing into SQLite.
+    const readyDeadline = Date.now() + 35_000;
+    let lastTriggerAt = 0;
+    while (Date.now() < readyDeadline) {
+      const allReady = params.targets.every((t) => {
+        const lA = readLabelIdByName(t.accountId, t.folderAName, t.folderAServerId);
+        const lB = readLabelIdByName(t.accountId, t.folderBName, t.folderBServerId);
+        const thB = readThreadLabels(t.accountId, t.subjectToFolderB).threadId;
+        const thI = readThreadLabels(t.accountId, t.subjectToInbox).threadId;
+        return Boolean(lA && lB && thB && thI);
+      });
+      if (allReady) break;
+      if (Date.now() - lastTriggerAt >= 5_000) {
+        await this.triggerSync();
+        lastTriggerAt = Date.now();
+      }
+      await this.page.waitForTimeout(1_000);
+    }
+
+    const cases: CustomFolderMoveCaseResult[] = [];
+
+    try {
+      for (const target of params.targets) {
+        let caseError: string | null = null;
+        const folderALabelId = readLabelIdByName(target.accountId, target.folderAName, target.folderAServerId);
+        const folderBLabelId = readLabelIdByName(target.accountId, target.folderBName, target.folderBServerId);
+        const beforeToB = readThreadLabels(target.accountId, target.subjectToFolderB);
+        const beforeToInbox = readThreadLabels(target.accountId, target.subjectToInbox);
+        let toFolderBLabelsImmediate: string[] = [];
+        let toInboxLabelsImmediate: string[] = [];
+        let uiFolderAOpenedAfterMove = false;
+        let uiFolderAStillShowsToFolderB = false;
+        let uiFolderAStillShowsToInbox = false;
+
+        try {
+          if (!folderALabelId || !folderBLabelId) {
+            const existing = listAccountLabels(target.accountId).slice(0, 20).join(", ");
+            throw new Error(
+              `Missing synced labels for ${target.folderAName}=${folderALabelId}, ${target.folderBName}=${folderBLabelId} (existing=[${existing}])`,
+            );
+          }
+          if (!beforeToB.threadId || !beforeToInbox.threadId) {
+            throw new Error(
+              `Missing synced threads in SQLite: toFolderB=${beforeToB.threadId}, toInbox=${beforeToInbox.threadId}`,
+            );
+          }
+
+          await this.uiSwitchAccount(target.email, true);
+          await this.page.waitForTimeout(700);
+
+          // Move 1: Custom Folder A -> Custom Folder B via MoveToFolderDialog
+          await moveThreadViaDialog(beforeToB.threadId, target.subjectToFolderB, target.folderBName);
+          toFolderBLabelsImmediate = readThreadLabels(target.accountId, target.subjectToFolderB).labels;
+
+          // Move 2: Custom Folder A -> Inbox via MoveToFolderDialog
+          await moveThreadViaDialog(beforeToInbox.threadId, target.subjectToInbox, "Inbox");
+          toInboxLabelsImmediate = readThreadLabels(target.accountId, target.subjectToInbox).labels;
+
+          // Navigate to Folder A in Sidebar to check live UI visibility of the "moved" threads.
+          // Note: Sidebar uses a CSS `grid-rows-[0fr]` + `overflow-hidden` accordion for folders/labels
+          // past the first 3, so collapsed buttons still exist in DOM with intrinsic height while clipped
+          // by a 0px parent. Expand any "<N> more" toggle first so the folder button is truly clickable.
+          const moreBtns = this.page.locator("aside button").filter({ hasText: /^\s*\d+\s+more\s*$/i });
+          const moreCount = await moreBtns.count().catch(() => 0);
+          for (let i = 0; i < moreCount; i++) {
+            const btn = moreBtns.first();
+            if ((await btn.count().catch(() => 0)) === 0) break;
+            await btn.scrollIntoViewIfNeeded({ timeout: 3_000 }).catch(() => {});
+            await btn.click({ timeout: 3_000 }).catch(() => {});
+            await this.page.waitForTimeout(380);
+          }
+          const folderABtn = this.page.locator("aside button").filter({ hasText: target.folderAName }).first();
+          if ((await folderABtn.count()) > 0) {
+            await folderABtn.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => {});
+            await folderABtn.waitFor({ state: "visible", timeout: 4_000 });
+            await folderABtn.click({ timeout: 4_000 });
+            await this.page.waitForTimeout(1_000);
+            uiFolderAOpenedAfterMove = true;
+            const listText = await this.page.locator("main, [role='listbox'], [data-mail-layout]").first().innerText().catch(() => "");
+            uiFolderAStillShowsToFolderB = listText.includes(target.subjectToFolderB);
+            uiFolderAStillShowsToInbox = listText.includes(target.subjectToInbox);
+          }
+        } catch (err) {
+          caseError = err instanceof Error ? err.message : String(err);
+        }
+
+        cases.push({
+          ...target,
+          folderALabelId,
+          folderBLabelId,
+          toFolderBLabelsBefore: beforeToB.labels,
+          toInboxLabelsBefore: beforeToInbox.labels,
+          toFolderBLabelsImmediate,
+          toInboxLabelsImmediate,
+          toFolderBLabelsPostSync: [],
+          toInboxLabelsPostSync: [],
+          uiFolderAOpenedAfterMove,
+          uiFolderAStillShowsToFolderB,
+          uiFolderAStillShowsToInbox,
+          serverChecked: false,
+          serverToFolderBHasFolderA: false,
+          serverToFolderBHasFolderB: false,
+          serverToFolderBLocation: "unknown",
+          serverToInboxHasFolderA: false,
+          serverToInboxHasInbox: false,
+          serverToInboxLocation: "unknown",
+          caseError,
+        });
+      }
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+      };
+    }
+  }
+
+  /**
+   * Wave 115 verifier: enforces strict custom-folder move invariants across all 5 providers
+   * (`gmail`, `imap`, `proton`, `msgraph`, `ews`) for both `Folder A -> Folder B` and
+   * `Folder A -> Inbox` via `MoveToFolderDialog`.
+   */
+  checkUiCustomFolderMove(checks: CustomFolderMoveCheck[]): void {
+    const readPostSyncLabels = (accountId: string, subject: string): string[] => {
+      if (!this.dbPath) return [];
+      try {
+        const db = new DatabaseSync(this.dbPath, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT id FROM threads WHERE account_id = ? AND subject = ? ORDER BY last_message_at DESC LIMIT 1")
+            .get(accountId, subject) as { id: string } | undefined;
+          if (!row) return [];
+          return (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, row.id) as { label_id: string }[]
+          ).map((r) => r.label_id);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return [];
+      }
+    };
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 115 UI flow failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        if (c.caseError) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 115 case setup/UI error: ${c.caseError}`,
+          );
+          continue;
+        }
+        if (!c.folderALabelId || !c.folderBLabelId) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 115 missing label IDs: folderA=${c.folderALabelId}, folderB=${c.folderBLabelId}`,
+          );
+          continue;
+        }
+
+        const postSyncToB = readPostSyncLabels(c.accountId, c.subjectToFolderB);
+        const postSyncToInbox = readPostSyncLabels(c.accountId, c.subjectToInbox);
+
+        // --- Move 1: Custom Folder A -> Custom Folder B ---
+        if (!c.toFolderBLabelsImmediate.includes(c.folderBLabelId)) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 MoveToFolderDialog (${c.folderAName} -> ${c.folderBName}) failed to apply destination label ${c.folderBLabelId}: immediate labels=[${c.toFolderBLabelsImmediate.join(",")}]`,
+          );
+        }
+        if (c.toFolderBLabelsImmediate.includes(c.folderALabelId)) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 CUSTOM-FOLDER MOVE GHOST LABEL CORRUPTION (${c.folderAName} -> ${c.folderBName}): immediate SQLite thread_labels STILL contains source folder ${c.folderALabelId} alongside destination ${c.folderBLabelId} (immediate=[${c.toFolderBLabelsImmediate.join(",")}], postSync=[${postSyncToB.join(",")}], server=${c.serverToFolderBLocation}). Root cause: MoveToFolderDialog.tsx:243-278 & emailActions.ts:349-417 & imapSmtpProvider.ts:482-523 never strip the source custom folder/label on Move!`,
+          );
+        }
+        if (postSyncToB.includes(c.folderALabelId)) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 PERSISTENT POST-SYNC CUSTOM-FOLDER GHOST LABEL (${c.folderAName} -> ${c.folderBName}): after settle sync, SQLite thread_labels STILL contains source folder ${c.folderALabelId} (postSync=[${postSyncToB.join(",")}], server=${c.serverToFolderBLocation})!`,
+          );
+        }
+        if (c.serverChecked) {
+          if (c.serverToFolderBHasFolderA || !c.serverToFolderBHasFolderB) {
+            this.record(
+              "fatal",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 115 REMOTE SERVER CUSTOM-FOLDER MOVE DIVERGENCE (${c.folderAName} -> ${c.folderBName}): serverHasFolderA=${c.serverToFolderBHasFolderA} (expected false), serverHasFolderB=${c.serverToFolderBHasFolderB} (expected true), server=${c.serverToFolderBLocation}`,
+            );
+          }
+        }
+        if (c.uiFolderAOpenedAfterMove && c.uiFolderAStillShowsToFolderB) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 115 LIVE UI GHOST THREAD IN SOURCE FOLDER "${c.folderAName}": after MoveToFolderDialog -> "${c.folderBName}", navigating to "${c.folderAName}" STILL renders "${c.subjectToFolderB}"!`,
+          );
+        }
+
+        // --- Move 2: Custom Folder A -> Inbox ---
+        if (!c.toInboxLabelsImmediate.includes("INBOX")) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 MoveToFolderDialog (${c.folderAName} -> Inbox) failed to apply INBOX: immediate labels=[${c.toInboxLabelsImmediate.join(",")}]`,
+          );
+        }
+        if (c.toInboxLabelsImmediate.includes(c.folderALabelId)) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 CUSTOM-FOLDER -> INBOX GHOST LABEL CORRUPTION (${c.folderAName} -> Inbox): immediate SQLite thread_labels STILL contains source folder ${c.folderALabelId} alongside INBOX (immediate=[${c.toInboxLabelsImmediate.join(",")}], postSync=[${postSyncToInbox.join(",")}], server=${c.serverToInboxLocation}). Root cause: MoveToFolderDialog.tsx:223-242 & emailActions.ts:349-402 & imapSmtpProvider.ts:513-515 never strip the source custom folder/label when moving back to Inbox!`,
+          );
+        }
+        if (postSyncToInbox.includes(c.folderALabelId)) {
+          this.record(
+            "fatal",
+            "label",
+            `[${c.accountId}/${c.providerKind}] Wave 115 PERSISTENT POST-SYNC CUSTOM-FOLDER -> INBOX GHOST LABEL (${c.folderAName} -> Inbox): after settle sync, SQLite thread_labels STILL contains source folder ${c.folderALabelId} (postSync=[${postSyncToInbox.join(",")}], server=${c.serverToInboxLocation})!`,
+          );
+        }
+        if (c.serverChecked) {
+          if (c.serverToInboxHasFolderA || !c.serverToInboxHasInbox) {
+            this.record(
+              "fatal",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 115 REMOTE SERVER CUSTOM-FOLDER -> INBOX DIVERGENCE (${c.folderAName} -> Inbox): serverHasFolderA=${c.serverToInboxHasFolderA} (expected false), serverHasInbox=${c.serverToInboxHasInbox} (expected true), server=${c.serverToInboxLocation}`,
+            );
+          }
+        }
+        if (c.uiFolderAOpenedAfterMove && c.uiFolderAStillShowsToInbox) {
+          this.record(
+            "fatal",
+            "renderer",
+            `[${c.accountId}/${c.providerKind}] Wave 115 LIVE UI GHOST THREAD IN SOURCE FOLDER "${c.folderAName}": after MoveToFolderDialog -> "Inbox", navigating to "${c.folderAName}" STILL renders "${c.subjectToInbox}"!`,
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 116: Live UI Draft Resume (`openThreadDraft`) Attachment Preservation,
+   * RFC 5322 Quoted-Comma Recipient Fidelity, and Reply Threading Header Preservation
+   * across all 5 providers (`gmail`, `imap`, `proton`, `msgraph`, `ews`).
+   *
+   * Tests three invariants in `src/services/draft/openThreadDraft.ts`:
+   * 1. Resuming a draft with attachments must populate Composer's attachment list so
+   *    editing + Save & Close does NOT wipe attachments on the server, and Sending does
+   *    NOT transmit an email with dropped attachments.
+   * 2. Resuming a draft with RFC 5322 quoted-comma display names (`"Doe, Jane" <...>`,
+   *    `"Smith, Bob" <...>`) must NOT split inside quotes via naive `.split(",")` into
+   *    corrupted bogus recipient chips.
+   * 3. Resuming a reply draft with `In-Reply-To` / `References` must preserve
+   *    `inReplyToMessageId` so clicking Send emits proper `In-Reply-To` & `References`
+   *    headers on the wire.
+   */
+  async uiWave116DraftResumeFidelityTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+      email: string;
+      draftASubject: string;
+      draftAAttachmentName: string;
+      draftAAttachmentPayload: string;
+      editedBodyToken: string;
+      draftBSubject: string;
+      draftBAttachmentName: string;
+      draftBAttachmentPayload: string;
+      draftBBodyToken: string;
+      parentMessageId: string;
+    }>;
+  }): Promise<DraftResumeFidelityCheck> {
+    const cases: DraftResumeFidelityCaseResult[] = [];
+    if (!this.page) {
+      return { ok: false, error: "Oracle browser page not connected", cases };
+    }
+    if (!this.dbPath) {
+      return { ok: false, error: "Oracle dbPath not set", cases };
+    }
+
+    const queryDraftRow = (
+      accountId: string,
+      subject: string,
+    ): {
+      messageId: string;
+      threadId: string;
+      toAddresses: string | null;
+      ccAddresses: string | null;
+      inReplyTo: string | null;
+      references: string | null;
+      attachments: string[];
+    } | null => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT m.id, m.thread_id, m.to_addresses, m.cc_addresses,
+                      m.in_reply_to_header, m.references_header
+               FROM messages m
+               INNER JOIN thread_labels tl
+                 ON tl.account_id = m.account_id
+                AND tl.thread_id = m.thread_id
+                AND tl.label_id = 'DRAFT'
+               WHERE m.account_id = ? AND m.subject = ?
+               ORDER BY m.date DESC
+               LIMIT 1`,
+            )
+            .get(accountId, subject) as
+            | {
+                id: string;
+                thread_id: string;
+                to_addresses: string | null;
+                cc_addresses: string | null;
+                in_reply_to_header: string | null;
+                references_header: string | null;
+              }
+            | undefined;
+          if (!row) return null;
+          const attRows = db
+            .prepare(
+              `SELECT filename FROM attachments WHERE account_id = ? AND message_id = ? ORDER BY filename`,
+            )
+            .all(accountId, row.id) as { filename: string }[];
+          return {
+            messageId: row.id,
+            threadId: row.thread_id,
+            toAddresses: row.to_addresses,
+            ccAddresses: row.cc_addresses,
+            inReplyTo: row.in_reply_to_header,
+            references: row.references_header,
+            attachments: attRows.map((a) => a.filename),
+          };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const readComposerAttachments = async (): Promise<string[]> => {
+      const dialog = this.page!.locator('[role="dialog"]').last();
+      const removeBtns = dialog.locator('button[title="Remove attachment"]');
+      const count = await removeBtns.count();
+      const names: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const label = await removeBtns.nth(i).getAttribute("aria-label");
+        if (label) names.push(label.replace(/^Remove\s+/, ""));
+      }
+      return names;
+    };
+
+    const readComposerChips = async (): Promise<string[]> => {
+      const dialog = this.page!.locator('[role="dialog"]').last();
+      const removeBtns = dialog.locator("button[data-recipient-remove]");
+      const count = await removeBtns.count();
+      const chips: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const label = await removeBtns.nth(i).getAttribute("aria-label");
+        if (label) chips.push(label.replace(/^Remove\s+/, ""));
+      }
+      return chips;
+    };
+
+    const cleanupOpenComposer = async (): Promise<void> => {
+      const saveClose = this.page!.locator('[data-testid="composer-save-close"]').first();
+      if (await saveClose.isVisible().catch(() => false)) {
+        await saveClose.click().catch(() => undefined);
+        await saveClose.waitFor({ state: "hidden", timeout: 4_000 }).catch(() => undefined);
+      }
+    };
+
+    const waitForSendComplete = async (): Promise<void> => {
+      const undoSendBtn = this.page!.locator('button[aria-label="Undo sending email"]').first();
+      const appeared = await undoSendBtn.waitFor({ state: "visible", timeout: 4_000 }).then(() => true).catch(() => false);
+      if (appeared) {
+        await undoSendBtn.waitFor({ state: "hidden", timeout: 15_000 }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 600));
+      } else {
+        await new Promise((r) => setTimeout(r, 6_500));
+      }
+    };
+
+    try {
+      for (const target of params.targets) {
+        let caseError: string | null = null;
+        let draftAInfo: ReturnType<typeof queryDraftRow> = null;
+        let draftBInfo: ReturnType<typeof queryDraftRow> = null;
+        let composerDraftAOpened = false;
+        let composerDraftAAttachments: string[] = [];
+        let composerDraftAChips: string[] = [];
+        let composerDraftABogusChips: string[] = [];
+        let draftAEditSaved = false;
+        let composerDraftBOpened = false;
+        let composerDraftBAttachments: string[] = [];
+        let draftBSendClicked = false;
+
+        try {
+          const deadline = Date.now() + 26_000;
+          while (Date.now() < deadline) {
+            draftAInfo = queryDraftRow(target.accountId, target.draftASubject);
+            draftBInfo = queryDraftRow(target.accountId, target.draftBSubject);
+            if (draftAInfo && draftBInfo) break;
+            await this.triggerSync();
+            await new Promise((r) => setTimeout(r, 1_500));
+          }
+
+          if (!draftAInfo || !draftBInfo) {
+            throw new Error(
+              `Seeded drafts missing in SQLite for ${target.accountId} (${target.providerKind}): draftA=${Boolean(draftAInfo)} draftB=${Boolean(draftBInfo)}`,
+            );
+          }
+
+          const switched = await this.uiSwitchAccount(target.email, true);
+          if (!switched) {
+            throw new Error(`Could not switch UI to account ${target.email}`);
+          }
+
+          const openDraftsView = async (): Promise<void> => {
+            const draftsBtn = this.page!.locator("aside").getByText("Drafts", { exact: true }).first();
+            await draftsBtn.waitFor({ state: "visible", timeout: 6_000 });
+            await draftsBtn.click();
+            await new Promise((r) => setTimeout(r, 900));
+          };
+
+          await openDraftsView();
+
+          // --- PART A: Resume Draft A (attachment + quoted-comma recipients), edit body, Save & Close ---
+          const cardA = this.page!.locator(`[data-thread-id=${JSON.stringify(draftAInfo.threadId)}]`).first();
+          await cardA.waitFor({ state: "visible", timeout: 10_000 });
+          await cardA.click();
+
+          const saveCloseBtn = this.page!.locator('[data-testid="composer-save-close"]').first();
+          try {
+            await saveCloseBtn.waitFor({ state: "visible", timeout: 4_000 });
+          } catch {
+            await cardA.click();
+            await saveCloseBtn.waitFor({ state: "visible", timeout: 10_000 });
+          }
+          await new Promise((r) => setTimeout(r, 500));
+          composerDraftAOpened = true;
+
+          composerDraftAAttachments = await readComposerAttachments();
+          composerDraftAChips = await readComposerChips();
+          composerDraftABogusChips = composerDraftAChips.filter(
+            (chip) => !chip.includes("@") || (chip.split('"').length - 1) % 2 !== 0,
+          );
+
+          // Edit body and click Save & Close to trigger updateDraft -> server replacement
+          const dialogA = this.page!.locator('[role="dialog"]').last();
+          const editorA = dialogA.locator(".ProseMirror[contenteditable='true']").first();
+          await editorA.waitFor({ state: "visible", timeout: 5_000 });
+          await editorA.click();
+          await this.page!.keyboard.type(` ${target.editedBodyToken}`);
+          await new Promise((r) => setTimeout(r, 350));
+
+          await saveCloseBtn.click();
+          await saveCloseBtn.waitFor({ state: "hidden", timeout: 12_000 });
+          draftAEditSaved = true;
+          await new Promise((r) => setTimeout(r, 1_500));
+
+          // --- PART B: Resume Draft B (reply draft with attachment + In-Reply-To/References) and Send ---
+          await openDraftsView();
+          const cardB = this.page!.locator(`[data-thread-id=${JSON.stringify(draftBInfo.threadId)}]`).first();
+          await cardB.waitFor({ state: "visible", timeout: 10_000 });
+          await cardB.click();
+
+          try {
+            await saveCloseBtn.waitFor({ state: "visible", timeout: 4_000 });
+          } catch {
+            await cardB.click();
+            await saveCloseBtn.waitFor({ state: "visible", timeout: 10_000 });
+          }
+          await new Promise((r) => setTimeout(r, 500));
+          composerDraftBOpened = true;
+
+          composerDraftBAttachments = await readComposerAttachments();
+
+          const dialogB = this.page!.locator('[role="dialog"]').last();
+          const sendBtn = dialogB.locator('button[aria-label="Send"]').first();
+          await sendBtn.waitFor({ state: "visible", timeout: 6_000 });
+          await sendBtn.click();
+          draftBSendClicked = true;
+
+          // Wait past the default 5s undo-send delay so the outgoing email actually transmits
+          await new Promise((r) => setTimeout(r, 7_000));
+          await cleanupOpenComposer();
+        } catch (err) {
+          caseError = err instanceof Error ? err.message : String(err);
+          await cleanupOpenComposer();
+        }
+
+        cases.push({
+          ...target,
+          sqliteDraftAFound: Boolean(draftAInfo),
+          sqliteDraftAAttachments: draftAInfo?.attachments ?? [],
+          sqliteDraftATo: draftAInfo?.toAddresses ?? null,
+          sqliteDraftACc: draftAInfo?.ccAddresses ?? null,
+          sqliteDraftBFound: Boolean(draftBInfo),
+          sqliteDraftBAttachments: draftBInfo?.attachments ?? [],
+          sqliteDraftBInReplyTo: draftBInfo?.inReplyTo ?? null,
+          sqliteDraftBReferences: draftBInfo?.references ?? null,
+          composerDraftAOpened,
+          composerDraftAAttachments,
+          composerDraftAChips,
+          composerDraftABogusChips,
+          draftAEditSaved,
+          composerDraftBOpened,
+          composerDraftBAttachments,
+          draftBSendClicked,
+          serverChecked: false,
+          serverUpdatedDraftAFound: false,
+          serverUpdatedDraftAHasAttachment: false,
+          serverUpdatedDraftADetail: "unchecked",
+          serverSentReplyBFound: false,
+          serverSentReplyBHasAttachment: false,
+          serverSentReplyBHasAttachmentPayload: false,
+          serverSentReplyBInReplyTo: null,
+          serverSentReplyBReferences: null,
+          caseError,
+        });
+      }
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+      };
+    }
+  }
+
+  /**
+   * Wave 116 verifier: enforces strict draft-resume fidelity invariants across all 5 providers
+   * (`gmail`, `imap`, `proton`, `msgraph`, `ews`).
+   */
+  checkUiDraftResumeFidelity(checks: DraftResumeFidelityCheck[]): void {
+    const normalizeMid = (v: string | null): string => (v ?? "").trim().replace(/^<|>$/g, "").toLowerCase();
+
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 116 UI draft-resume fidelity test failed: ${chk.error ?? "unknown error"}`,
+        );
+        continue;
+      }
+      for (const c of chk.cases) {
+        if (c.caseError) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 116 UI flow error: ${c.caseError}`,
+          );
+          continue;
+        }
+        if (!c.sqliteDraftAFound || !c.sqliteDraftBFound) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 116 seeded drafts not synced into SQLite (draftA=${c.sqliteDraftAFound}, draftB=${c.sqliteDraftBFound})`,
+          );
+          continue;
+        }
+
+        const sqliteDraftAHadAtt = c.sqliteDraftAAttachments.includes(c.draftAAttachmentName);
+        const composerDraftAHasAtt = c.composerDraftAAttachments.includes(c.draftAAttachmentName);
+        const sqliteDraftBHadAtt = c.sqliteDraftBAttachments.includes(c.draftBAttachmentName);
+        const composerDraftBHasAtt = c.composerDraftBAttachments.includes(c.draftBAttachmentName);
+
+        // --- Invariant 1A: Composer must load Draft A's attachment when resuming from Drafts ---
+        if (sqliteDraftAHadAtt && !composerDraftAHasAtt) {
+          this.record(
+            "fatal",
+            "data-loss",
+            `[${c.accountId}/${c.providerKind}] Wave 116 DRAFT RESUME DROPPED ATTACHMENT IN COMPOSER (Draft A "${c.draftASubject}"): SQLite synced attachment [${c.sqliteDraftAAttachments.join(", ")}], but reopening draft via openThreadDraft() rendered attachments=[${c.composerDraftAAttachments.join(", ")}]. Root cause: src/services/draft/openThreadDraft.ts:85-98 calls openComposer() without loading/passing draft attachments!`,
+          );
+        }
+
+        // --- Invariant 1B: Editing & saving Draft A must NOT permanently wipe its attachment on server ---
+        if (c.serverChecked && sqliteDraftAHadAtt) {
+          if (!c.serverUpdatedDraftAFound) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 116 updated Draft A containing "${c.editedBodyToken}" not found on remote server (${c.serverUpdatedDraftADetail})`,
+            );
+          } else if (!c.serverUpdatedDraftAHasAttachment) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/${c.providerKind}] Wave 116 DRAFT EDIT & SAVE PERMANENTLY WIPED SERVER ATTACHMENT (Draft A "${c.draftASubject}"): editing draft body and clicking Save & Close replaced the server draft with ZERO "${c.draftAAttachmentName}" attachment (${c.serverUpdatedDraftADetail})! Root cause: openThreadDraft.ts:85-98 omits attachments -> draftAutoSave.ts:83-94 overwrites remote draft with attachments=[]!`,
+            );
+          }
+        }
+
+        // --- Invariant 2: RFC 5322 quoted-comma recipients must NOT be split into bogus chips ---
+        if (c.composerDraftABogusChips.length > 0) {
+          this.record(
+            "fatal",
+            "state-divergence",
+            `[${c.accountId}/${c.providerKind}] Wave 116 DRAFT RESUME CORRUPTED QUOTED-COMMA RECIPIENTS (Draft A "${c.draftASubject}"): SQLite stored to=${JSON.stringify(c.sqliteDraftATo)} cc=${JSON.stringify(c.sqliteDraftACc)}, but openThreadDraft() split inside quotes into bogus Composer chips=${JSON.stringify(c.composerDraftABogusChips)} (all chips=${JSON.stringify(c.composerDraftAChips)}). Root cause: src/services/draft/openThreadDraft.ts:12 uses naive .split(",") instead of splitAddressList()!`,
+          );
+        }
+
+        // --- Invariant 3A: Composer must load Draft B's attachment when resuming reply draft ---
+        if (sqliteDraftBHadAtt && !composerDraftBHasAtt) {
+          this.record(
+            "fatal",
+            "data-loss",
+            `[${c.accountId}/${c.providerKind}] Wave 116 REPLY DRAFT RESUME DROPPED ATTACHMENT IN COMPOSER (Draft B "${c.draftBSubject}"): SQLite synced attachment [${c.sqliteDraftBAttachments.join(", ")}], but reopening reply draft rendered attachments=[${c.composerDraftBAttachments.join(", ")}] (openThreadDraft.ts:85-98)!`,
+          );
+        }
+
+        // --- Invariant 3B & 4: Sending resumed reply draft must transmit attachment AND In-Reply-To / References ---
+        if (c.serverChecked) {
+          if (!c.serverSentReplyBFound) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 116 sent resumed reply Draft B containing "${c.draftBBodyToken}" not found on remote server`,
+            );
+          } else {
+            if (sqliteDraftBHadAtt && (!c.serverSentReplyBHasAttachment || !c.serverSentReplyBHasAttachmentPayload)) {
+              this.record(
+                "fatal",
+                "data-loss",
+                `[${c.accountId}/${c.providerKind}] Wave 116 SENT RESUMED REPLY DRAFT SILENTLY DROPPED ATTACHMENT ON WIRE (Draft B "${c.draftBSubject}"): transmitted email is missing "${c.draftBAttachmentName}" (hasFilename=${c.serverSentReplyBHasAttachment}, hasPayload=${c.serverSentReplyBHasAttachmentPayload})! Root cause: openThreadDraft.ts:85-98 never loads draft attachments into Composer!`,
+              );
+            }
+
+            const expectedMid = normalizeMid(c.parentMessageId);
+            const sentInReplyToNorm = normalizeMid(c.serverSentReplyBInReplyTo);
+            const sentRefsNorm = (c.serverSentReplyBReferences ?? "").toLowerCase();
+            if (c.sqliteDraftBInReplyTo && (!sentInReplyToNorm || !sentInReplyToNorm.includes(expectedMid))) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 116 SENT RESUMED REPLY DRAFT DROPPED In-Reply-To HEADER (Draft B "${c.draftBSubject}"): SQLite draft had in_reply_to_header=${JSON.stringify(c.sqliteDraftBInReplyTo)}, but sent MIME emitted In-Reply-To=${JSON.stringify(c.serverSentReplyBInReplyTo)} References=${JSON.stringify(c.serverSentReplyBReferences)} (expected ${c.parentMessageId})! Root cause: src/services/draft/openThreadDraft.ts:85-98 passes mode:"new" and omits inReplyToMessageId!`,
+              );
+            }
+            if (c.sqliteDraftBReferences && !sentRefsNorm.includes(expectedMid)) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 116 SENT RESUMED REPLY DRAFT DROPPED References HEADER (Draft B "${c.draftBSubject}"): SQLite draft had references_header=${JSON.stringify(c.sqliteDraftBReferences)}, but sent MIME emitted References=${JSON.stringify(c.serverSentReplyBReferences)} (expected ${c.parentMessageId})! Root cause: src/services/draft/openThreadDraft.ts:85-98 omits inReplyToMessageId!`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 117: Live UI Resumed Draft Send & Schedule Cleanup + Scheduled-Send Undo Quote Duplication
+   * across all 5 providers (`gmail`, `imap`, `proton`, `msgraph`, `ews`).
+   *
+   * Targets three concrete production bugs in `src/components/composer/Composer.tsx`:
+   * 1. `Composer.tsx:644-647` (`handleSend`): after sending a resumed draft (standalone or reply),
+   *    only calls `deleteDraftAction(activeAccountId, currentDraftId)` (remote server delete).
+   *    Unlike `handleDiscard` (`Composer.tsx:395-410`), it NEVER calls `deleteStoredDraft()` and
+   *    NEVER dispatches `draft-count-changed` / `suitemail-sync-done`. As a result, the sent draft
+   *    stays as a zombie in local SQLite (`messages`, `threads`, `thread_labels`), stays visible
+   *    in the Drafts view (inviting accidental double-send), and leaves the Sidebar Drafts badge
+   *    stale. Moreover, on IMAP/Proton (`imapSmtpProvider.ts:635-690`), `sendMessage` reads stale
+   *    `existingLabels` (still containing `DRAFT`) and pushes `DRAFT` into the remote CRDT sidecar.
+   * 2. `Composer.tsx:784-790` (`handleSchedule`): after scheduling a resumed draft, only calls
+   *    `deleteDraftAction()` and likewise omits `deleteStoredDraft()` and `draft-count-changed`,
+   *    leaving the scheduled draft as a zombie in SQLite, Drafts view, and Sidebar badge.
+   * 3. `Composer.tsx:709, 809-810` + `ScheduledSendToast.tsx:46-60`: `handleSchedule` computes
+   *    `editableHtml = getFullHtml()` (which ALREADY appends `quotedHtml` + `signatureHtml`) and
+   *    stores BOTH `bodyHtml: editableHtml` AND `quotedHtml: state.quotedHtml` in `savedDraft`.
+   *    Clicking Undo reopens Composer with the quoted message baked into the editor body AND
+   *    still in `quotedHtml`, duplicating the quote when subsequently sent.
+   */
+  async uiWave117ResumedDraftCleanupAndSchedUndoTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+      email: string;
+      draftASubject: string;
+      draftABodyToken: string;
+      draftBSubject: string;
+      draftBBodyToken: string;
+      parentSubject: string;
+      parentQuoteToken: string;
+      draftCSubject: string;
+      draftCBodyToken: string;
+      schedUndoSubject?: string;
+      schedUndoQuoteToken?: string;
+    }>;
+    schedUndoAuthoredToken: string;
+  }): Promise<ResumedDraftCleanupAndSchedUndoCheck> {
+    const cases: ResumedDraftCleanupCaseResult[] = [];
+    let schedUndoQuote: ScheduledUndoQuoteResult | null = null;
+    if (!this.page) {
+      return { ok: false, error: "Oracle browser page not connected", cases, schedUndoQuote };
+    }
+    if (!this.dbPath) {
+      return { ok: false, error: "Oracle dbPath not set", cases, schedUndoQuote };
+    }
+
+    const queryDraftRow = (
+      accountId: string,
+      subject: string,
+    ): { messageId: string; threadId: string } | null => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT m.id, m.thread_id
+               FROM messages m
+               INNER JOIN thread_labels tl
+                 ON tl.account_id = m.account_id
+                AND tl.thread_id = m.thread_id
+                AND tl.label_id = 'DRAFT'
+               WHERE m.account_id = ? AND m.subject = ?
+               ORDER BY m.date DESC
+               LIMIT 1`,
+            )
+            .get(accountId, subject) as { id: string; thread_id: string } | undefined;
+          return row ? { messageId: row.id, threadId: row.thread_id } : null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const queryParentRow = (accountId: string, subject: string): { messageId: string; threadId: string } | null => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT m.id, m.thread_id
+               FROM messages m
+               WHERE m.account_id = ? AND m.subject = ?
+               ORDER BY m.date ASC
+               LIMIT 1`,
+            )
+            .get(accountId, subject) as { id: string; thread_id: string } | undefined;
+          return row ? { messageId: row.id, threadId: row.thread_id } : null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const queryDraftCount = (accountId: string): number => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              `SELECT COUNT(DISTINCT t.id) AS count
+               FROM threads t
+               INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
+               WHERE t.account_id = ? AND tl.label_id = 'DRAFT' AND t.is_filtered = 1
+                 AND NOT EXISTS (
+                   SELECT 1 FROM thread_labels ex
+                   WHERE ex.account_id = t.account_id AND ex.thread_id = t.id AND ex.label_id IN ('TRASH', 'SPAM')
+                 )`,
+            )
+            .get(accountId) as { count: number } | undefined;
+          return row?.count ?? 0;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return -1;
+      }
+    };
+
+    const messageExists = (accountId: string, messageId: string): boolean => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT 1 AS ok FROM messages WHERE account_id = ? AND id = ? LIMIT 1")
+            .get(accountId, messageId) as { ok?: number } | undefined;
+          return Boolean(row?.ok);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return false;
+      }
+    };
+
+    const threadExists = (accountId: string, threadId: string): boolean => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare("SELECT 1 AS ok FROM threads WHERE account_id = ? AND id = ? LIMIT 1")
+            .get(accountId, threadId) as { ok?: number } | undefined;
+          return Boolean(row?.ok);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return false;
+      }
+    };
+
+    const threadHasDraftLabel = (accountId: string, threadId: string): boolean => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              "SELECT 1 AS ok FROM thread_labels WHERE account_id = ? AND thread_id = ? AND label_id = 'DRAFT' LIMIT 1",
+            )
+            .get(accountId, threadId) as { ok?: number } | undefined;
+          return Boolean(row?.ok);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return false;
+      }
+    };
+
+    const scheduledEmailExists = (accountId: string, subject: string): boolean => {
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const row = db
+            .prepare(
+              "SELECT 1 AS ok FROM scheduled_emails WHERE account_id = ? AND subject = ? AND status = 'pending' LIMIT 1",
+            )
+            .get(accountId, subject) as { ok?: number } | undefined;
+          return Boolean(row?.ok);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return false;
+      }
+    };
+
+    const readDraftsBadge = async (): Promise<number> => {
+      const badgeEl = this.page!.locator('[data-testid="drafts-count-badge"]').first();
+      if (await badgeEl.isVisible().catch(() => false)) {
+        const rawText = (await badgeEl.innerText().catch(() => "")).trim();
+        const parsed = Number.parseInt(rawText, 10);
+        return Number.isFinite(parsed) ? parsed : 0;
+      }
+      return 0;
+    };
+
+    const openSidebarView = async (label: string): Promise<void> => {
+      const btn = this.page!.locator("aside").getByText(label, { exact: true }).first();
+      await btn.waitFor({ state: "visible", timeout: 6_000 });
+      await btn.click();
+      await new Promise((r) => setTimeout(r, 900));
+    };
+
+    const openDraftCard = async (threadId: string): Promise<void> => {
+      const card = this.page!.locator(`[data-thread-id=${JSON.stringify(threadId)}]`).first();
+      await card.waitFor({ state: "visible", timeout: 10_000 });
+      await card.click();
+      const saveCloseBtn = this.page!.locator('[data-testid="composer-save-close"]').first();
+      try {
+        await saveCloseBtn.waitFor({ state: "visible", timeout: 4_000 });
+      } catch {
+        await card.click();
+        await saveCloseBtn.waitFor({ state: "visible", timeout: 10_000 });
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    };
+
+    const cleanupOpenComposer = async (): Promise<void> => {
+      const saveClose = this.page!.locator('[data-testid="composer-save-close"]').first();
+      if (await saveClose.isVisible().catch(() => false)) {
+        await saveClose.click().catch(() => undefined);
+        await saveClose.waitFor({ state: "hidden", timeout: 4_000 }).catch(() => undefined);
+      }
+    };
+
+    const waitForSendComplete = async (): Promise<void> => {
+      const undoSendBtn = this.page!.locator('button[aria-label="Undo sending email"]').first();
+      const appeared = await undoSendBtn.waitFor({ state: "visible", timeout: 4_000 }).then(() => true).catch(() => false);
+      if (appeared) {
+        await undoSendBtn.waitFor({ state: "hidden", timeout: 15_000 }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 600));
+      } else {
+        await new Promise((r) => setTimeout(r, 6_500));
+      }
+    };
+
+    try {
+      for (const target of params.targets) {
+        let caseError: string | null = null;
+        let draftAInfo: { messageId: string; threadId: string } | null = null;
+        let draftBInfo: { messageId: string; threadId: string } | null = null;
+        let parentBInfo: { messageId: string; threadId: string } | null = null;
+        let draftCInfo: { messageId: string; threadId: string } | null = null;
+        let sqliteDraftCountBefore = 0;
+        let sidebarDraftsBadgeBefore = 0;
+
+        let draftASendClicked = false;
+        let draftAMessageStillInSqlite = false;
+        let draftAThreadStillInSqlite = false;
+        let draftAStillHasDraftLabel = false;
+        let draftAStillVisibleInDraftsUi = false;
+        let sqliteDraftCountAfterSendA = 0;
+        let sidebarDraftsBadgeAfterSendA = 0;
+
+        let draftBSendClicked = false;
+        let draftBParentStillInSqlite = false;
+        let draftBMessageStillInSqlite = false;
+        let draftBStillHasDraftLabel = false;
+        let draftBStillVisibleInDraftsUi = false;
+        let sqliteDraftCountAfterSendB = 0;
+        let sidebarDraftsBadgeAfterSendB = 0;
+
+        let draftCScheduledClicked = false;
+        let draftCScheduledRowInserted = false;
+        let draftCMessageStillInSqlite = false;
+        let draftCThreadStillInSqlite = false;
+        let draftCStillHasDraftLabel = false;
+        let draftCStillVisibleInDraftsUi = false;
+        let sqliteDraftCountAfterSchedC = 0;
+        let sidebarDraftsBadgeAfterSchedC = 0;
+
+        try {
+          const deadline = Date.now() + 26_000;
+          while (Date.now() < deadline) {
+            draftAInfo = queryDraftRow(target.accountId, target.draftASubject);
+            draftBInfo = queryDraftRow(target.accountId, target.draftBSubject);
+            parentBInfo = queryParentRow(target.accountId, target.parentSubject);
+            draftCInfo = queryDraftRow(target.accountId, target.draftCSubject);
+            if (draftAInfo && draftBInfo && parentBInfo && draftCInfo) break;
+            await this.triggerSync();
+            await new Promise((r) => setTimeout(r, 1_500));
+          }
+
+          if (!draftAInfo || !draftBInfo || !parentBInfo || !draftCInfo) {
+            throw new Error(
+              `Seeded drafts missing in SQLite for ${target.accountId} (${target.providerKind}): draftA=${Boolean(draftAInfo)} draftB=${Boolean(draftBInfo)} parentB=${Boolean(parentBInfo)} draftC=${Boolean(draftCInfo)}`,
+            );
+          }
+
+          const switched = await this.uiSwitchAccount(target.email, true);
+          if (!switched) {
+            throw new Error(`Could not switch UI to account ${target.email}`);
+          }
+          await openSidebarView("Drafts");
+          await new Promise((r) => setTimeout(r, 500));
+
+          sqliteDraftCountBefore = queryDraftCount(target.accountId);
+          sidebarDraftsBadgeBefore = await readDraftsBadge();
+
+          // --- PART 1: Open resumed standalone Draft A -> click Send ---
+          await openDraftCard(draftAInfo.threadId);
+          const dialogA = this.page!.locator('[role="dialog"]').last();
+          const sendBtnA = dialogA.locator('button[aria-label="Send"]').first();
+          await sendBtnA.waitFor({ state: "visible", timeout: 6_000 });
+          await sendBtnA.click();
+          draftASendClicked = true;
+
+          // Wait until UndoSendToast finishes (sendEmail + deleteDraftAction complete; NO manual sync!)
+          await waitForSendComplete();
+          await openSidebarView("Drafts");
+
+          draftAMessageStillInSqlite = messageExists(target.accountId, draftAInfo.messageId);
+          draftAThreadStillInSqlite = threadExists(target.accountId, draftAInfo.threadId);
+          draftAStillHasDraftLabel = threadHasDraftLabel(target.accountId, draftAInfo.threadId);
+          draftAStillVisibleInDraftsUi = await this.page!
+            .locator(`[data-thread-id=${JSON.stringify(draftAInfo.threadId)}]`)
+            .first()
+            .isVisible()
+            .catch(() => false);
+          sqliteDraftCountAfterSendA = queryDraftCount(target.accountId);
+          sidebarDraftsBadgeAfterSendA = await readDraftsBadge();
+
+          // --- PART 2: Open resumed reply Draft B -> click Send ---
+          await openDraftCard(draftBInfo.threadId);
+          const dialogB = this.page!.locator('[role="dialog"]').last();
+          const sendBtnB = dialogB.locator('button[aria-label="Send"]').first();
+          await sendBtnB.waitFor({ state: "visible", timeout: 6_000 });
+          await sendBtnB.click();
+          draftBSendClicked = true;
+
+          await waitForSendComplete();
+          await openSidebarView("Drafts");
+
+          draftBParentStillInSqlite = messageExists(target.accountId, parentBInfo.messageId);
+          draftBMessageStillInSqlite = messageExists(target.accountId, draftBInfo.messageId);
+          draftBStillHasDraftLabel = threadHasDraftLabel(target.accountId, draftBInfo.threadId);
+          draftBStillVisibleInDraftsUi = await this.page!
+            .locator(`[data-thread-id=${JSON.stringify(draftBInfo.threadId)}]`)
+            .first()
+            .isVisible()
+            .catch(() => false);
+          sqliteDraftCountAfterSendB = queryDraftCount(target.accountId);
+          sidebarDraftsBadgeAfterSendB = await readDraftsBadge();
+
+          // --- PART 3: Open resumed standalone Draft C -> Schedule Send ---
+          await openDraftCard(draftCInfo.threadId);
+          const dialogC = this.page!.locator('[role="dialog"]').last();
+          const schedBtnC = dialogC.locator('button[aria-label="Schedule send"]').first();
+          await schedBtnC.waitFor({ state: "visible", timeout: 6_000 });
+          await schedBtnC.click();
+
+          const tomorrowBtnC = this.page!.getByRole("button", { name: /Tomorrow morning/i }).first();
+          await tomorrowBtnC.waitFor({ state: "visible", timeout: 5_000 });
+          await tomorrowBtnC.click();
+          draftCScheduledClicked = true;
+          await new Promise((r) => setTimeout(r, 1_500));
+
+          // Dismiss ScheduledSendToast cleanly so it doesn't interfere with subsequent steps
+          const dismissSchedToast = this.page!.locator('[role="status"] button[aria-label="Dismiss"]').first();
+          if (await dismissSchedToast.isVisible().catch(() => false)) {
+            await dismissSchedToast.click().catch(() => undefined);
+            await new Promise((r) => setTimeout(r, 300));
+          }
+
+          await openSidebarView("Drafts");
+          draftCScheduledRowInserted = scheduledEmailExists(target.accountId, target.draftCSubject);
+          draftCMessageStillInSqlite = messageExists(target.accountId, draftCInfo.messageId);
+          draftCThreadStillInSqlite = threadExists(target.accountId, draftCInfo.threadId);
+          draftCStillHasDraftLabel = threadHasDraftLabel(target.accountId, draftCInfo.threadId);
+          draftCStillVisibleInDraftsUi = await this.page!
+            .locator(`[data-thread-id=${JSON.stringify(draftCInfo.threadId)}]`)
+            .first()
+            .isVisible()
+            .catch(() => false);
+          sqliteDraftCountAfterSchedC = queryDraftCount(target.accountId);
+          sidebarDraftsBadgeAfterSchedC = await readDraftsBadge();
+
+          // --- PART 4 (Gmail): Reply -> Schedule Send -> Toast Undo -> Inspect Editor & Send ---
+          if (target.providerKind === "gmail" && target.schedUndoSubject && target.schedUndoQuoteToken) {
+            const su: ScheduledUndoQuoteResult = {
+              tested: true,
+              accountId: target.accountId,
+              email: target.email,
+              parentSubject: target.schedUndoSubject,
+              quoteToken: target.schedUndoQuoteToken,
+              authoredBodyToken: params.schedUndoAuthoredToken,
+              composerOpened: false,
+              scheduledClicked: false,
+              undoClicked: false,
+              composerReopenedAfterUndo: false,
+              editorTextAfterUndo: "",
+              editorContainsQuoteAfterUndo: false,
+              sentAfterUndo: false,
+              serverSentFound: false,
+              serverSentQuoteOccurrencesHtml: 0,
+              serverSentQuoteOccurrencesText: 0,
+              error: null,
+            };
+            try {
+              const schedUndoRow = queryParentRow(target.accountId, target.schedUndoSubject);
+              if (!schedUndoRow) {
+                throw new Error(`Dedicated Part 4 Inbox thread "${target.schedUndoSubject}" not found in SQLite`);
+              }
+              await openSidebarView("Inbox");
+              const parentCard = this.page!
+                .locator(`[data-thread-id=${JSON.stringify(schedUndoRow.threadId)}]`)
+                .first();
+              await parentCard.waitFor({ state: "visible", timeout: 10_000 });
+              await parentCard.click({ button: "right" });
+              await new Promise((r) => setTimeout(r, 400));
+
+              const menu = this.page!.locator('[role="menu"]').first();
+              await menu.waitFor({ state: "visible", timeout: 5_000 });
+              const replyMenuItem = menu
+                .locator('[role="menuitem"]')
+                .filter({ has: this.page!.getByText("Reply", { exact: true }) })
+                .first();
+              await replyMenuItem.waitFor({ state: "visible", timeout: 5_000 });
+              await replyMenuItem.click();
+
+              const saveCloseBtn = this.page!.locator('[data-testid="composer-save-close"]').first();
+              await saveCloseBtn.waitFor({ state: "visible", timeout: 8_000 });
+              await new Promise((r) => setTimeout(r, 400));
+              su.composerOpened = true;
+
+              const dialogR = this.page!.locator('[role="dialog"]').last();
+              const editorR = dialogR.locator(".ProseMirror[contenteditable='true']").first();
+              await editorR.waitFor({ state: "visible", timeout: 5_000 });
+              await editorR.click();
+              await this.page!.keyboard.type(params.schedUndoAuthoredToken);
+              await new Promise((r) => setTimeout(r, 300));
+
+              const schedBtnR = dialogR.locator('button[aria-label="Schedule send"]').first();
+              await schedBtnR.waitFor({ state: "visible", timeout: 5_000 });
+              await schedBtnR.click();
+
+              const tomorrowBtnR = this.page!.getByRole("button", { name: /Tomorrow morning/i }).first();
+              await tomorrowBtnR.waitFor({ state: "visible", timeout: 5_000 });
+              await tomorrowBtnR.click();
+              su.scheduledClicked = true;
+
+              // Immediately click Undo on ScheduledSendToast
+              const undoBtn = this.page!.locator('[role="status"]').getByRole("button", { name: /^Undo$/i }).first();
+              await undoBtn.waitFor({ state: "visible", timeout: 5_000 });
+              await undoBtn.click();
+              su.undoClicked = true;
+
+              // Composer reopens
+              await saveCloseBtn.waitFor({ state: "visible", timeout: 8_000 });
+              await new Promise((r) => setTimeout(r, 500));
+              su.composerReopenedAfterUndo = true;
+
+              const reopenedDialog = this.page!.locator('[role="dialog"]').last();
+              const reopenedEditor = reopenedDialog.locator(".ProseMirror[contenteditable='true']").first();
+              await reopenedEditor.waitFor({ state: "visible", timeout: 5_000 });
+              su.editorTextAfterUndo = (await reopenedEditor.innerText().catch(() => "")).trim();
+              su.editorContainsQuoteAfterUndo = su.editorTextAfterUndo.includes(target.schedUndoQuoteToken);
+
+              // Now Send the recovered reply so we can also verify wire MIME quote duplication
+              const sendBtnR = reopenedDialog.locator('button[aria-label="Send"]').first();
+              await sendBtnR.waitFor({ state: "visible", timeout: 5_000 });
+              await sendBtnR.click();
+              su.sentAfterUndo = true;
+              await waitForSendComplete();
+            } catch (err) {
+              su.error = err instanceof Error ? err.message : String(err);
+              await cleanupOpenComposer();
+            }
+            schedUndoQuote = su;
+          }
+        } catch (err) {
+          caseError = err instanceof Error ? err.message : String(err);
+          await cleanupOpenComposer();
+        }
+
+        cases.push({
+          accountId: target.accountId,
+          providerKind: target.providerKind,
+          email: target.email,
+          draftASubject: target.draftASubject,
+          draftABodyToken: target.draftABodyToken,
+          draftBSubject: target.draftBSubject,
+          draftBBodyToken: target.draftBBodyToken,
+          parentSubject: target.parentSubject,
+          draftCSubject: target.draftCSubject,
+          draftCBodyToken: target.draftCBodyToken,
+          sqliteDraftAFound: Boolean(draftAInfo),
+          sqliteDraftAThreadId: draftAInfo?.threadId ?? null,
+          sqliteDraftAMessageId: draftAInfo?.messageId ?? null,
+          sqliteDraftBFound: Boolean(draftBInfo),
+          sqliteDraftBThreadId: draftBInfo?.threadId ?? null,
+          sqliteDraftBMessageId: draftBInfo?.messageId ?? null,
+          sqliteParentBMessageId: parentBInfo?.messageId ?? null,
+          sqliteDraftCFound: Boolean(draftCInfo),
+          sqliteDraftCThreadId: draftCInfo?.threadId ?? null,
+          sqliteDraftCMessageId: draftCInfo?.messageId ?? null,
+          sqliteDraftCountBefore,
+          sidebarDraftsBadgeBefore,
+          draftASendClicked,
+          draftAMessageStillInSqlite,
+          draftAThreadStillInSqlite,
+          draftAStillHasDraftLabel,
+          draftAStillVisibleInDraftsUi,
+          sqliteDraftCountAfterSendA,
+          sidebarDraftsBadgeAfterSendA,
+          draftBSendClicked,
+          draftBParentStillInSqlite,
+          draftBMessageStillInSqlite,
+          draftBStillHasDraftLabel,
+          draftBStillVisibleInDraftsUi,
+          sqliteDraftCountAfterSendB,
+          sidebarDraftsBadgeAfterSendB,
+          draftCScheduledClicked,
+          draftCScheduledRowInserted,
+          draftCMessageStillInSqlite,
+          draftCThreadStillInSqlite,
+          draftCStillHasDraftLabel,
+          draftCStillVisibleInDraftsUi,
+          sqliteDraftCountAfterSchedC,
+          sidebarDraftsBadgeAfterSchedC,
+          serverChecked: false,
+          serverDraftASent: false,
+          serverDraftAStillOnServerDrafts: false,
+          serverDraftBSent: false,
+          serverDraftBStillOnServerDrafts: false,
+          serverDraftCStillOnServerDrafts: false,
+          postSyncDraftBStillHasDraftLabel: false,
+          caseError,
+        });
+      }
+
+      return { ok: true, error: null, cases, schedUndoQuote };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        cases,
+        schedUndoQuote,
+      };
+    }
+  }
+
+  /**
+   * Wave 117 verifier: enforces strict local/UI/server cleanup after sending or scheduling
+   * resumed drafts across all 5 providers, plus Scheduled-Send Undo quote non-duplication.
+   */
+  checkUiResumedDraftCleanupAndSchedUndo(checks: ResumedDraftCleanupAndSchedUndoCheck[]): void {
+    for (const chk of checks) {
+      if (!chk.ok || chk.cases.length === 0) {
+        this.record(
+          "error",
+          "ui-wave117-resumed-draft-cleanup",
+          `Wave 117 UI resumed-draft cleanup test failed: ${chk.error ?? "no cases executed"}`,
+        );
+        continue;
+      }
+
+      for (const c of chk.cases) {
+        if (c.caseError) {
+          this.record(
+            "error",
+            "ui-wave117-resumed-draft-cleanup",
+            `[${c.accountId}/${c.providerKind}] Wave 117 UI flow error: ${c.caseError}`,
+          );
+          continue;
+        }
+
+        if (!c.sqliteDraftAFound || !c.sqliteDraftBFound || !c.sqliteDraftCFound) {
+          this.record(
+            "error",
+            "ui-wave117-setup-missing",
+            `[${c.accountId}/${c.providerKind}] Wave 117 seeded drafts not synced into SQLite (draftA=${c.sqliteDraftAFound}, draftB=${c.sqliteDraftBFound}, draftC=${c.sqliteDraftCFound})`,
+          );
+          continue;
+        }
+
+        // --- Part 1: Resumed standalone Draft A -> Send ---
+        if (c.draftASendClicked) {
+          if (c.serverChecked && !c.serverDraftASent) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/${c.providerKind}] Wave 117 sent resumed Draft A ("${c.draftASubject}") was not found on remote Sent/SMTP server!`,
+            );
+          }
+          if (c.serverChecked && c.serverDraftAStillOnServerDrafts) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 resumed Draft A ("${c.draftASubject}") was sent but STILL exists on remote server Drafts!${c.gmailDraftApiTrace ? ` (${c.gmailDraftApiTrace})` : ""}`,
+            );
+          }
+          if (
+            c.draftAMessageStillInSqlite ||
+            c.draftAStillHasDraftLabel ||
+            c.draftAStillVisibleInDraftsUi
+          ) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 ZOMBIE STANDALONE DRAFT AFTER SEND ("${c.draftASubject}"): after sending resumed Draft A, local copy was NOT cleaned up (msgInSqlite=${c.draftAMessageStillInSqlite}, threadInSqlite=${c.draftAThreadStillInSqlite}, hasDraftLabel=${c.draftAStillHasDraftLabel}, visibleInDraftsUi=${c.draftAStillVisibleInDraftsUi}, badge=${c.sidebarDraftsBadgeBefore}->${c.sidebarDraftsBadgeAfterSendA}, dbDraftCount=${c.sqliteDraftCountBefore}->${c.sqliteDraftCountAfterSendA})! Root cause: src/components/composer/Composer.tsx:644-647 calls deleteDraftAction() (remote only) without deleteStoredDraft() or draft-count-changed!`,
+            );
+          } else if (c.sidebarDraftsBadgeAfterSendA !== c.sqliteDraftCountAfterSendA) {
+            this.record(
+              "fatal",
+              "ui-desync",
+              `[${c.accountId}/${c.providerKind}] Wave 117 STALE DRAFTS BADGE AFTER SEND (Draft A): sidebar badge=${c.sidebarDraftsBadgeAfterSendA} != sqliteDraftCount=${c.sqliteDraftCountAfterSendA} (before=${c.sidebarDraftsBadgeBefore}/${c.sqliteDraftCountBefore})!`,
+            );
+          }
+        }
+
+        // --- Part 2: Resumed reply Draft B -> Send ---
+        if (c.draftBSendClicked) {
+          if (!c.draftBParentStillInSqlite) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/${c.providerKind}] Wave 117 sending resumed reply Draft B DESTROYED parent Inbox message (${c.sqliteParentBMessageId}) in SQLite!`,
+            );
+          }
+          if (c.serverChecked && !c.serverDraftBSent) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/${c.providerKind}] Wave 117 sent resumed reply Draft B ("${c.draftBSubject}") was not found on remote Sent/SMTP server!`,
+            );
+          }
+          if (c.serverChecked && c.serverDraftBStillOnServerDrafts) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 resumed reply Draft B ("${c.draftBSubject}") was sent but STILL exists on remote server Drafts!${c.gmailDraftApiTrace ? ` (${c.gmailDraftApiTrace})` : ""}`,
+            );
+          }
+          if (c.draftBMessageStillInSqlite || c.draftBStillHasDraftLabel || c.draftBStillVisibleInDraftsUi) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 ZOMBIE REPLY DRAFT AFTER SEND ("${c.draftBSubject}"): after sending resumed reply Draft B, local draft was NOT cleaned up (draftMsgInSqlite=${c.draftBMessageStillInSqlite}, hasDraftLabel=${c.draftBStillHasDraftLabel}, visibleInDraftsUi=${c.draftBStillVisibleInDraftsUi}, badge=${c.sidebarDraftsBadgeAfterSendA}->${c.sidebarDraftsBadgeAfterSendB}, dbDraftCount=${c.sqliteDraftCountAfterSendA}->${c.sqliteDraftCountAfterSendB})! Root cause: src/components/composer/Composer.tsx:644-647 never calls deleteStoredDraft()!`,
+            );
+          }
+          if (c.serverChecked && c.postSyncDraftBStillHasDraftLabel) {
+            const rootCause =
+              c.serverDraftBStillOnServerDrafts
+                ? `remote draft was never deleted on ${c.providerKind} server (serverDraftBStillOnServerDrafts=true)`
+                : c.providerKind === "imap" || c.providerKind === "proton"
+                  ? "imapSmtpProvider.ts:635-690 pushes stale existingLabels (including DRAFT) into remote CRDT sidecar"
+                  : "DRAFT label was not cleared from thread_labels after post-send sync";
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 GHOST DRAFT LABEL PERSISTED EVEN AFTER DELTA SYNC ("${c.draftBSubject}"): thread ${c.sqliteDraftBThreadId} STILL has DRAFT label in thread_labels after full post-send sync! Root cause: ${rootCause}!`,
+            );
+          }
+        }
+
+        // --- Part 3: Resumed standalone Draft C -> Schedule Send ---
+        if (c.draftCScheduledClicked) {
+          if (!c.draftCScheduledRowInserted) {
+            this.record(
+              "fatal",
+              "data-loss",
+              `[${c.accountId}/${c.providerKind}] Wave 117 scheduling resumed Draft C ("${c.draftCSubject}") did not insert a pending scheduled_emails row!`,
+            );
+          }
+          if (c.serverChecked && c.serverDraftCStillOnServerDrafts) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 resumed Draft C ("${c.draftCSubject}") was scheduled but STILL exists on remote server Drafts!`,
+            );
+          }
+          if (
+            c.draftCMessageStillInSqlite ||
+            c.draftCThreadStillInSqlite ||
+            c.draftCStillHasDraftLabel ||
+            c.draftCStillVisibleInDraftsUi
+          ) {
+            this.record(
+              "fatal",
+              "state-divergence",
+              `[${c.accountId}/${c.providerKind}] Wave 117 ZOMBIE DRAFT AFTER SCHEDULE SEND ("${c.draftCSubject}"): after scheduling resumed Draft C, local copy was NOT cleaned up (msgInSqlite=${c.draftCMessageStillInSqlite}, threadInSqlite=${c.draftCThreadStillInSqlite}, hasDraftLabel=${c.draftCStillHasDraftLabel}, visibleInDraftsUi=${c.draftCStillVisibleInDraftsUi}, badge=${c.sidebarDraftsBadgeAfterSendB}->${c.sidebarDraftsBadgeAfterSchedC}, dbDraftCount=${c.sqliteDraftCountAfterSendB}->${c.sqliteDraftCountAfterSchedC})! Root cause: src/components/composer/Composer.tsx:784-790 calls deleteDraftAction() without deleteStoredDraft() or draft-count-changed!`,
+            );
+          } else if (c.sidebarDraftsBadgeAfterSchedC !== c.sqliteDraftCountAfterSchedC) {
+            this.record(
+              "fatal",
+              "ui-desync",
+              `[${c.accountId}/${c.providerKind}] Wave 117 STALE DRAFTS BADGE AFTER SCHEDULE SEND (Draft C): sidebar badge=${c.sidebarDraftsBadgeAfterSchedC} != sqliteDraftCount=${c.sqliteDraftCountAfterSchedC}!`,
+            );
+          }
+        }
+      }
+
+      // --- Part 4: Scheduled Send -> Toast Undo Quote Duplication ---
+      const su = chk.schedUndoQuote;
+      if (su?.tested) {
+        if (su.error) {
+          this.record(
+            "error",
+            "ui-wave117-sched-undo-quote",
+            `[${su.accountId}] Wave 117 Scheduled-Send Undo UI flow error: ${su.error}`,
+          );
+        } else {
+          if (su.composerReopenedAfterUndo && su.editorContainsQuoteAfterUndo) {
+            this.record(
+              "fatal",
+              "ui-corruption",
+              `[${su.accountId}] Wave 117 SCHEDULED-SEND UNDO BAKED QUOTED EMAIL INTO COMPOSER EDITOR BODY ("${su.parentSubject}"): after Schedule Send -> Toast Undo, editable ProseMirror body unexpectedly contains quote token "${su.quoteToken}" (editorText=${JSON.stringify(su.editorTextAfterUndo.slice(0, 220))})! Root cause: Composer.tsx:709,809-810 sets savedDraft.bodyHtml = getFullHtml() (which already appends quotedHtml + signatureHtml) while ALSO passing quotedHtml: state.quotedHtml!`,
+            );
+          }
+          if (su.sentAfterUndo) {
+            if (!su.serverSentFound) {
+              this.record(
+                "fatal",
+                "data-loss",
+                `[${su.accountId}] Wave 117 reply sent after Scheduled-Send Undo ("${su.authoredBodyToken}") was not found on remote Gmail server!`,
+              );
+            } else if (su.serverSentQuoteOccurrencesHtml > 1 || su.serverSentQuoteOccurrencesText > 1) {
+              this.record(
+                "fatal",
+                "data-corruption",
+                `[${su.accountId}] Wave 117 SCHEDULED-SEND UNDO DUPLICATED QUOTED EMAIL IN SENT MIME ("${su.parentSubject}"): transmitted reply contains quote token "${su.quoteToken}" ${su.serverSentQuoteOccurrencesHtml}x in HTML part and ${su.serverSentQuoteOccurrencesText}x in text part (expected exactly 1x)! Root cause: Composer.tsx:709,809-810 duplicates quotedHtml across savedDraft.bodyHtml and savedDraft.quotedHtml!`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 118: Client-Side Filter Action Fidelity across all 5 providers
+   * (Gmail, IMAP, Proton, MS Graph, EWS).
+   *
+   * Tests three distinct defects rooted in `src/services/filters/filterEngine.ts`
+   * (`computeFilterActions`, `applyFiltersToMessages`, `applyFilterActionsToThreads`)
+   * flattening high-level actions into raw `addThreadLabel` / `removeThreadLabel` calls:
+   *
+   * 1. Exchange (`msgraph` & `ews`): Incoming `{ applyLabel: customFolderId }` filter
+   *    (without `archive: true`) moves the message out of Inbox into the custom folder
+   *    on Exchange (`msgraphProvider.ts:297` / `ewsProvider.ts:304`, updating `messages.imap_folder`),
+   *    while `applyLocalDbUpdate("addLabel")` (`emailActions.ts:349-364`) leaves `'INBOX'`
+   *    (and `'FOCUSED'`) in SQLite `thread_labels` — rendering a Ghost Inbox thread whose
+   *    subsequent Archive click silently NO-OPs remotely (`msgraphProvider.ts:214-217` /
+   *    `ewsProvider.ts:214-217`).
+   * 2. IMAP & Proton: `{ archive: true }` (both incoming unread and live UI retroactive read)
+   *    calls `removeThreadLabel("INBOX")` -> `imapSmtpProvider.removeLabel("INBOX")`
+   *    (`imapSmtpProvider.ts:549-559`), stripping `'INBOX'` WITHOUT adding `'archive'`
+   *    (unlike `imapSmtpProvider.archive()` at lines 369-386) — orphaning the thread from
+   *    `'archive'` and pushing empty `personalLabels: []` on read emails (silently skipped
+   *    by `metadataSidecarSync.ts:534` and `metadataCrdt.ts:300-306`).
+   * 3. All 5 providers: Live UI retroactive `{ trash: true }` (`AiFilterSuggestModal` ->
+   *    "Also apply to matching existing emails" -> `applyFilterActionsToThreads`) calls
+   *    `addThreadLabel("TRASH")` instead of `trashThread()`, failing to clear `SNOOZED` /
+   *    `is_snoozed` / `snooze_until` on snoozed threads across ALL 5 providers AND failing
+   *    to remove the source custom folder label from SQLite `thread_labels` on Exchange.
+   */
+  async uiWave118ClientFilterActionFidelityTest(params: {
+    targets: Array<{
+      accountId: string;
+      providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+      email: string;
+      customFolderName: string;
+      customFolderServerId: string;
+      applyOnlySubject: string;
+      archiveIncomingSubject: string;
+      archiveExistingToken: string;
+      archiveExistingReadSubject: string;
+      retroTrashToken: string;
+      snoozedTrashSubject: string;
+      folderTrashSubject: string;
+    }>;
+  }): Promise<ClientFilterActionFidelityCheck> {
+    const cases: ClientFilterActionFidelityCaseResult[] = [];
+    if (!this.page) {
+      return { ok: false, error: "Oracle browser page not connected", cases };
+    }
+    if (!this.dbPath) {
+      return { ok: false, error: "Oracle dbPath not set", cases };
+    }
+
+    const resolveLabelId = (accountId: string, name: string, serverId: string): string | null => {
+      if (!name && !serverId) return null;
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          if (name) {
+            const byName = db
+              .prepare("SELECT id FROM labels WHERE account_id = ? AND lower(name) = lower(?) LIMIT 1")
+              .get(accountId, name) as { id: string } | undefined;
+            if (byName?.id) return byName.id;
+          }
+          if (serverId) {
+            const byServer = db
+              .prepare("SELECT id FROM labels WHERE account_id = ? AND (id = ? OR imap_folder_path = ?) LIMIT 1")
+              .get(accountId, serverId, serverId) as { id: string } | undefined;
+            if (byServer?.id) return byServer.id;
+          }
+          return null;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const inspectThreadBySubject = (
+      accountId: string,
+      subject: string,
+    ): {
+      threadId: string | null;
+      labels: string[];
+      imapFolder: string | null;
+      isSnoozed: number | null;
+      snoozeUntil: number | null;
+    } => {
+      if (!subject) {
+        return { threadId: null, labels: [], imapFolder: null, isSnoozed: null, snoozeUntil: null };
+      }
+      try {
+        const db = new DatabaseSync(this.dbPath!, { readOnly: true });
+        try {
+          const msg = db
+            .prepare(
+              `SELECT m.thread_id, m.imap_folder
+               FROM messages m
+               WHERE m.account_id = ? AND m.subject = ?
+               ORDER BY m.date DESC
+               LIMIT 1`,
+            )
+            .get(accountId, subject) as { thread_id: string; imap_folder: string | null } | undefined;
+          if (!msg) {
+            return { threadId: null, labels: [], imapFolder: null, isSnoozed: null, snoozeUntil: null };
+          }
+          const thread = db
+            .prepare("SELECT is_snoozed, snooze_until FROM threads WHERE account_id = ? AND id = ? LIMIT 1")
+            .get(accountId, msg.thread_id) as { is_snoozed: number | null; snooze_until: number | null } | undefined;
+          const labels = (
+            db
+              .prepare("SELECT label_id FROM thread_labels WHERE account_id = ? AND thread_id = ? ORDER BY label_id")
+              .all(accountId, msg.thread_id) as Array<{ label_id: string }>
+          ).map((r) => r.label_id);
+          return {
+            threadId: msg.thread_id,
+            labels,
+            imapFolder: msg.imap_folder ?? null,
+            isSnoozed: thread?.is_snoozed ?? null,
+            snoozeUntil: thread?.snooze_until ?? null,
+          };
+        } finally {
+          db.close();
+        }
+      } catch {
+        return { threadId: null, labels: [], imapFolder: null, isSnoozed: null, snoozeUntil: null };
+      }
+    };
+
+    const clickSidebarNav = async (labelText: string): Promise<boolean> => {
+      const btn = this.page!.locator("aside button").filter({ hasText: labelText }).first();
+      try {
+        await btn.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => {});
+        await btn.waitFor({ state: "visible", timeout: 6_000 });
+        await btn.click();
+        await this.page!.waitForTimeout(900);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const isSubjectVisibleInList = async (subject: string, timeoutMs = 2_500): Promise<boolean> => {
+      const row = this.page!
+        .locator('[role="option"], [data-thread-id], button')
+        .filter({ hasText: subject })
+        .first();
+      try {
+        await row.waitFor({ state: "visible", timeout: timeoutMs });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const runRetroactiveManualFilterViaUi = async (opts: {
+      filterName: string;
+      rawQuery: string;
+      actionCheckboxRegex: RegExp;
+    }): Promise<boolean> => {
+      // Open Settings -> Mail Rules
+      const mailRulesTab = this.page!.locator("button", { hasText: /^Mail Rules$/ }).first();
+      if (!(await mailRulesTab.isVisible().catch(() => false))) {
+        const settingsBtn = this.page!.locator("aside button", { hasText: /Mailbox settings|Settings/i }).first();
+        if (await settingsBtn.isVisible().catch(() => false)) {
+          await settingsBtn.click();
+          await this.page!.waitForTimeout(600);
+        }
+      }
+      if (await mailRulesTab.isVisible().catch(() => false)) {
+        await mailRulesTab.click();
+        await this.page!.waitForTimeout(700);
+      } else {
+        await this.page!.evaluate(() => {
+          window.location.hash = "#/settings/mail-rules";
+        });
+        await this.page!.waitForTimeout(800);
+      }
+
+      const addFilterBtn = this.page!.locator("button", { hasText: /\+\s*Add filter|Create filter manually/i }).first();
+      await addFilterBtn.waitFor({ state: "visible", timeout: 8_000 });
+      await addFilterBtn.click();
+      await this.page!.waitForTimeout(500);
+
+      const dialog = this.page!.locator('[role="dialog"]').last();
+      await dialog.waitFor({ state: "visible", timeout: 6_000 });
+
+      await dialog.locator("#filter-field-2").fill(opts.filterName);
+
+      const rawTabBtn = dialog.locator("button", { hasText: /^Raw$/ }).first();
+      await rawTabBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await rawTabBtn.click();
+      await this.page!.waitForTimeout(250);
+
+      const rawInput = dialog.locator('input[aria-label="Raw search query"]').first();
+      await rawInput.fill(opts.rawQuery);
+
+      const actionLabel = dialog.locator("label", { hasText: opts.actionCheckboxRegex }).first();
+      await actionLabel.waitFor({ state: "visible", timeout: 5_000 });
+      await actionLabel.click();
+      await this.page!.waitForTimeout(200);
+
+      const previewBtn = dialog.locator("button", { hasText: /Preview & Continue/i }).first();
+      await previewBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await previewBtn.click();
+
+      const deadline = Date.now() + 15_000;
+      let previewReady = false;
+      while (Date.now() < deadline) {
+        const text = (await dialog.innerText().catch(() => "")) ?? "";
+        if (
+          (text.includes("Add Filter (Highest Priority)") || text.includes("Also apply to matching existing emails")) &&
+          !text.includes("Calculating matching emails")
+        ) {
+          previewReady = true;
+          break;
+        }
+        await this.page!.waitForTimeout(250);
+      }
+      if (!previewReady) {
+        throw new Error(`Filter preview did not reach ready state for "${opts.filterName}"`);
+      }
+
+      const applyExistingLabel = dialog.locator("label", { hasText: /Also apply to matching existing emails/i }).first();
+      await applyExistingLabel.waitFor({ state: "visible", timeout: 5_000 });
+      await applyExistingLabel.click();
+      await this.page!.waitForTimeout(250);
+
+      const confirmBtn = dialog.locator("button", { hasText: /Add Filter \(Highest Priority\)|Create & apply/i }).first();
+      await confirmBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await confirmBtn.click();
+
+      const closeDeadline = Date.now() + 20_000;
+      while (Date.now() < closeDeadline) {
+        if (!(await dialog.isVisible().catch(() => false))) break;
+        await this.page!.waitForTimeout(300);
+      }
+      await this.page!.waitForTimeout(1_800);
+      return true;
+    };
+
+    try {
+      for (const target of params.targets) {
+        const c: ClientFilterActionFidelityCaseResult = {
+          accountId: target.accountId,
+          providerKind: target.providerKind,
+          email: target.email,
+          part1Tested: target.providerKind === "msgraph" || target.providerKind === "ews",
+          customFolderName: target.customFolderName,
+          customFolderServerId: target.customFolderServerId,
+          customFolderLabelId: null,
+          applyOnlySubject: target.applyOnlySubject,
+          applyOnlyThreadId: null,
+          applyOnlyImapFolderBeforeArchive: null,
+          applyOnlyLabelsBeforeArchive: [],
+          applyOnlyVisibleInInboxUi: false,
+          applyOnlyArchiveClicked: false,
+          applyOnlyLabelsAfterArchive: [],
+          applyOnlyImapFolderAfterArchive: null,
+          serverApplyOnlyFolderId: null,
+          serverApplyOnlyFolderName: null,
+          serverArchiveFolderId: null,
+          part2Tested: target.providerKind === "imap" || target.providerKind === "proton",
+          archiveIncomingSubject: target.archiveIncomingSubject,
+          archiveIncomingThreadId: null,
+          archiveIncomingLabels: [],
+          archiveExistingReadSubject: target.archiveExistingReadSubject,
+          archiveExistingReadThreadId: null,
+          archiveExistingRetroApplied: false,
+          archiveExistingReadLabels: [],
+          serverIncomingSidecarPersonalLabels: null,
+          serverExistingReadSidecarPersonalLabels: null,
+          part3Tested: true,
+          snoozedTrashSubject: target.snoozedTrashSubject,
+          snoozedTrashThreadId: null,
+          snoozedInitially: false,
+          retroTrashApplied: false,
+          snoozedTrashLabelsAfter: [],
+          snoozedTrashIsSnoozedAfter: null,
+          snoozedTrashSnoozeUntilAfter: null,
+          snoozedTrashStillVisibleInSnoozedUi: false,
+          serverSnoozedTrashSidecarPersonalLabels: null,
+          folderTrashTested: target.providerKind === "msgraph" || target.providerKind === "ews",
+          folderTrashSubject: target.folderTrashSubject,
+          folderTrashThreadId: null,
+          folderTrashLabelsAfter: [],
+          folderTrashImapFolderAfter: null,
+          serverFolderTrashFolderId: null,
+          serverFolderTrashFolderName: null,
+          serverDeletedItemsFolderId: null,
+          caseError: null,
+        };
+
+        try {
+          await this.page.keyboard.press("Escape").catch(() => {});
+          await this.page.waitForTimeout(200);
+
+          const switched = await this.uiSwitchAccount(target.email, true);
+          if (!switched) {
+            c.caseError = `Failed to switch UI account to ${target.email}`;
+            cases.push(c);
+            continue;
+          }
+          await this.page.waitForTimeout(700);
+
+          // --- PART 1 (MSGraph & EWS): Incoming { applyLabel: customFolderId } without archive ---
+          if (c.part1Tested) {
+            c.customFolderLabelId = resolveLabelId(
+              target.accountId,
+              target.customFolderName,
+              target.customFolderServerId,
+            );
+            // Wait up to 25s for incoming message + incoming filter execution to finish settling
+            const p1Deadline = Date.now() + 25_000;
+            let st1 = inspectThreadBySubject(target.accountId, target.applyOnlySubject);
+            while (
+              Date.now() < p1Deadline &&
+              (!c.customFolderLabelId ||
+                !st1.threadId ||
+                (!st1.labels.includes(c.customFolderLabelId) && st1.imapFolder !== target.customFolderServerId))
+            ) {
+              await this.page.waitForTimeout(500);
+              if (!c.customFolderLabelId) {
+                c.customFolderLabelId = resolveLabelId(
+                  target.accountId,
+                  target.customFolderName,
+                  target.customFolderServerId,
+                );
+              }
+              st1 = inspectThreadBySubject(target.accountId, target.applyOnlySubject);
+            }
+            c.applyOnlyThreadId = st1.threadId;
+            c.applyOnlyLabelsBeforeArchive = st1.labels;
+            c.applyOnlyImapFolderBeforeArchive = st1.imapFolder;
+
+            // Check live UI Inbox (switching to All/Other tab if split inbox is active) for the ghost thread
+            await clickSidebarNav("Inbox");
+            c.applyOnlyVisibleInInboxUi = await isSubjectVisibleInList(target.applyOnlySubject, 3_000);
+            if (!c.applyOnlyVisibleInInboxUi) {
+              const otherTab = this.page.locator("button", { hasText: /^Other$/ }).first();
+              if (await otherTab.isVisible().catch(() => false)) {
+                await otherTab.click();
+                await this.page.waitForTimeout(600);
+                c.applyOnlyVisibleInInboxUi = await isSubjectVisibleInList(target.applyOnlySubject, 2_500);
+              }
+            }
+
+            if (c.applyOnlyVisibleInInboxUi) {
+              const ghostRow = this.page
+                .locator('[role="option"], [data-thread-id], button')
+                .filter({ hasText: target.applyOnlySubject })
+                .first();
+              await ghostRow.click();
+              await this.page.waitForTimeout(600);
+              const archiveBtn = this.page.locator('button[title="Archive (e)"]').first();
+              if (await archiveBtn.isVisible().catch(() => false)) {
+                await archiveBtn.click();
+                c.applyOnlyArchiveClicked = true;
+                await this.page.waitForTimeout(2_500);
+                const stAfter = inspectThreadBySubject(target.accountId, target.applyOnlySubject);
+                c.applyOnlyLabelsAfterArchive = stAfter.labels;
+                c.applyOnlyImapFolderAfterArchive = stAfter.imapFolder;
+              }
+            }
+          }
+
+          // --- PART 2 (IMAP & Proton): { archive: true } incoming unread & live UI retroactive read ---
+          if (c.part2Tested) {
+            const p2Deadline = Date.now() + 20_000;
+            let stInc = inspectThreadBySubject(target.accountId, target.archiveIncomingSubject);
+            while (Date.now() < p2Deadline && (!stInc.threadId || stInc.labels.includes("INBOX"))) {
+              await this.page.waitForTimeout(400);
+              stInc = inspectThreadBySubject(target.accountId, target.archiveIncomingSubject);
+            }
+            c.archiveIncomingThreadId = stInc.threadId;
+            c.archiveIncomingLabels = stInc.labels;
+
+            // Live UI retroactive filter { archive: true } on existing read (\Seen) email
+            c.archiveExistingRetroApplied = await runRetroactiveManualFilterViaUi({
+              filterName: `Wave118 Retro Archive ${target.providerKind}`,
+              rawQuery: `subject:${target.archiveExistingToken}`,
+              actionCheckboxRegex: /Archive from Inbox/i,
+            });
+            const stRead = inspectThreadBySubject(target.accountId, target.archiveExistingReadSubject);
+            c.archiveExistingReadThreadId = stRead.threadId;
+            c.archiveExistingReadLabels = stRead.labels;
+          }
+
+          // --- PART 3 (All 5 Providers): Snooze Inbox thread, then run live UI retroactive { trash: true } ---
+          const p3Deadline = Date.now() + 20_000;
+          while (Date.now() < p3Deadline && !inspectThreadBySubject(target.accountId, target.snoozedTrashSubject).threadId) {
+            await this.page.waitForTimeout(500);
+          }
+          await this.uiSwitchAccount(target.email, true);
+          await this.page.waitForTimeout(600);
+          await clickSidebarNav("Inbox");
+
+          let snoozeRow = this.page
+            .locator('[role="option"], [data-thread-id], button')
+            .filter({ hasText: target.snoozedTrashSubject })
+            .first();
+          if (!(await snoozeRow.isVisible().catch(() => false))) {
+            // Handle Focused/Other split inbox (e.g. EWS default Other classification)
+            const otherTab = this.page.locator("button", { hasText: /^Other$/ }).first();
+            if (await otherTab.isVisible().catch(() => false)) {
+              await otherTab.click();
+              await this.page.waitForTimeout(700);
+            }
+          }
+          if (!(await snoozeRow.isVisible().catch(() => false))) {
+            await clickSidebarNav("All Mail");
+            snoozeRow = this.page
+              .locator('[role="option"], [data-thread-id], button')
+              .filter({ hasText: target.snoozedTrashSubject })
+              .first();
+          }
+          await snoozeRow.waitFor({ state: "visible", timeout: 12_000 });
+          await snoozeRow.click();
+          await this.page.waitForTimeout(600);
+
+          const snoozeBtn = this.page.locator('button[title="Snooze (h)"]').first();
+          await snoozeBtn.waitFor({ state: "visible", timeout: 6_000 });
+          await snoozeBtn.click();
+
+          const snoozeDialog = this.page.locator('[role="dialog"]').first();
+          await snoozeDialog.waitFor({ state: "visible", timeout: 5_000 });
+          const tomorrowBtn = snoozeDialog.locator('button:has-text("Tomorrow morning")').first();
+          await tomorrowBtn.waitFor({ state: "visible", timeout: 5_000 });
+          await tomorrowBtn.click();
+          await this.page.waitForTimeout(1_800);
+
+          const stPreTrash = inspectThreadBySubject(target.accountId, target.snoozedTrashSubject);
+          c.snoozedTrashThreadId = stPreTrash.threadId;
+          c.snoozedInitially = stPreTrash.isSnoozed === 1 && stPreTrash.labels.includes("SNOOZED");
+
+          // Run live UI retroactive filter { trash: true } matching retroTrashToken
+          // (matches snoozedTrashSubject on all 5 providers AND folderTrashSubject on MSGraph/EWS)
+          c.retroTrashApplied = await runRetroactiveManualFilterViaUi({
+            filterName: `Wave118 Retro Trash ${target.providerKind}`,
+            rawQuery: `subject:${target.retroTrashToken}`,
+            actionCheckboxRegex: /Move to Trash/i,
+          });
+
+          const stPostTrash = inspectThreadBySubject(target.accountId, target.snoozedTrashSubject);
+          c.snoozedTrashLabelsAfter = stPostTrash.labels;
+          c.snoozedTrashIsSnoozedAfter = stPostTrash.isSnoozed;
+          c.snoozedTrashSnoozeUntilAfter = stPostTrash.snoozeUntil;
+
+          if (c.folderTrashTested) {
+            if (!c.customFolderLabelId) {
+              c.customFolderLabelId = resolveLabelId(
+                target.accountId,
+                target.customFolderName,
+                target.customFolderServerId,
+              );
+            }
+            const stFolderTrash = inspectThreadBySubject(target.accountId, target.folderTrashSubject);
+            c.folderTrashThreadId = stFolderTrash.threadId;
+            c.folderTrashLabelsAfter = stFolderTrash.labels;
+            c.folderTrashImapFolderAfter = stFolderTrash.imapFolder;
+          }
+
+          // Navigate to live UI Snoozed view to verify whether the trashed thread is STILL visibly listed there
+          await this.uiSwitchAccount(target.email, false);
+          await this.page.waitForTimeout(500);
+          await clickSidebarNav("Snoozed");
+          c.snoozedTrashStillVisibleInSnoozedUi = await isSubjectVisibleInList(target.snoozedTrashSubject, 2_500);
+        } catch (err) {
+          c.caseError = err instanceof Error ? err.message : String(err);
+        }
+
+        cases.push(c);
+      }
+
+      return { ok: true, error: null, cases };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), cases };
+    }
+  }
+
+  /**
+   * Wave 118: Assert Client-Side Filter Action Fidelity across all 5 providers.
+   */
+  checkUiClientFilterActionFidelity(checks: ClientFilterActionFidelityCheck[]): void {
+    for (const chk of checks) {
+      if (!chk.ok) {
+        this.record(
+          "error",
+          "convergence",
+          `Wave 118 UI filter action fidelity test runner error: ${chk.error ?? "unknown error"}`,
+        );
+      }
+      for (const c of chk.cases) {
+        if (c.caseError) {
+          this.record(
+            "error",
+            "convergence",
+            `[${c.accountId}/${c.providerKind}] Wave 118 case error: ${c.caseError}`,
+          );
+          continue;
+        }
+
+        // --- Part 1 Assertions (MSGraph & EWS): Incoming { applyLabel: customFolderId } without archive ---
+        if (c.part1Tested) {
+          if (!c.applyOnlyThreadId) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 118 Part 1 setup failed: "${c.applyOnlySubject}" did not sync into SQLite`,
+            );
+          } else {
+            const movedToCustomOnServer =
+              Boolean(c.customFolderServerId) &&
+              (c.applyOnlyImapFolderBeforeArchive === c.customFolderServerId ||
+                c.serverApplyOnlyFolderId === c.customFolderServerId);
+            if (
+              movedToCustomOnServer &&
+              (c.applyOnlyLabelsBeforeArchive.includes("INBOX") ||
+                c.applyOnlyLabelsBeforeArchive.includes("FOCUSED") ||
+                c.applyOnlyVisibleInInboxUi)
+            ) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 EXCHANGE APPLY-LABEL FILTER GHOST INBOX THREAD: incoming filter { applyLabel: "${c.customFolderLabelId}" } (without archive) physically moved "${c.applyOnlySubject}" out of Inbox into "${c.customFolderName}" on Exchange (imap_folder=${c.applyOnlyImapFolderBeforeArchive}, serverFolder=${c.serverApplyOnlyFolderName}/${c.serverApplyOnlyFolderId}), yet local SQLite thread_labels STILL contains INBOX/FOCUSED (${JSON.stringify(c.applyOnlyLabelsBeforeArchive)}) and live Inbox UI still renders it (visibleInInboxUi=${c.applyOnlyVisibleInInboxUi})! Root cause: filterEngine.ts:74-76,159-161 calls addThreadLabel() -> emailActions.ts:349-364 leaves INBOX/FOCUSED in thread_labels while msgraphProvider.ts:297 / ewsProvider.ts:304 physically moves the item out of Inbox.`,
+              );
+            }
+            if (c.applyOnlyArchiveClicked && c.serverArchiveFolderId && c.serverApplyOnlyFolderId !== c.serverArchiveFolderId) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 EXCHANGE GHOST INBOX ARCHIVE SILENT REMOTE NO-OP: clicking Archive (e) on the ghost Inbox thread "${c.applyOnlySubject}" left it stranded on the remote Exchange server in "${c.serverApplyOnlyFolderName}" (${c.serverApplyOnlyFolderId}) instead of Archive (${c.serverArchiveFolderId}) (postArchiveLabels=${JSON.stringify(c.applyOnlyLabelsAfterArchive)}, postArchiveImapFolder=${c.applyOnlyImapFolderAfterArchive})! Root cause: msgraphProvider.ts:214-217 / ewsProvider.ts:214-217 archive() filters messageIds by ["INBOX", "TRASH", "SPAM"], returning [] because imap_folder was already rewritten to ${c.customFolderServerId}.`,
+              );
+            }
+          }
+        }
+
+        // --- Part 2 Assertions (IMAP & Proton): { archive: true } omits 'archive' label & pushes empty personalLabels ---
+        if (c.part2Tested) {
+          if (!c.archiveIncomingThreadId) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 118 Part 2 setup failed: "${c.archiveIncomingSubject}" did not sync into SQLite`,
+            );
+          } else {
+            if (c.archiveIncomingLabels.includes("INBOX") || !c.archiveIncomingLabels.includes("archive")) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 IMAP/PROTON INCOMING ARCHIVE FILTER ORPHANED FROM 'archive' LABEL: incoming filter { archive: true } stripped INBOX from "${c.archiveIncomingSubject}" WITHOUT adding 'archive' (sqliteLabels=${JSON.stringify(c.archiveIncomingLabels)}, serverSidecarPersonalLabels=${JSON.stringify(c.serverIncomingSidecarPersonalLabels)})! Root cause: filterEngine.ts:78-80,162-164 calls removeThreadLabel("INBOX") -> imapSmtpProvider.ts:549-559 removeLabel("INBOX"), which never adds 'archive' (unlike imapSmtpProvider.archive() at lines 369-386).`,
+              );
+            } else if (
+              c.serverIncomingSidecarPersonalLabels !== null &&
+              !c.serverIncomingSidecarPersonalLabels.includes("archive")
+            ) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 IMAP/PROTON INCOMING ARCHIVE FILTER MISSING 'archive' IN CRDT SIDECAR: remote .metadata personalLabels=${JSON.stringify(c.serverIncomingSidecarPersonalLabels)} for "${c.archiveIncomingSubject}" lacks 'archive'!`,
+              );
+            }
+          }
+
+          if (!c.archiveExistingReadThreadId || !c.archiveExistingRetroApplied) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 118 Part 2B setup failed: retroactive archive filter did not run on "${c.archiveExistingReadSubject}" (threadId=${c.archiveExistingReadThreadId}, applied=${c.archiveExistingRetroApplied})`,
+            );
+          } else {
+            if (c.archiveExistingReadLabels.includes("INBOX") || !c.archiveExistingReadLabels.includes("archive")) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 IMAP/PROTON RETROACTIVE ARCHIVE FILTER PRODUCED EMPTY/ORPHANED LABELS: live UI retroactive filter { archive: true } on read (\\Seen) email "${c.archiveExistingReadSubject}" stripped INBOX WITHOUT adding 'archive' (sqliteLabels=${JSON.stringify(c.archiveExistingReadLabels)}, serverSidecarPersonalLabels=${JSON.stringify(c.serverExistingReadSidecarPersonalLabels)}) — leaving thread_labels empty and pushing empty personalLabels: [] which metadataSidecarSync.ts:534 & metadataCrdt.ts:300-306 silently skip on CRDT sync! Root cause: filterEngine.ts:78-80,585-587 calls removeThreadLabel("INBOX") instead of archiveThread().`,
+              );
+            } else if (
+              c.serverExistingReadSidecarPersonalLabels !== null &&
+              !c.serverExistingReadSidecarPersonalLabels.includes("archive")
+            ) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 IMAP/PROTON RETROACTIVE ARCHIVE FILTER MISSING 'archive' IN CRDT SIDECAR: remote .metadata personalLabels=${JSON.stringify(c.serverExistingReadSidecarPersonalLabels)} for "${c.archiveExistingReadSubject}" lacks 'archive'!`,
+              );
+            }
+          }
+        }
+
+        // --- Part 3 Assertions (All 5 Providers): Live UI retroactive { trash: true } on Snoozed thread ---
+        if (c.part3Tested) {
+          if (!c.snoozedInitially || !c.retroTrashApplied) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 118 Part 3 setup failed for "${c.snoozedTrashSubject}" (snoozedInitially=${c.snoozedInitially}, retroTrashApplied=${c.retroTrashApplied})`,
+            );
+          } else {
+            if (!c.snoozedTrashLabelsAfter.includes("TRASH")) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 RETROACTIVE TRASH FILTER DID NOT ADD TRASH TO SNOOZED THREAD "${c.snoozedTrashSubject}" (labelsAfter=${JSON.stringify(c.snoozedTrashLabelsAfter)})!`,
+              );
+            }
+            if (
+              c.snoozedTrashIsSnoozedAfter === 1 ||
+              c.snoozedTrashSnoozeUntilAfter !== null ||
+              c.snoozedTrashLabelsAfter.includes("SNOOZED") ||
+              c.snoozedTrashStillVisibleInSnoozedUi
+            ) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 RETROACTIVE TRASH FILTER LEFT SNOOZED STATE INTACT (TRASH+SNOOZED MUTUAL EXCLUSION VIOLATION): live UI retroactive filter { trash: true } trashed snoozed email "${c.snoozedTrashSubject}" yet left is_snoozed=${c.snoozedTrashIsSnoozedAfter}, snooze_until=${c.snoozedTrashSnoozeUntilAfter}, sqliteLabels=${JSON.stringify(c.snoozedTrashLabelsAfter)}, visibleInSnoozedUi=${c.snoozedTrashStillVisibleInSnoozedUi}${c.serverSnoozedTrashSidecarPersonalLabels !== null ? `, serverSidecarPersonalLabels=${JSON.stringify(c.serverSnoozedTrashSidecarPersonalLabels)}` : ""}! Root cause: filterEngine.ts:82-85,582-587 calls addThreadLabel("TRASH") instead of trashThread() -> emailActions.ts:349-364 never clears SNOOZED / is_snoozed / snooze_until (and imapSmtpProvider.ts:537-547 pushes SNOOZED+TRASH to CRDT sidecar).`,
+              );
+            }
+          }
+        }
+
+        // --- Part 3B Assertions (MSGraph & EWS): Live UI retroactive { trash: true } on custom-folder thread ---
+        if (c.folderTrashTested) {
+          if (!c.folderTrashThreadId) {
+            this.record(
+              "error",
+              "convergence",
+              `[${c.accountId}/${c.providerKind}] Wave 118 Part 3B setup failed: "${c.folderTrashSubject}" did not sync into SQLite`,
+            );
+          } else {
+            if (!c.folderTrashLabelsAfter.includes("TRASH")) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 EXCHANGE RETROACTIVE TRASH FILTER FAILED TO TRASH CUSTOM-FOLDER THREAD "${c.folderTrashSubject}" (labelsAfter=${JSON.stringify(c.folderTrashLabelsAfter)}, serverFolder=${c.serverFolderTrashFolderName}/${c.serverFolderTrashFolderId})!`,
+              );
+            }
+            if (c.customFolderLabelId && c.folderTrashLabelsAfter.includes(c.customFolderLabelId)) {
+              this.record(
+                "fatal",
+                "state-divergence",
+                `[${c.accountId}/${c.providerKind}] Wave 118 EXCHANGE RETROACTIVE TRASH FILTER LEFT GHOST SOURCE CUSTOM FOLDER LABEL: live UI retroactive filter { trash: true } moved "${c.folderTrashSubject}" out of "${c.customFolderName}" into Deleted Items on Exchange (serverFolder=${c.serverFolderTrashFolderName}/${c.serverFolderTrashFolderId}, imapFolder=${c.folderTrashImapFolderAfter}), yet local SQLite thread_labels STILL retains source customFolderLabelId "${c.customFolderLabelId}" alongside TRASH (${JSON.stringify(c.folderTrashLabelsAfter)})! Root cause: filterEngine.ts:82-85,582-587 calls addThreadLabel("TRASH") instead of trashThread(), and emailActions.ts:349-364 never strips source folder labels.`,
+              );
+            }
+          }
+        }
+      }
     }
   }
 

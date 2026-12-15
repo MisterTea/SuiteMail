@@ -71,6 +71,20 @@ export async function deleteOperation(id: string): Promise<void> {
   await db.execute(`DELETE FROM pending_operations WHERE id = $1`, [id]);
 }
 
+export async function cancelPendingOperation(id: string): Promise<boolean> {
+  const db = await getDb();
+  const result = await db.execute(
+    `DELETE FROM pending_operations WHERE id = $1 AND status = 'pending'`,
+    [id],
+  ) as { rowsAffected?: number; changes?: number } | undefined;
+  const changed = typeof result?.rowsAffected === "number"
+    ? result.rowsAffected
+    : typeof result?.changes === "number"
+      ? result.changes
+      : 0;
+  return changed > 0;
+}
+
 const BACKOFF_SCHEDULE = [60, 300, 900, 3600];
 
 export async function incrementRetry(id: string): Promise<void> {
@@ -148,10 +162,14 @@ export async function compactQueue(accountId?: string): Promise<number> {
   const db = await getDb();
 
   // Get all pending ops grouped by resource
-  const filter = accountId ? `AND account_id = '${accountId}'` : "";
-  const ops = await db.select<PendingOperation[]>(
-    `SELECT * FROM pending_operations WHERE status = 'pending' ${filter} ORDER BY created_at ASC`,
-  );
+  const ops = accountId
+    ? await db.select<PendingOperation[]>(
+        `SELECT * FROM pending_operations WHERE status = 'pending' AND account_id = $1 ORDER BY created_at ASC`,
+        [accountId],
+      )
+    : await db.select<PendingOperation[]>(
+        `SELECT * FROM pending_operations WHERE status = 'pending' ORDER BY created_at ASC`,
+      );
 
   // Group by resource_id
   const byResource = new Map<string, PendingOperation[]>();

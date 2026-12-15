@@ -41,6 +41,7 @@ export interface ScheduledToastInfo {
     attachments?: ComposerAttachment[];
     threadId: string | null;
     inReplyToMessageId: string | null;
+    referencesHeader?: string | null;
     contractActive?: boolean;
     contractText?: string;
   };
@@ -58,6 +59,7 @@ export interface ComposerState {
   bodyHtml: string;
   threadId: string | null;
   inReplyToMessageId: string | null;
+  referencesHeader: string | null;
   showCcBcc: boolean;
   draftId: string | null;
   /** Local message row of a stored draft opened from the Drafts list. */
@@ -88,6 +90,7 @@ export interface ComposerState {
     bodyHtml?: string;
     threadId?: string | null;
     inReplyToMessageId?: string | null;
+    referencesHeader?: string | null;
     draftId?: string | null;
     draftMessageId?: string | null;
     attachments?: ComposerAttachment[];
@@ -133,6 +136,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
   bodyHtml: "",
   threadId: null,
   inReplyToMessageId: null,
+  referencesHeader: null,
   showCcBcc: false,
   draftId: null,
   draftMessageId: null,
@@ -171,6 +175,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       bodyHtml: opts?.bodyHtml ?? "",
       threadId: opts?.threadId ?? null,
       inReplyToMessageId: opts?.inReplyToMessageId ?? null,
+      referencesHeader: opts?.referencesHeader ?? null,
       showCcBcc: (opts?.cc?.length ?? 0) > 0 || (opts?.bcc?.length ?? 0) > 0,
       draftId: opts?.draftId ?? null,
       draftMessageId: opts?.draftMessageId ?? null,
@@ -198,6 +203,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       bodyHtml: "",
       threadId: null,
       inReplyToMessageId: null,
+      referencesHeader: null,
       showCcBcc: false,
       draftId: null,
       draftMessageId: null,

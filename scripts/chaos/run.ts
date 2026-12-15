@@ -83,6 +83,16 @@ import {
   type ExchangeArchivedTrashUndoCheck,
   type ExchangeDndArchiveHijackCheck,
   type SpamTrashUnsubscribeArchiveHijackCheck,
+  type ExchangeCustomFolderTrashUndoCheck,
+  type ExchangeTrashSpamArchiveNoopCheck,
+  type OfflineUndoZombieQueueCheck,
+  type OfflineGmailBatchModifyCheck,
+  type ExchangeRepliedThreadUndoCheck,
+  type DateFilterSearchCheck,
+  type CustomFolderMoveCheck,
+  type DraftResumeFidelityCheck,
+  type ResumedDraftCleanupAndSchedUndoCheck,
+  type ClientFilterActionFidelityCheck,
   type ServerMailboxTruth,
 } from "./oracle";
 import { seedAllMailboxes } from "./seeder";
@@ -1389,6 +1399,129 @@ async function startAdminServer(servers: {
       imapEmail: string;
       imapSpamSubject: string;
     }) => Promise<SpamTrashUnsubscribeArchiveHijackCheck>;
+    uiWave106ExchangeCustomFolderTrashUndoTest?: (params: {
+      graphAccountId: string;
+      graphEmail: string;
+      graphFolderName: string;
+      graphFolderId: string;
+      graphSubject: string;
+      ewsAccountId: string;
+      ewsEmail: string;
+      ewsFolderName: string;
+      ewsFolderId: string;
+      ewsSubject: string;
+    }) => Promise<ExchangeCustomFolderTrashUndoCheck>;
+    uiWave110ExchangeTrashSpamArchiveNoopTest?: (params: {
+      graphAccountId: string;
+      graphEmail: string;
+      graphTrashSubject: string;
+      graphSpamSubject: string;
+      ewsAccountId: string;
+      ewsEmail: string;
+      ewsTrashSubject: string;
+      ewsSpamSubject: string;
+    }) => Promise<ExchangeTrashSpamArchiveNoopCheck>;
+    uiWave111OfflineUndoZombieQueueTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "msgraph" | "ews" | "imap";
+        email: string;
+        archiveSubject: string;
+        trashSubject: string;
+      }>;
+    }) => Promise<OfflineUndoZombieQueueCheck>;
+    uiWave112OfflineGmailBatchModifyTest?: (params: {
+      accountId: string;
+      email: string;
+      trashArchiveSubjects: [string, string];
+      spamArchiveSubjects: [string, string];
+      trashSpamSubjects: [string, string];
+    }) => Promise<OfflineGmailBatchModifyCheck>;
+    uiWave113ExchangeRepliedThreadUndoTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "msgraph" | "ews";
+        email: string;
+        archiveSubjectToken: string;
+        trashSubjectToken: string;
+      }>;
+    }) => Promise<ExchangeRepliedThreadUndoCheck>;
+    uiWave114DateFilterSearchAndSmartFolderTest?: (params: {
+      wavePrefix: string;
+      cutoffDate: string;
+      cutoffMs: number;
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "msgraph";
+        email: string;
+        accountTag: string;
+        oldSubject: string;
+        newSubject: string;
+      }>;
+    }) => Promise<DateFilterSearchCheck>;
+    uiWave115CustomFolderMoveTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        folderAName: string;
+        folderBName: string;
+        folderAServerId: string;
+        folderBServerId: string;
+        subjectToFolderB: string;
+        subjectToInbox: string;
+      }>;
+    }) => Promise<CustomFolderMoveCheck>;
+    uiWave116DraftResumeFidelityTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        draftASubject: string;
+        draftAAttachmentName: string;
+        draftAAttachmentPayload: string;
+        editedBodyToken: string;
+        draftBSubject: string;
+        draftBAttachmentName: string;
+        draftBAttachmentPayload: string;
+        draftBBodyToken: string;
+        parentMessageId: string;
+      }>;
+    }) => Promise<DraftResumeFidelityCheck>;
+    uiWave117ResumedDraftCleanupAndSchedUndoTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        draftASubject: string;
+        draftABodyToken: string;
+        draftBSubject: string;
+        draftBBodyToken: string;
+        parentSubject: string;
+        parentQuoteToken: string;
+        draftCSubject: string;
+        draftCBodyToken: string;
+        schedUndoSubject?: string;
+        schedUndoQuoteToken?: string;
+      }>;
+      schedUndoAuthoredToken: string;
+    }) => Promise<ResumedDraftCleanupAndSchedUndoCheck>;
+    uiWave118ClientFilterActionFidelityTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        customFolderName: string;
+        customFolderServerId: string;
+        applyOnlySubject: string;
+        archiveIncomingSubject: string;
+        archiveExistingToken: string;
+        archiveExistingReadSubject: string;
+        retroTrashToken: string;
+        snoozedTrashSubject: string;
+        folderTrashSubject: string;
+      }>;
+    }) => Promise<ClientFilterActionFidelityCheck>;
     uiReplyThreadingSend?: (params: {
       accountId: string;
       email: string;
@@ -1827,6 +1960,16 @@ async function startAdminServer(servers: {
   exchangeArchivedTrashUndoExpectations: ExchangeArchivedTrashUndoCheck[];
   exchangeDndArchiveHijackExpectations: ExchangeDndArchiveHijackCheck[];
   spamTrashUnsubscribeArchiveHijackExpectations: SpamTrashUnsubscribeArchiveHijackCheck[];
+  exchangeCustomFolderTrashUndoExpectations: ExchangeCustomFolderTrashUndoCheck[];
+  exchangeTrashSpamArchiveNoopExpectations: ExchangeTrashSpamArchiveNoopCheck[];
+  offlineUndoZombieQueueExpectations: OfflineUndoZombieQueueCheck[];
+  offlineGmailBatchModifyExpectations: OfflineGmailBatchModifyCheck[];
+  exchangeRepliedThreadUndoExpectations: ExchangeRepliedThreadUndoCheck[];
+  dateFilterSearchExpectations: DateFilterSearchCheck[];
+  customFolderMoveExpectations: CustomFolderMoveCheck[];
+  draftResumeFidelityExpectations: DraftResumeFidelityCheck[];
+  resumedDraftCleanupExpectations: ResumedDraftCleanupAndSchedUndoCheck[];
+  clientFilterActionFidelityExpectations: ClientFilterActionFidelityCheck[];
   replyDraftPreserveExpectations: Array<{
     accountId: string;
     providerKind: string;
@@ -4855,6 +4998,1335 @@ async function startAdminServer(servers: {
             imapSpamUnsubClicked: Boolean(body.imapSpamUnsubClicked),
             imapSpamLabelsAfterUnsub: Array.isArray(body.imapSpamLabelsAfterUnsub) ? body.imapSpamLabelsAfterUnsub.map(String) : [],
           });
+        } else if (url === "/fault/inject-raw-exchange-folder") {
+          // Wave 106: deliver a raw RFC 5322 message directly into a specific (custom) Exchange folder.
+          const kind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const folderId = String(body.folderId ?? "");
+          const raw = Buffer.from(String(body.rawBase64 ?? ""), "base64");
+          let injectedId = "";
+          let injectedFolderId = "";
+          if (kind === "ews") {
+            const it = servers.ews.injectRawItem(email, folderId, raw);
+            injectedId = it.id;
+            injectedFolderId = it.parentFolderId;
+          } else if (kind === "msgraph") {
+            const m = servers.graph.injectRawMessage(email, folderId, raw);
+            injectedId = m.id;
+            injectedFolderId = m.parentFolderId;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: Boolean(injectedId) && injectedFolderId === folderId, injectedId, injectedFolderId }));
+          return;
+        } else if (url === "/fault/ui-wave106-exchange-custom-folder-trash-undo") {
+          const params106 = {
+            graphAccountId: String(body.graphAccountId ?? ""),
+            graphEmail: String(body.graphEmail ?? ""),
+            graphFolderName: String(body.graphFolderName ?? ""),
+            graphFolderId: String(body.graphFolderId ?? ""),
+            graphSubject: String(body.graphSubject ?? ""),
+            ewsAccountId: String(body.ewsAccountId ?? ""),
+            ewsEmail: String(body.ewsEmail ?? ""),
+            ewsFolderName: String(body.ewsFolderName ?? ""),
+            ewsFolderId: String(body.ewsFolderId ?? ""),
+            ewsSubject: String(body.ewsSubject ?? ""),
+          };
+          const result: ExchangeCustomFolderTrashUndoCheck = servers.syncHook.uiWave106ExchangeCustomFolderTrashUndoTest
+            ? await servers.syncHook.uiWave106ExchangeCustomFolderTrashUndoTest(params106)
+            : {
+                ...params106,
+                ok: false,
+                error: "uiWave106ExchangeCustomFolderTrashUndoTest hook unavailable",
+                graphFolderLabelBefore: null,
+                graphUndoClicked: false,
+                graphLabelsAfterUndo: [],
+                graphServerInCustomFolder: false,
+                graphServerInArchive: false,
+                graphServerInTrash: false,
+                graphServerLocation: "unknown",
+                ewsFolderLabelBefore: null,
+                ewsUndoClicked: false,
+                ewsLabelsAfterUndo: [],
+                ewsServerInCustomFolder: false,
+                ewsServerInArchive: false,
+                ewsServerInTrash: false,
+                ewsServerLocation: "unknown",
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave106-exchange-custom-folder-trash-undo") {
+          servers.exchangeCustomFolderTrashUndoExpectations.push({
+            graphAccountId: String(body.graphAccountId ?? ""),
+            graphEmail: String(body.graphEmail ?? ""),
+            graphFolderName: String(body.graphFolderName ?? ""),
+            graphFolderId: String(body.graphFolderId ?? ""),
+            graphSubject: String(body.graphSubject ?? ""),
+            ewsAccountId: String(body.ewsAccountId ?? ""),
+            ewsEmail: String(body.ewsEmail ?? ""),
+            ewsFolderName: String(body.ewsFolderName ?? ""),
+            ewsFolderId: String(body.ewsFolderId ?? ""),
+            ewsSubject: String(body.ewsSubject ?? ""),
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            graphFolderLabelBefore: typeof body.graphFolderLabelBefore === "string" ? body.graphFolderLabelBefore : null,
+            graphUndoClicked: Boolean(body.graphUndoClicked),
+            graphLabelsAfterUndo: Array.isArray(body.graphLabelsAfterUndo) ? body.graphLabelsAfterUndo.map(String) : [],
+            graphServerInCustomFolder: false,
+            graphServerInArchive: false,
+            graphServerInTrash: false,
+            graphServerLocation: "pending",
+            ewsFolderLabelBefore: typeof body.ewsFolderLabelBefore === "string" ? body.ewsFolderLabelBefore : null,
+            ewsUndoClicked: Boolean(body.ewsUndoClicked),
+            ewsLabelsAfterUndo: Array.isArray(body.ewsLabelsAfterUndo) ? body.ewsLabelsAfterUndo.map(String) : [],
+            ewsServerInCustomFolder: false,
+            ewsServerInArchive: false,
+            ewsServerInTrash: false,
+            ewsServerLocation: "pending",
+          });
+        } else if (url === "/fault/ui-wave110-exchange-trash-spam-archive-noop") {
+          const params110 = {
+            graphAccountId: String(body.graphAccountId ?? ""),
+            graphEmail: String(body.graphEmail ?? ""),
+            graphTrashSubject: String(body.graphTrashSubject ?? ""),
+            graphSpamSubject: String(body.graphSpamSubject ?? ""),
+            ewsAccountId: String(body.ewsAccountId ?? ""),
+            ewsEmail: String(body.ewsEmail ?? ""),
+            ewsTrashSubject: String(body.ewsTrashSubject ?? ""),
+            ewsSpamSubject: String(body.ewsSpamSubject ?? ""),
+          };
+          const emptyCase110 = (sourceFolder: "TRASH" | "SPAM", subject: string) => ({
+            sourceFolder,
+            subject,
+            setupLabelsBeforeArchive: [] as string[],
+            archiveClicked: false,
+            labelsAfterArchive: [] as string[],
+            messageFolderAfterArchive: null as string | null,
+            serverInArchive: false,
+            serverInTrash: false,
+            serverInSpam: false,
+            serverLocation: "unknown",
+          });
+          const result: ExchangeTrashSpamArchiveNoopCheck = servers.syncHook.uiWave110ExchangeTrashSpamArchiveNoopTest
+            ? await servers.syncHook.uiWave110ExchangeTrashSpamArchiveNoopTest(params110)
+            : {
+                graphAccountId: params110.graphAccountId,
+                graphEmail: params110.graphEmail,
+                ewsAccountId: params110.ewsAccountId,
+                ewsEmail: params110.ewsEmail,
+                ok: false,
+                error: "uiWave110ExchangeTrashSpamArchiveNoopTest hook unavailable",
+                graphTrash: emptyCase110("TRASH", params110.graphTrashSubject),
+                graphSpam: emptyCase110("SPAM", params110.graphSpamSubject),
+                ewsTrash: emptyCase110("TRASH", params110.ewsTrashSubject),
+                ewsSpam: emptyCase110("SPAM", params110.ewsSpamSubject),
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave110-exchange-trash-spam-archive-noop") {
+          const normCase = (raw: unknown, sourceFolder: "TRASH" | "SPAM") => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            return {
+              sourceFolder,
+              subject: String(c.subject ?? ""),
+              setupLabelsBeforeArchive: Array.isArray(c.setupLabelsBeforeArchive) ? c.setupLabelsBeforeArchive.map(String) : [],
+              archiveClicked: Boolean(c.archiveClicked),
+              labelsAfterArchive: Array.isArray(c.labelsAfterArchive) ? c.labelsAfterArchive.map(String) : [],
+              messageFolderAfterArchive: typeof c.messageFolderAfterArchive === "string" ? c.messageFolderAfterArchive : null,
+              serverInArchive: false,
+              serverInTrash: false,
+              serverInSpam: false,
+              serverLocation: "pending",
+            };
+          };
+          servers.exchangeTrashSpamArchiveNoopExpectations.push({
+            graphAccountId: String(body.graphAccountId ?? ""),
+            graphEmail: String(body.graphEmail ?? ""),
+            ewsAccountId: String(body.ewsAccountId ?? ""),
+            ewsEmail: String(body.ewsEmail ?? ""),
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            graphTrash: normCase(body.graphTrash, "TRASH"),
+            graphSpam: normCase(body.graphSpam, "SPAM"),
+            ewsTrash: normCase(body.ewsTrash, "TRASH"),
+            ewsSpam: normCase(body.ewsSpam, "SPAM"),
+          });
+        } else if (url === "/fault/ui-wave111-offline-undo-zombie-queue") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const kind = String(t.providerKind ?? "gmail");
+            const providerKind: "gmail" | "msgraph" | "ews" | "imap" =
+              kind === "msgraph" || kind === "ews" || kind === "imap" ? kind : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind,
+              email: String(t.email ?? ""),
+              archiveSubject: String(t.archiveSubject ?? ""),
+              trashSubject: String(t.trashSubject ?? ""),
+            };
+          });
+          const result: OfflineUndoZombieQueueCheck = servers.syncHook.uiWave111OfflineUndoZombieQueueTest
+            ? await servers.syncHook.uiWave111OfflineUndoZombieQueueTest({ targets })
+            : {
+                ok: false,
+                error: "uiWave111OfflineUndoZombieQueueTest hook unavailable",
+                cases: [],
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave111-offline-undo-zombie-queue") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const kind = String(c.providerKind ?? "gmail");
+            const providerKind: "gmail" | "msgraph" | "ews" | "imap" =
+              kind === "msgraph" || kind === "ews" || kind === "imap" ? kind : "gmail";
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              action: (String(c.action ?? "archive") === "trash" ? "trash" : "archive") as "archive" | "trash",
+              subject: String(c.subject ?? ""),
+              threadId: typeof c.threadId === "string" ? c.threadId : null,
+              setupLabelsBeforeAction: Array.isArray(c.setupLabelsBeforeAction) ? c.setupLabelsBeforeAction.map(String) : [],
+              actionClicked: Boolean(c.actionClicked),
+              undoClicked: Boolean(c.undoClicked),
+              labelsAfterOfflineUndo: Array.isArray(c.labelsAfterOfflineUndo) ? c.labelsAfterOfflineUndo.map(String) : [],
+              pendingOpsAfterOfflineUndo: Array.isArray(c.pendingOpsAfterOfflineUndo) ? c.pendingOpsAfterOfflineUndo.map(String) : [],
+              labelsAfterReconnect: Array.isArray(c.labelsAfterReconnect) ? c.labelsAfterReconnect.map(String) : [],
+              pendingOpsAfterReconnect: Array.isArray(c.pendingOpsAfterReconnect) ? c.pendingOpsAfterReconnect.map(String) : [],
+              serverChecked: false,
+              serverInInbox: false,
+              serverInArchive: false,
+              serverInTrash: false,
+              serverLocation: "pending",
+            };
+          });
+          servers.offlineUndoZombieQueueExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
+        } else if (url === "/fault/ui-wave112-offline-gmail-batch-modify") {
+          const toPair = (val: unknown): [string, string] => {
+            const arr = Array.isArray(val) ? val.map(String) : [];
+            return [arr[0] ?? "", arr[1] ?? ""];
+          };
+          const result: OfflineGmailBatchModifyCheck = servers.syncHook.uiWave112OfflineGmailBatchModifyTest
+            ? await servers.syncHook.uiWave112OfflineGmailBatchModifyTest({
+                accountId: String(body.accountId ?? ""),
+                email: String(body.email ?? ""),
+                trashArchiveSubjects: toPair(body.trashArchiveSubjects),
+                spamArchiveSubjects: toPair(body.spamArchiveSubjects),
+                trashSpamSubjects: toPair(body.trashSpamSubjects),
+              })
+            : {
+                ok: false,
+                error: "uiWave112OfflineGmailBatchModifyTest hook unavailable",
+                cases: [],
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave112-offline-gmail-batch-modify") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const sc = String(c.scenario ?? "trash_to_archive");
+            const scenario: "trash_to_archive" | "spam_to_archive" | "trash_to_spam" =
+              sc === "spam_to_archive" || sc === "trash_to_spam" ? sc : "trash_to_archive";
+            return {
+              accountId: String(c.accountId ?? ""),
+              email: String(c.email ?? ""),
+              scenario,
+              subject: String(c.subject ?? ""),
+              threadId: typeof c.threadId === "string" ? c.threadId : null,
+              setupLabelsBeforeAction: Array.isArray(c.setupLabelsBeforeAction) ? c.setupLabelsBeforeAction.map(String) : [],
+              actionClicked: Boolean(c.actionClicked),
+              labelsAfterOfflineAction: Array.isArray(c.labelsAfterOfflineAction) ? c.labelsAfterOfflineAction.map(String) : [],
+              pendingOpsAfterOfflineAction: Array.isArray(c.pendingOpsAfterOfflineAction) ? c.pendingOpsAfterOfflineAction.map(String) : [],
+              labelsAfterReconnect: Array.isArray(c.labelsAfterReconnect) ? c.labelsAfterReconnect.map(String) : [],
+              pendingOpsAfterReconnect: Array.isArray(c.pendingOpsAfterReconnect) ? c.pendingOpsAfterReconnect.map(String) : [],
+              serverChecked: false,
+              serverLabels: [],
+            };
+          });
+          servers.offlineGmailBatchModifyExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
+        } else if (url === "/fault/inject-replied-thread") {
+          const kind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const recvRaw = Buffer.from(String(body.receivedRawBase64 ?? ""), "base64");
+          const replyRaw = Buffer.from(String(body.sentReplyRawBase64 ?? ""), "base64");
+          let conversationId = "";
+          let receivedId = "";
+          let sentId = "";
+          if (kind === "msgraph") {
+            const target = servers.graph.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const sent = target.resolveFolder("sentitems")!;
+            const recv = target.storeFromMime(inbox.id, recvRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            const reply = target.storeFromMime(sent.id, replyRaw, {
+              conversationId: recv.conversationId,
+              isRead: true,
+              isDraft: false,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            conversationId = recv.conversationId;
+            receivedId = recv.id;
+            sentId = reply.id;
+          } else if (kind === "ews") {
+            const target = servers.ews.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const sent = target.resolveFolder("sentitems")!;
+            const recv = target.storeItemFromMime(inbox.id, recvRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            const reply = target.storeItemFromMime(sent.id, replyRaw, {
+              conversationId: recv.conversationId,
+              isRead: true,
+              isDraft: false,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            conversationId = recv.conversationId;
+            receivedId = recv.id;
+            sentId = reply.id;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: Boolean(receivedId && sentId), conversationId, receivedId, sentId }));
+          return;
+        } else if (url === "/fault/ui-wave113-exchange-replied-thread-undo") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pk: "msgraph" | "ews" = t.providerKind === "ews" ? "ews" : "msgraph";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind: pk,
+              email: String(t.email ?? ""),
+              archiveSubjectToken: String(t.archiveSubjectToken ?? ""),
+              trashSubjectToken: String(t.trashSubjectToken ?? ""),
+            };
+          });
+          const result: ExchangeRepliedThreadUndoCheck = servers.syncHook.uiWave113ExchangeRepliedThreadUndoTest
+            ? await servers.syncHook.uiWave113ExchangeRepliedThreadUndoTest({ targets })
+            : {
+                ok: false,
+                error: "uiWave113ExchangeRepliedThreadUndoTest hook unavailable",
+                cases: [],
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave113-exchange-replied-thread-undo") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const providerKind: "msgraph" | "ews" = c.providerKind === "ews" ? "ews" : "msgraph";
+            const action: "archive" | "trash" = c.action === "trash" ? "trash" : "archive";
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              action,
+              subjectToken: String(c.subjectToken ?? ""),
+              threadId: typeof c.threadId === "string" ? c.threadId : null,
+              setupLabelsBeforeAction: Array.isArray(c.setupLabelsBeforeAction) ? c.setupLabelsBeforeAction.map(String) : [],
+              setupMessageCount: Number(c.setupMessageCount ?? 0),
+              actionClicked: Boolean(c.actionClicked),
+              undoClicked: Boolean(c.undoClicked),
+              labelsAfterUndo: Array.isArray(c.labelsAfterUndo) ? c.labelsAfterUndo.map(String) : [],
+              serverChecked: false,
+              serverRecvInInbox: false,
+              serverRecvInSent: false,
+              serverRecvInArchive: false,
+              serverRecvInTrash: false,
+              serverRecvLocation: "unchecked",
+              serverReplyInSent: false,
+              serverReplyLocation: "unchecked",
+            };
+          });
+          servers.exchangeRepliedThreadUndoExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
+        } else if (url === "/fault/deliver-dated-wave114") {
+          const providerKind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const subject = String(body.subject ?? "");
+          const textBody = String(body.textBody ?? "Wave 114 dated message body");
+          const from = String(body.from ?? "dated-sender@wave114.test");
+          const ageDays = Number(body.ageDays ?? 45);
+          const isStarred = Boolean(body.isStarred);
+          const msgDate = new Date(Date.now() - ageDays * 86_400_000);
+          let id = "";
+          if (providerKind === "gmail") {
+            const labelIds = isStarred ? ["INBOX", "UNREAD", "STARRED"] : ["INBOX", "UNREAD"];
+            const m = servers.gmail.deliverTo(email, {
+              from,
+              subject,
+              textBody,
+              date: msgDate,
+              labelIds,
+            });
+            id = m.id;
+          } else if (providerKind === "imap") {
+            const flags = isStarred ? ["\\Flagged"] : [];
+            const m = servers.imap.deliverTo(email, "INBOX", {
+              from,
+              subject,
+              textBody,
+              date: msgDate,
+              internalDate: msgDate,
+              flags,
+            });
+            id = String(m.uid);
+          } else if (providerKind === "msgraph") {
+            const convId = typeof body.conversationId === "string" && body.conversationId
+              ? body.conversationId
+              : `AAQkAG_W114_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            const m = servers.graph.deliverTo(email, "inbox", {
+              from,
+              subject,
+              textBody,
+              date: msgDate,
+              isRead: false,
+              flagStatus: isStarred ? "flagged" : "notFlagged",
+              conversationId: convId,
+            });
+            id = m.id;
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, id, dateMs: msgDate.getTime() }));
+          return;
+        } else if (url === "/fault/ui-wave114-date-filter-search") {
+          const wavePrefix = String(body.wavePrefix ?? "");
+          const cutoffDate = String(body.cutoffDate ?? "");
+          const cutoffMs = Number(body.cutoffMs ?? 0);
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pk: "gmail" | "imap" | "msgraph" =
+              t.providerKind === "imap" ? "imap" : t.providerKind === "msgraph" ? "msgraph" : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind: pk,
+              email: String(t.email ?? ""),
+              accountTag: String(t.accountTag ?? ""),
+              oldSubject: String(t.oldSubject ?? ""),
+              newSubject: String(t.newSubject ?? ""),
+            };
+          });
+          const result: DateFilterSearchCheck = servers.syncHook.uiWave114DateFilterSearchAndSmartFolderTest
+            ? await servers.syncHook.uiWave114DateFilterSearchAndSmartFolderTest({
+                wavePrefix,
+                cutoffDate,
+                cutoffMs,
+                targets,
+              })
+            : {
+                ok: false,
+                error: "uiWave114DateFilterSearchAndSmartFolderTest hook unavailable",
+                wavePrefix,
+                cutoffDate,
+                cases: [],
+                unifiedTested: false,
+                unifiedControlOldCount: 0,
+                unifiedControlNewCount: 0,
+                unifiedBeforeOldCount: 0,
+                unifiedBeforeNewCount: 0,
+                unifiedAfterOldCount: 0,
+                unifiedAfterNewCount: 0,
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave114-date-filter-search") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const providerKind: "gmail" | "imap" | "msgraph" =
+              c.providerKind === "imap" ? "imap" : c.providerKind === "msgraph" ? "msgraph" : "gmail";
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              accountTag: String(c.accountTag ?? ""),
+              oldSubject: String(c.oldSubject ?? ""),
+              newSubject: String(c.newSubject ?? ""),
+              cutoffDate: String(c.cutoffDate ?? ""),
+              cutoffMs: Number(c.cutoffMs ?? 0),
+              oldDateMs: typeof c.oldDateMs === "number" ? c.oldDateMs : null,
+              newDateMs: typeof c.newDateMs === "number" ? c.newDateMs : null,
+              oldStarred: typeof c.oldStarred === "number" ? c.oldStarred : null,
+              newStarred: typeof c.newStarred === "number" ? c.newStarred : null,
+              oldIsRead: typeof c.oldIsRead === "number" ? c.oldIsRead : null,
+              newIsRead: typeof c.newIsRead === "number" ? c.newIsRead : null,
+              controlOldVisible: Boolean(c.controlOldVisible),
+              controlNewVisible: Boolean(c.controlNewVisible),
+              beforeOldVisible: Boolean(c.beforeOldVisible),
+              beforeNewVisible: Boolean(c.beforeNewVisible),
+              afterOldVisible: Boolean(c.afterOldVisible),
+              afterNewVisible: Boolean(c.afterNewVisible),
+              sfOpened: Boolean(c.sfOpened),
+              sfOldVisible: Boolean(c.sfOldVisible),
+              sfNewVisible: Boolean(c.sfNewVisible),
+              sfBadgeObserved: typeof c.sfBadgeObserved === "number" ? c.sfBadgeObserved : null,
+              expectedRecentStarredUnreadCount: Number(c.expectedRecentStarredUnreadCount ?? 0),
+              ancientStarredUnreadCount: Number(c.ancientStarredUnreadCount ?? 0),
+            };
+          });
+          servers.dateFilterSearchExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            wavePrefix: String(body.wavePrefix ?? ""),
+            cutoffDate: String(body.cutoffDate ?? ""),
+            cases,
+            unifiedTested: Boolean(body.unifiedTested),
+            unifiedControlOldCount: Number(body.unifiedControlOldCount ?? 0),
+            unifiedControlNewCount: Number(body.unifiedControlNewCount ?? 0),
+            unifiedBeforeOldCount: Number(body.unifiedBeforeOldCount ?? 0),
+            unifiedBeforeNewCount: Number(body.unifiedBeforeNewCount ?? 0),
+            unifiedAfterOldCount: Number(body.unifiedAfterOldCount ?? 0),
+            unifiedAfterNewCount: Number(body.unifiedAfterNewCount ?? 0),
+          });
+        } else if (url === "/fault/setup-custom-folders-wave115") {
+          const providerKind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const folderAName = String(body.folderAName ?? "");
+          const folderBName = String(body.folderBName ?? "");
+          const rawToFolderB = Buffer.from(String(body.rawToFolderBBase64 ?? ""), "base64");
+          const rawToInbox = Buffer.from(String(body.rawToInboxBase64 ?? ""), "base64");
+          const rawSentinelB = Buffer.from(String(body.rawSentinelBBase64 ?? ""), "base64");
+          let folderAServerId = "";
+          let folderBServerId = "";
+          if (providerKind === "gmail") {
+            const gmb = servers.gmail.getMailbox(email);
+            const labelA = gmb.createLabel(folderAName);
+            const labelB = gmb.createLabel(folderBName);
+            folderAServerId = labelA.id;
+            folderBServerId = labelB.id;
+            servers.gmail.injectRawMessage(email, rawToFolderB, [labelA.id, "UNREAD"]);
+            servers.gmail.injectRawMessage(email, rawToInbox, [labelA.id, "UNREAD"]);
+          } else if (providerKind === "imap" || providerKind === "proton") {
+            const srv = providerKind === "imap" ? servers.imap : servers.proton;
+            folderAServerId = folderAName;
+            folderBServerId = folderBName;
+            srv.appendRawTo(email, folderAName, rawToFolderB, []);
+            srv.appendRawTo(email, folderAName, rawToInbox, []);
+            // Deliver a sentinel into Folder B so IMAP LIST + sync discovers Folder B cleanly
+            srv.appendRawTo(email, folderBName, rawSentinelB, ["\\Seen"]);
+          } else if (providerKind === "msgraph") {
+            const gmb = servers.graph.getMailbox(email);
+            const fA = gmb.createFolder(folderAName);
+            const fB = gmb.createFolder(folderBName);
+            folderAServerId = fA.id;
+            folderBServerId = fB.id;
+            servers.graph.injectRawMessage(email, fA.id, rawToFolderB);
+            servers.graph.injectRawMessage(email, fA.id, rawToInbox);
+          } else if (providerKind === "ews") {
+            const emb = servers.ews.getMailbox(email);
+            const fA = emb.createFolder(folderAName);
+            const fB = emb.createFolder(folderBName);
+            folderAServerId = fA.id;
+            folderBServerId = fB.id;
+            servers.ews.injectRawItem(email, fA.id, rawToFolderB);
+            servers.ews.injectRawItem(email, fA.id, rawToInbox);
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, folderAServerId, folderBServerId }));
+          return;
+        } else if (url === "/fault/ui-wave115-custom-folder-move") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(t.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind,
+              email: String(t.email ?? ""),
+              folderAName: String(t.folderAName ?? ""),
+              folderBName: String(t.folderBName ?? ""),
+              folderAServerId: String(t.folderAServerId ?? ""),
+              folderBServerId: String(t.folderBServerId ?? ""),
+              subjectToFolderB: String(t.subjectToFolderB ?? ""),
+              subjectToInbox: String(t.subjectToInbox ?? ""),
+            };
+          });
+          const result: CustomFolderMoveCheck = servers.syncHook.uiWave115CustomFolderMoveTest
+            ? await servers.syncHook.uiWave115CustomFolderMoveTest({ targets })
+            : { ok: false, error: "uiWave115CustomFolderMoveTest hook unavailable", cases: [] };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave115-custom-folder-move") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(c.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            const toStrArr = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              folderAName: String(c.folderAName ?? ""),
+              folderBName: String(c.folderBName ?? ""),
+              folderAServerId: String(c.folderAServerId ?? ""),
+              folderBServerId: String(c.folderBServerId ?? ""),
+              subjectToFolderB: String(c.subjectToFolderB ?? ""),
+              subjectToInbox: String(c.subjectToInbox ?? ""),
+              folderALabelId: typeof c.folderALabelId === "string" ? c.folderALabelId : null,
+              folderBLabelId: typeof c.folderBLabelId === "string" ? c.folderBLabelId : null,
+              toFolderBLabelsBefore: toStrArr(c.toFolderBLabelsBefore),
+              toInboxLabelsBefore: toStrArr(c.toInboxLabelsBefore),
+              toFolderBLabelsImmediate: toStrArr(c.toFolderBLabelsImmediate),
+              toInboxLabelsImmediate: toStrArr(c.toInboxLabelsImmediate),
+              toFolderBLabelsPostSync: toStrArr(c.toFolderBLabelsPostSync),
+              toInboxLabelsPostSync: toStrArr(c.toInboxLabelsPostSync),
+              uiFolderAOpenedAfterMove: Boolean(c.uiFolderAOpenedAfterMove),
+              uiFolderAStillShowsToFolderB: Boolean(c.uiFolderAStillShowsToFolderB),
+              uiFolderAStillShowsToInbox: Boolean(c.uiFolderAStillShowsToInbox),
+              serverChecked: Boolean(c.serverChecked),
+              serverToFolderBHasFolderA: Boolean(c.serverToFolderBHasFolderA),
+              serverToFolderBHasFolderB: Boolean(c.serverToFolderBHasFolderB),
+              serverToFolderBLocation: String(c.serverToFolderBLocation ?? "unknown"),
+              serverToInboxHasFolderA: Boolean(c.serverToInboxHasFolderA),
+              serverToInboxHasInbox: Boolean(c.serverToInboxHasInbox),
+              serverToInboxLocation: String(c.serverToInboxLocation ?? "unknown"),
+              caseError: typeof c.caseError === "string" ? c.caseError : null,
+            };
+          });
+          servers.customFolderMoveExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
+        } else if (url === "/fault/setup-draft-resume-wave116") {
+          const providerKind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const draftARaw = Buffer.from(String(body.draftARawBase64 ?? ""), "base64");
+          const parentRaw = Buffer.from(String(body.parentRawBase64 ?? ""), "base64");
+          const draftBRaw = Buffer.from(String(body.draftBRawBase64 ?? ""), "base64");
+          let gmailParentThreadId: string | undefined;
+          if (providerKind === "gmail") {
+            const orig = servers.gmail.injectRawMessage(email, parentRaw, ["INBOX", "UNREAD"]);
+            gmailParentThreadId = orig.threadId;
+          } else if (providerKind === "imap" || providerKind === "proton") {
+            const srv = providerKind === "imap" ? servers.imap : servers.proton;
+            srv.appendRawTo(email, "Drafts", draftARaw, ["\\Draft", "\\Seen"]);
+            srv.appendRawTo(email, "INBOX", parentRaw, []);
+            srv.appendRawTo(email, "Drafts", draftBRaw, ["\\Draft", "\\Seen"]);
+          } else if (providerKind === "msgraph") {
+            const target = servers.graph.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const drafts = target.resolveFolder("drafts")!;
+            (target as unknown as {
+              storeFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeFromMime(drafts.id, draftARaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            const orig = (target as unknown as {
+              storeFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeFromMime(inbox.id, parentRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            (target as unknown as {
+              storeFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeFromMime(drafts.id, draftBRaw, {
+              conversationId: orig.conversationId,
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+          } else if (providerKind === "ews") {
+            const target = servers.ews.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const drafts = target.resolveFolder("drafts")!;
+            (target as unknown as {
+              storeItemFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeItemFromMime(drafts.id, draftARaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            const orig = (target as unknown as {
+              storeItemFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeItemFromMime(inbox.id, parentRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            (target as unknown as {
+              storeItemFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeItemFromMime(drafts.id, draftBRaw, {
+              conversationId: orig.conversationId,
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, gmailParentThreadId }));
+          return;
+        } else if (url === "/fault/ui-wave116-draft-resume-fidelity") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(t.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind,
+              email: String(t.email ?? ""),
+              draftASubject: String(t.draftASubject ?? ""),
+              draftAAttachmentName: String(t.draftAAttachmentName ?? ""),
+              draftAAttachmentPayload: String(t.draftAAttachmentPayload ?? ""),
+              editedBodyToken: String(t.editedBodyToken ?? ""),
+              draftBSubject: String(t.draftBSubject ?? ""),
+              draftBAttachmentName: String(t.draftBAttachmentName ?? ""),
+              draftBAttachmentPayload: String(t.draftBAttachmentPayload ?? ""),
+              draftBBodyToken: String(t.draftBBodyToken ?? ""),
+              parentMessageId: String(t.parentMessageId ?? ""),
+            };
+          });
+          const result: DraftResumeFidelityCheck = servers.syncHook.uiWave116DraftResumeFidelityTest
+            ? await servers.syncHook.uiWave116DraftResumeFidelityTest({ targets })
+            : { ok: false, error: "uiWave116DraftResumeFidelityTest hook unavailable", cases: [] };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave116-draft-resume-fidelity") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(c.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            const toStrArr = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              draftASubject: String(c.draftASubject ?? ""),
+              draftAAttachmentName: String(c.draftAAttachmentName ?? ""),
+              draftAAttachmentPayload: String(c.draftAAttachmentPayload ?? ""),
+              editedBodyToken: String(c.editedBodyToken ?? ""),
+              draftBSubject: String(c.draftBSubject ?? ""),
+              draftBAttachmentName: String(c.draftBAttachmentName ?? ""),
+              draftBAttachmentPayload: String(c.draftBAttachmentPayload ?? ""),
+              draftBBodyToken: String(c.draftBBodyToken ?? ""),
+              parentMessageId: String(c.parentMessageId ?? ""),
+              sqliteDraftAFound: Boolean(c.sqliteDraftAFound),
+              sqliteDraftAAttachments: toStrArr(c.sqliteDraftAAttachments),
+              sqliteDraftATo: typeof c.sqliteDraftATo === "string" ? c.sqliteDraftATo : null,
+              sqliteDraftACc: typeof c.sqliteDraftACc === "string" ? c.sqliteDraftACc : null,
+              sqliteDraftBFound: Boolean(c.sqliteDraftBFound),
+              sqliteDraftBAttachments: toStrArr(c.sqliteDraftBAttachments),
+              sqliteDraftBInReplyTo: typeof c.sqliteDraftBInReplyTo === "string" ? c.sqliteDraftBInReplyTo : null,
+              sqliteDraftBReferences: typeof c.sqliteDraftBReferences === "string" ? c.sqliteDraftBReferences : null,
+              composerDraftAOpened: Boolean(c.composerDraftAOpened),
+              composerDraftAAttachments: toStrArr(c.composerDraftAAttachments),
+              composerDraftAChips: toStrArr(c.composerDraftAChips),
+              composerDraftABogusChips: toStrArr(c.composerDraftABogusChips),
+              draftAEditSaved: Boolean(c.draftAEditSaved),
+              composerDraftBOpened: Boolean(c.composerDraftBOpened),
+              composerDraftBAttachments: toStrArr(c.composerDraftBAttachments),
+              draftBSendClicked: Boolean(c.draftBSendClicked),
+              serverChecked: Boolean(c.serverChecked),
+              serverUpdatedDraftAFound: Boolean(c.serverUpdatedDraftAFound),
+              serverUpdatedDraftAHasAttachment: Boolean(c.serverUpdatedDraftAHasAttachment),
+              serverUpdatedDraftADetail: String(c.serverUpdatedDraftADetail ?? "unchecked"),
+              serverSentReplyBFound: Boolean(c.serverSentReplyBFound),
+              serverSentReplyBHasAttachment: Boolean(c.serverSentReplyBHasAttachment),
+              serverSentReplyBHasAttachmentPayload: Boolean(c.serverSentReplyBHasAttachmentPayload),
+              serverSentReplyBInReplyTo: typeof c.serverSentReplyBInReplyTo === "string" ? c.serverSentReplyBInReplyTo : null,
+              serverSentReplyBReferences: typeof c.serverSentReplyBReferences === "string" ? c.serverSentReplyBReferences : null,
+              caseError: typeof c.caseError === "string" ? c.caseError : null,
+            };
+          });
+          servers.draftResumeFidelityExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
+        } else if (url === "/fault/setup-draft-cleanup-wave117") {
+          const providerKind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const draftARaw = Buffer.from(String(body.draftARawBase64 ?? ""), "base64");
+          const parentRaw = Buffer.from(String(body.parentRawBase64 ?? ""), "base64");
+          const draftBRaw = Buffer.from(String(body.draftBRawBase64 ?? ""), "base64");
+          const draftCRaw = Buffer.from(String(body.draftCRawBase64 ?? ""), "base64");
+          const schedUndoRaw =
+            typeof body.schedUndoRawBase64 === "string" && body.schedUndoRawBase64.length > 0
+              ? Buffer.from(body.schedUndoRawBase64, "base64")
+              : null;
+          let gmailParentThreadId: string | undefined;
+          if (providerKind === "gmail") {
+            const orig = servers.gmail.injectRawMessage(email, parentRaw, ["INBOX", "UNREAD"]);
+            gmailParentThreadId = orig.threadId;
+            if (schedUndoRaw) {
+              servers.gmail.injectRawMessage(email, schedUndoRaw, ["INBOX", "UNREAD"]);
+            }
+          } else if (providerKind === "imap" || providerKind === "proton") {
+            const srv = providerKind === "imap" ? servers.imap : servers.proton;
+            srv.appendRawTo(email, "Drafts", draftARaw, ["\\Draft", "\\Seen"]);
+            srv.appendRawTo(email, "INBOX", parentRaw, []);
+            srv.appendRawTo(email, "Drafts", draftBRaw, ["\\Draft", "\\Seen"]);
+            srv.appendRawTo(email, "Drafts", draftCRaw, ["\\Draft", "\\Seen"]);
+          } else if (providerKind === "msgraph") {
+            const target = servers.graph.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const drafts = target.resolveFolder("drafts")!;
+            const storeFn = (target as unknown as {
+              storeFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeFromMime.bind(target);
+            storeFn(drafts.id, draftARaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            const orig = storeFn(inbox.id, parentRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            storeFn(drafts.id, draftBRaw, {
+              conversationId: orig.conversationId,
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+            storeFn(drafts.id, draftCRaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "notFlagged",
+              importance: "normal",
+              inferenceClassification: "focused",
+            });
+          } else if (providerKind === "ews") {
+            const target = servers.ews.getMailbox(email);
+            const inbox = target.resolveFolder("inbox")!;
+            const drafts = target.resolveFolder("drafts")!;
+            const storeFn = (target as unknown as {
+              storeItemFromMime: (
+                folderId: string,
+                raw: Buffer,
+                opts: Record<string, unknown>,
+              ) => { conversationId: string };
+            }).storeItemFromMime.bind(target);
+            storeFn(drafts.id, draftARaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            const orig = storeFn(inbox.id, parentRaw, {
+              isRead: false,
+              isDraft: false,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            storeFn(drafts.id, draftBRaw, {
+              conversationId: orig.conversationId,
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+            storeFn(drafts.id, draftCRaw, {
+              isRead: true,
+              isDraft: true,
+              categories: [],
+              flagStatus: "NotFlagged",
+              importance: "Normal",
+              extendedProperties: [],
+            });
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, gmailParentThreadId }));
+          return;
+        } else if (url === "/fault/ui-wave117-resumed-draft-cleanup") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(t.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind,
+              email: String(t.email ?? ""),
+              draftASubject: String(t.draftASubject ?? ""),
+              draftABodyToken: String(t.draftABodyToken ?? ""),
+              draftBSubject: String(t.draftBSubject ?? ""),
+              draftBBodyToken: String(t.draftBBodyToken ?? ""),
+              parentSubject: String(t.parentSubject ?? ""),
+              parentQuoteToken: String(t.parentQuoteToken ?? ""),
+              draftCSubject: String(t.draftCSubject ?? ""),
+              draftCBodyToken: String(t.draftCBodyToken ?? ""),
+              ...(typeof t.schedUndoSubject === "string" ? { schedUndoSubject: t.schedUndoSubject } : {}),
+              ...(typeof t.schedUndoQuoteToken === "string" ? { schedUndoQuoteToken: t.schedUndoQuoteToken } : {}),
+            };
+          });
+          const schedUndoAuthoredToken = String(body.schedUndoAuthoredToken ?? "WAVE117_SCHED_UNDO_BODY");
+          const result: ResumedDraftCleanupAndSchedUndoCheck = servers.syncHook.uiWave117ResumedDraftCleanupAndSchedUndoTest
+            ? await servers.syncHook.uiWave117ResumedDraftCleanupAndSchedUndoTest({ targets, schedUndoAuthoredToken })
+            : { ok: false, error: "uiWave117ResumedDraftCleanupAndSchedUndoTest hook unavailable", cases: [], schedUndoQuote: null };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave117-resumed-draft-cleanup") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(c.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              draftASubject: String(c.draftASubject ?? ""),
+              draftABodyToken: String(c.draftABodyToken ?? ""),
+              draftBSubject: String(c.draftBSubject ?? ""),
+              draftBBodyToken: String(c.draftBBodyToken ?? ""),
+              parentSubject: String(c.parentSubject ?? ""),
+              draftCSubject: String(c.draftCSubject ?? ""),
+              draftCBodyToken: String(c.draftCBodyToken ?? ""),
+              sqliteDraftAFound: Boolean(c.sqliteDraftAFound),
+              sqliteDraftAThreadId: typeof c.sqliteDraftAThreadId === "string" ? c.sqliteDraftAThreadId : null,
+              sqliteDraftAMessageId: typeof c.sqliteDraftAMessageId === "string" ? c.sqliteDraftAMessageId : null,
+              sqliteDraftBFound: Boolean(c.sqliteDraftBFound),
+              sqliteDraftBThreadId: typeof c.sqliteDraftBThreadId === "string" ? c.sqliteDraftBThreadId : null,
+              sqliteDraftBMessageId: typeof c.sqliteDraftBMessageId === "string" ? c.sqliteDraftBMessageId : null,
+              sqliteParentBMessageId: typeof c.sqliteParentBMessageId === "string" ? c.sqliteParentBMessageId : null,
+              sqliteDraftCFound: Boolean(c.sqliteDraftCFound),
+              sqliteDraftCThreadId: typeof c.sqliteDraftCThreadId === "string" ? c.sqliteDraftCThreadId : null,
+              sqliteDraftCMessageId: typeof c.sqliteDraftCMessageId === "string" ? c.sqliteDraftCMessageId : null,
+              sqliteDraftCountBefore: Number(c.sqliteDraftCountBefore ?? 0),
+              sidebarDraftsBadgeBefore: Number(c.sidebarDraftsBadgeBefore ?? 0),
+              draftASendClicked: Boolean(c.draftASendClicked),
+              draftAMessageStillInSqlite: Boolean(c.draftAMessageStillInSqlite),
+              draftAThreadStillInSqlite: Boolean(c.draftAThreadStillInSqlite),
+              draftAStillHasDraftLabel: Boolean(c.draftAStillHasDraftLabel),
+              draftAStillVisibleInDraftsUi: Boolean(c.draftAStillVisibleInDraftsUi),
+              sqliteDraftCountAfterSendA: Number(c.sqliteDraftCountAfterSendA ?? 0),
+              sidebarDraftsBadgeAfterSendA: Number(c.sidebarDraftsBadgeAfterSendA ?? 0),
+              draftBSendClicked: Boolean(c.draftBSendClicked),
+              draftBParentStillInSqlite: Boolean(c.draftBParentStillInSqlite),
+              draftBMessageStillInSqlite: Boolean(c.draftBMessageStillInSqlite),
+              draftBStillHasDraftLabel: Boolean(c.draftBStillHasDraftLabel),
+              draftBStillVisibleInDraftsUi: Boolean(c.draftBStillVisibleInDraftsUi),
+              sqliteDraftCountAfterSendB: Number(c.sqliteDraftCountAfterSendB ?? 0),
+              sidebarDraftsBadgeAfterSendB: Number(c.sidebarDraftsBadgeAfterSendB ?? 0),
+              draftCScheduledClicked: Boolean(c.draftCScheduledClicked),
+              draftCScheduledRowInserted: Boolean(c.draftCScheduledRowInserted),
+              draftCMessageStillInSqlite: Boolean(c.draftCMessageStillInSqlite),
+              draftCThreadStillInSqlite: Boolean(c.draftCThreadStillInSqlite),
+              draftCStillHasDraftLabel: Boolean(c.draftCStillHasDraftLabel),
+              draftCStillVisibleInDraftsUi: Boolean(c.draftCStillVisibleInDraftsUi),
+              sqliteDraftCountAfterSchedC: Number(c.sqliteDraftCountAfterSchedC ?? 0),
+              sidebarDraftsBadgeAfterSchedC: Number(c.sidebarDraftsBadgeAfterSchedC ?? 0),
+              serverChecked: Boolean(c.serverChecked),
+              serverDraftASent: Boolean(c.serverDraftASent),
+              serverDraftAStillOnServerDrafts: Boolean(c.serverDraftAStillOnServerDrafts),
+              serverDraftBSent: Boolean(c.serverDraftBSent),
+              serverDraftBStillOnServerDrafts: Boolean(c.serverDraftBStillOnServerDrafts),
+              serverDraftCStillOnServerDrafts: Boolean(c.serverDraftCStillOnServerDrafts),
+              postSyncDraftBStillHasDraftLabel: Boolean(c.postSyncDraftBStillHasDraftLabel),
+              caseError: typeof c.caseError === "string" ? c.caseError : null,
+            };
+          });
+          const rawSu = body.schedUndoQuote && typeof body.schedUndoQuote === "object"
+            ? (body.schedUndoQuote as Record<string, unknown>)
+            : null;
+          const schedUndoQuote = rawSu
+            ? {
+                tested: Boolean(rawSu.tested),
+                accountId: String(rawSu.accountId ?? ""),
+                email: String(rawSu.email ?? ""),
+                parentSubject: String(rawSu.parentSubject ?? ""),
+                quoteToken: String(rawSu.quoteToken ?? ""),
+                authoredBodyToken: String(rawSu.authoredBodyToken ?? ""),
+                composerOpened: Boolean(rawSu.composerOpened),
+                scheduledClicked: Boolean(rawSu.scheduledClicked),
+                undoClicked: Boolean(rawSu.undoClicked),
+                composerReopenedAfterUndo: Boolean(rawSu.composerReopenedAfterUndo),
+                editorTextAfterUndo: String(rawSu.editorTextAfterUndo ?? ""),
+                editorContainsQuoteAfterUndo: Boolean(rawSu.editorContainsQuoteAfterUndo),
+                sentAfterUndo: Boolean(rawSu.sentAfterUndo),
+                serverSentFound: Boolean(rawSu.serverSentFound),
+                serverSentQuoteOccurrencesHtml: Number(rawSu.serverSentQuoteOccurrencesHtml ?? 0),
+                serverSentQuoteOccurrencesText: Number(rawSu.serverSentQuoteOccurrencesText ?? 0),
+                error: typeof rawSu.error === "string" ? rawSu.error : null,
+              }
+            : null;
+          servers.resumedDraftCleanupExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+            schedUndoQuote,
+          });
+        } else if (url === "/fault/setup-wave118-phase1") {
+          const providerKind = String(body.providerKind ?? "");
+          const email = String(body.email ?? "");
+          const customFolderName = String(body.customFolderName ?? "");
+          const rawSnoozedTrash = Buffer.from(String(body.rawSnoozedTrashBase64 ?? ""), "base64");
+          const rawFolderTrash = body.rawFolderTrashBase64
+            ? Buffer.from(String(body.rawFolderTrashBase64), "base64")
+            : null;
+          const rawArchiveExistingRead = body.rawArchiveExistingReadBase64
+            ? Buffer.from(String(body.rawArchiveExistingReadBase64), "base64")
+            : null;
+          let customFolderServerId = "";
+          if (providerKind === "gmail") {
+            servers.gmail.injectRawMessage(email, rawSnoozedTrash, ["INBOX", "UNREAD"]);
+          } else if (providerKind === "imap" || providerKind === "proton") {
+            const srv = providerKind === "imap" ? servers.imap : servers.proton;
+            srv.appendRawTo(email, "INBOX", rawSnoozedTrash, []);
+            if (rawArchiveExistingRead) {
+              srv.appendRawTo(email, "INBOX", rawArchiveExistingRead, ["\\Seen"]);
+            }
+          } else if (providerKind === "msgraph") {
+            const gmb = servers.graph.getMailbox(email);
+            const inboxId = gmb.resolveFolder("inbox")?.id ?? "inbox";
+            const customFolder = gmb.createFolder(customFolderName);
+            customFolderServerId = customFolder.id;
+            servers.graph.injectRawMessage(email, inboxId, rawSnoozedTrash);
+            if (rawFolderTrash) {
+              servers.graph.injectRawMessage(email, customFolder.id, rawFolderTrash);
+            }
+          } else if (providerKind === "ews") {
+            const emb = servers.ews.getMailbox(email);
+            const inboxId = emb.resolveFolder("inbox")?.id ?? "inbox";
+            const customFolder = emb.createFolder(customFolderName);
+            customFolderServerId = customFolder.id;
+            servers.ews.injectRawItem(email, inboxId, rawSnoozedTrash);
+            if (rawFolderTrash) {
+              servers.ews.injectRawItem(email, customFolder.id, rawFolderTrash);
+            }
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, customFolderServerId }));
+          return;
+        } else if (url === "/fault/setup-wave118-phase2") {
+          const providerKind = String(body.providerKind ?? "");
+          const accountId = String(body.accountId ?? "");
+          const email = String(body.email ?? "");
+          const customFolderName = String(body.customFolderName ?? "");
+          const customFolderServerId = String(body.customFolderServerId ?? "");
+          const snoozedTrashSubject = String(body.snoozedTrashSubject ?? "");
+          const filterId = String(body.filterId ?? "");
+          const filterName = String(body.filterName ?? "");
+          const matchToken = String(body.matchToken ?? "");
+          const rawIncoming = Buffer.from(String(body.rawIncomingBase64 ?? ""), "base64");
+
+          let customFolderLabelId: string | null = null;
+          if (providerKind === "msgraph" || providerKind === "ews") {
+            const lookupFolderLabel = (): { labelId: string | null; snoozedSynced: boolean } => {
+              if (!servers.dbPathRef.current) return { labelId: null, snoozedSynced: false };
+              const db = new DatabaseSync(servers.dbPathRef.current, { readOnly: true });
+              try {
+                let labelId: string | null = null;
+                const byName = db
+                  .prepare("SELECT id FROM labels WHERE account_id = ? AND lower(name) = lower(?) LIMIT 1")
+                  .get(accountId, customFolderName) as { id: string } | undefined;
+                if (byName?.id) {
+                  labelId = byName.id;
+                } else if (customFolderServerId) {
+                  const byServer = db
+                    .prepare("SELECT id FROM labels WHERE account_id = ? AND (id = ? OR imap_folder_path = ?) LIMIT 1")
+                    .get(accountId, customFolderServerId, customFolderServerId) as { id: string } | undefined;
+                  labelId = byServer?.id ?? null;
+                }
+                const snoozedRow = snoozedTrashSubject
+                  ? (db
+                      .prepare("SELECT 1 AS ok FROM messages WHERE account_id = ? AND subject = ? LIMIT 1")
+                      .get(accountId, snoozedTrashSubject) as { ok?: number } | undefined)
+                  : { ok: 1 };
+                return { labelId, snoozedSynced: Boolean(snoozedRow?.ok) };
+              } finally {
+                db.close();
+              }
+            };
+
+            const pollDeadline = Date.now() + 30_000;
+            let retriggered = false;
+            while (Date.now() < pollDeadline) {
+              const st = lookupFolderLabel();
+              if (st.labelId) customFolderLabelId = st.labelId;
+              if (st.labelId && st.snoozedSynced) break;
+              if (!retriggered && Date.now() > pollDeadline - 20_000) {
+                retriggered = true;
+                await servers.syncHook.triggerSync?.().catch(() => {});
+              }
+              await new Promise((r) => setTimeout(r, 600));
+            }
+            if (!customFolderLabelId) {
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, error: `Could not resolve customFolderLabelId for ${customFolderName}` }));
+              return;
+            }
+            const inserted = servers.syncHook.insertFilterRule
+              ? await servers.syncHook.insertFilterRule({
+                  id: filterId,
+                  accountId,
+                  name: filterName,
+                  criteria: { subject: matchToken },
+                  actions: { applyLabel: customFolderLabelId },
+                })
+              : false;
+            if (!inserted) {
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, error: "Failed to insert Exchange applyLabel filter rule" }));
+              return;
+            }
+            if (providerKind === "msgraph") {
+              const gmb = servers.graph.getMailbox(email);
+              const inboxId = gmb.resolveFolder("inbox")?.id ?? "inbox";
+              servers.graph.injectRawMessage(email, inboxId, rawIncoming);
+            } else {
+              const emb = servers.ews.getMailbox(email);
+              const inboxId = emb.resolveFolder("inbox")?.id ?? "inbox";
+              servers.ews.injectRawItem(email, inboxId, rawIncoming);
+            }
+          } else if (providerKind === "imap" || providerKind === "proton") {
+            const inserted = servers.syncHook.insertFilterRule
+              ? await servers.syncHook.insertFilterRule({
+                  id: filterId,
+                  accountId,
+                  name: filterName,
+                  criteria: { subject: matchToken },
+                  actions: { archive: true },
+                })
+              : false;
+            if (!inserted) {
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, error: "Failed to insert IMAP/Proton archive filter rule" }));
+              return;
+            }
+            const srv = providerKind === "imap" ? servers.imap : servers.proton;
+            srv.appendRawTo(email, "INBOX", rawIncoming, []);
+          } else {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: `Unsupported Phase 2 providerKind: ${providerKind}` }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, customFolderLabelId }));
+          return;
+        } else if (url === "/fault/ui-wave118-filter-fidelity") {
+          const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+          const targets = rawTargets.map((raw: unknown) => {
+            const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(t.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            return {
+              accountId: String(t.accountId ?? ""),
+              providerKind,
+              email: String(t.email ?? ""),
+              customFolderName: String(t.customFolderName ?? ""),
+              customFolderServerId: String(t.customFolderServerId ?? ""),
+              applyOnlySubject: String(t.applyOnlySubject ?? ""),
+              archiveIncomingSubject: String(t.archiveIncomingSubject ?? ""),
+              archiveExistingToken: String(t.archiveExistingToken ?? ""),
+              archiveExistingReadSubject: String(t.archiveExistingReadSubject ?? ""),
+              retroTrashToken: String(t.retroTrashToken ?? ""),
+              snoozedTrashSubject: String(t.snoozedTrashSubject ?? ""),
+              folderTrashSubject: String(t.folderTrashSubject ?? ""),
+            };
+          });
+          const result: ClientFilterActionFidelityCheck = servers.syncHook.uiWave118ClientFilterActionFidelityTest
+            ? await servers.syncHook.uiWave118ClientFilterActionFidelityTest({ targets })
+            : { ok: false, error: "uiWave118ClientFilterActionFidelityTest hook unavailable", cases: [] };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        } else if (url === "/fault/record-ui-wave118-filter-fidelity") {
+          const rawCases = Array.isArray(body.cases) ? body.cases : [];
+          const cases = rawCases.map((raw: unknown) => {
+            const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const pkRaw = String(c.providerKind ?? "gmail");
+            const providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews" =
+              pkRaw === "imap" || pkRaw === "proton" || pkRaw === "msgraph" || pkRaw === "ews" ? pkRaw : "gmail";
+            const toStrArr = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x)) : []);
+            return {
+              accountId: String(c.accountId ?? ""),
+              providerKind,
+              email: String(c.email ?? ""),
+              part1Tested: Boolean(c.part1Tested),
+              customFolderName: String(c.customFolderName ?? ""),
+              customFolderServerId: String(c.customFolderServerId ?? ""),
+              customFolderLabelId: typeof c.customFolderLabelId === "string" ? c.customFolderLabelId : null,
+              applyOnlySubject: String(c.applyOnlySubject ?? ""),
+              applyOnlyThreadId: typeof c.applyOnlyThreadId === "string" ? c.applyOnlyThreadId : null,
+              applyOnlyImapFolderBeforeArchive:
+                typeof c.applyOnlyImapFolderBeforeArchive === "string" ? c.applyOnlyImapFolderBeforeArchive : null,
+              applyOnlyLabelsBeforeArchive: toStrArr(c.applyOnlyLabelsBeforeArchive),
+              applyOnlyVisibleInInboxUi: Boolean(c.applyOnlyVisibleInInboxUi),
+              applyOnlyArchiveClicked: Boolean(c.applyOnlyArchiveClicked),
+              applyOnlyLabelsAfterArchive: toStrArr(c.applyOnlyLabelsAfterArchive),
+              applyOnlyImapFolderAfterArchive:
+                typeof c.applyOnlyImapFolderAfterArchive === "string" ? c.applyOnlyImapFolderAfterArchive : null,
+              serverApplyOnlyFolderId: null,
+              serverApplyOnlyFolderName: null,
+              serverArchiveFolderId: null,
+              part2Tested: Boolean(c.part2Tested),
+              archiveIncomingSubject: String(c.archiveIncomingSubject ?? ""),
+              archiveIncomingThreadId: typeof c.archiveIncomingThreadId === "string" ? c.archiveIncomingThreadId : null,
+              archiveIncomingLabels: toStrArr(c.archiveIncomingLabels),
+              archiveExistingReadSubject: String(c.archiveExistingReadSubject ?? ""),
+              archiveExistingReadThreadId:
+                typeof c.archiveExistingReadThreadId === "string" ? c.archiveExistingReadThreadId : null,
+              archiveExistingRetroApplied: Boolean(c.archiveExistingRetroApplied),
+              archiveExistingReadLabels: toStrArr(c.archiveExistingReadLabels),
+              serverIncomingSidecarPersonalLabels: null,
+              serverExistingReadSidecarPersonalLabels: null,
+              part3Tested: Boolean(c.part3Tested),
+              snoozedTrashSubject: String(c.snoozedTrashSubject ?? ""),
+              snoozedTrashThreadId: typeof c.snoozedTrashThreadId === "string" ? c.snoozedTrashThreadId : null,
+              snoozedInitially: Boolean(c.snoozedInitially),
+              retroTrashApplied: Boolean(c.retroTrashApplied),
+              snoozedTrashLabelsAfter: toStrArr(c.snoozedTrashLabelsAfter),
+              snoozedTrashIsSnoozedAfter: typeof c.snoozedTrashIsSnoozedAfter === "number" ? c.snoozedTrashIsSnoozedAfter : null,
+              snoozedTrashSnoozeUntilAfter:
+                typeof c.snoozedTrashSnoozeUntilAfter === "number" ? c.snoozedTrashSnoozeUntilAfter : null,
+              snoozedTrashStillVisibleInSnoozedUi: Boolean(c.snoozedTrashStillVisibleInSnoozedUi),
+              serverSnoozedTrashSidecarPersonalLabels: null,
+              folderTrashTested: Boolean(c.folderTrashTested),
+              folderTrashSubject: String(c.folderTrashSubject ?? ""),
+              folderTrashThreadId: typeof c.folderTrashThreadId === "string" ? c.folderTrashThreadId : null,
+              folderTrashLabelsAfter: toStrArr(c.folderTrashLabelsAfter),
+              folderTrashImapFolderAfter:
+                typeof c.folderTrashImapFolderAfter === "string" ? c.folderTrashImapFolderAfter : null,
+              serverFolderTrashFolderId: null,
+              serverFolderTrashFolderName: null,
+              serverDeletedItemsFolderId: null,
+              caseError: typeof c.caseError === "string" ? c.caseError : null,
+            };
+          });
+          servers.clientFilterActionFidelityExpectations.push({
+            ok: Boolean(body.ok),
+            error: typeof body.error === "string" ? body.error : null,
+            cases,
+          });
         } else if (url === "/fault/ui-unified-move-to-folder") {
           const activeEmail = String(body.activeEmail ?? "");
           const targetAccountId = String(body.targetAccountId ?? "");
@@ -7794,6 +9266,129 @@ async function main(): Promise<void> {
       imapEmail: string;
       imapSpamSubject: string;
     }) => Promise<SpamTrashUnsubscribeArchiveHijackCheck>;
+    uiWave106ExchangeCustomFolderTrashUndoTest?: (params: {
+      graphAccountId: string;
+      graphEmail: string;
+      graphFolderName: string;
+      graphFolderId: string;
+      graphSubject: string;
+      ewsAccountId: string;
+      ewsEmail: string;
+      ewsFolderName: string;
+      ewsFolderId: string;
+      ewsSubject: string;
+    }) => Promise<ExchangeCustomFolderTrashUndoCheck>;
+    uiWave110ExchangeTrashSpamArchiveNoopTest?: (params: {
+      graphAccountId: string;
+      graphEmail: string;
+      graphTrashSubject: string;
+      graphSpamSubject: string;
+      ewsAccountId: string;
+      ewsEmail: string;
+      ewsTrashSubject: string;
+      ewsSpamSubject: string;
+    }) => Promise<ExchangeTrashSpamArchiveNoopCheck>;
+    uiWave111OfflineUndoZombieQueueTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "msgraph" | "ews" | "imap";
+        email: string;
+        archiveSubject: string;
+        trashSubject: string;
+      }>;
+    }) => Promise<OfflineUndoZombieQueueCheck>;
+    uiWave112OfflineGmailBatchModifyTest?: (params: {
+      accountId: string;
+      email: string;
+      trashArchiveSubjects: [string, string];
+      spamArchiveSubjects: [string, string];
+      trashSpamSubjects: [string, string];
+    }) => Promise<OfflineGmailBatchModifyCheck>;
+    uiWave113ExchangeRepliedThreadUndoTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "msgraph" | "ews";
+        email: string;
+        archiveSubjectToken: string;
+        trashSubjectToken: string;
+      }>;
+    }) => Promise<ExchangeRepliedThreadUndoCheck>;
+    uiWave114DateFilterSearchAndSmartFolderTest?: (params: {
+      wavePrefix: string;
+      cutoffDate: string;
+      cutoffMs: number;
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "msgraph";
+        email: string;
+        accountTag: string;
+        oldSubject: string;
+        newSubject: string;
+      }>;
+    }) => Promise<DateFilterSearchCheck>;
+    uiWave115CustomFolderMoveTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        folderAName: string;
+        folderBName: string;
+        folderAServerId: string;
+        folderBServerId: string;
+        subjectToFolderB: string;
+        subjectToInbox: string;
+      }>;
+    }) => Promise<CustomFolderMoveCheck>;
+    uiWave116DraftResumeFidelityTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        draftASubject: string;
+        draftAAttachmentName: string;
+        draftAAttachmentPayload: string;
+        editedBodyToken: string;
+        draftBSubject: string;
+        draftBAttachmentName: string;
+        draftBAttachmentPayload: string;
+        draftBBodyToken: string;
+        parentMessageId: string;
+      }>;
+    }) => Promise<DraftResumeFidelityCheck>;
+    uiWave117ResumedDraftCleanupAndSchedUndoTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        draftASubject: string;
+        draftABodyToken: string;
+        draftBSubject: string;
+        draftBBodyToken: string;
+        parentSubject: string;
+        parentQuoteToken: string;
+        draftCSubject: string;
+        draftCBodyToken: string;
+        schedUndoSubject?: string;
+        schedUndoQuoteToken?: string;
+      }>;
+      schedUndoAuthoredToken: string;
+    }) => Promise<ResumedDraftCleanupAndSchedUndoCheck>;
+    uiWave118ClientFilterActionFidelityTest?: (params: {
+      targets: Array<{
+        accountId: string;
+        providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+        email: string;
+        customFolderName: string;
+        customFolderServerId: string;
+        applyOnlySubject: string;
+        archiveIncomingSubject: string;
+        archiveExistingToken: string;
+        archiveExistingReadSubject: string;
+        retroTrashToken: string;
+        snoozedTrashSubject: string;
+        folderTrashSubject: string;
+      }>;
+    }) => Promise<ClientFilterActionFidelityCheck>;
     uiReplyThreadingSend?: (params: {
       accountId: string;
       email: string;
@@ -8231,6 +9826,16 @@ async function main(): Promise<void> {
   const exchangeArchivedTrashUndoExpectations: ExchangeArchivedTrashUndoCheck[] = [];
   const exchangeDndArchiveHijackExpectations: ExchangeDndArchiveHijackCheck[] = [];
   const spamTrashUnsubscribeArchiveHijackExpectations: SpamTrashUnsubscribeArchiveHijackCheck[] = [];
+  const exchangeCustomFolderTrashUndoExpectations: ExchangeCustomFolderTrashUndoCheck[] = [];
+  const exchangeTrashSpamArchiveNoopExpectations: ExchangeTrashSpamArchiveNoopCheck[] = [];
+  const offlineUndoZombieQueueExpectations: OfflineUndoZombieQueueCheck[] = [];
+  const offlineGmailBatchModifyExpectations: OfflineGmailBatchModifyCheck[] = [];
+  const exchangeRepliedThreadUndoExpectations: ExchangeRepliedThreadUndoCheck[] = [];
+  const dateFilterSearchExpectations: DateFilterSearchCheck[] = [];
+  const customFolderMoveExpectations: CustomFolderMoveCheck[] = [];
+  const draftResumeFidelityExpectations: DraftResumeFidelityCheck[] = [];
+  const resumedDraftCleanupExpectations: ResumedDraftCleanupAndSchedUndoCheck[] = [];
+  const clientFilterActionFidelityExpectations: ClientFilterActionFidelityCheck[] = [];
   const attrGtBeaconHits: Array<{ path: string; method: string; timestamp: string }> = [];
   const replyDraftPreserveExpectations: Array<{
     accountId: string;
@@ -8425,7 +10030,7 @@ async function main(): Promise<void> {
       protonSmtp.start(0),
       ews.start(0),
       graph.start(0),
-      startAdminServer({ gmail, imap, proton, ews, graph, deletedSubjects, flagExpectations, deletedFolders, movedMessages, renamedFolders, categoryExpectations, partialExpungeExpectations, attachmentPreservationExpectations, crossFolderDeltaExpectations, spamTrashExpectations, multiFlagExpectations, draftLifecycleExpectations, crossDeltaThreadExpectations, partialFolderDeleteExpectations, rendererProbeExpectations, searchProbeExpectations, sidecarSpoofExpectations, nestedSpecialFolderExpectations, multiFolderCopyExpectations, multiFolderCopyLifecycleExpectations, multiFolderFolderLifecycleExpectations, historicalCursorResetExpectations, lateRootReparentLabelExpectations, clientFilterExpectations, clientFilterRoutingExpectations, nonInboxTrashExpectations, permanentDeleteExpectations, uiSendExpectations, uiMoveToFolderExpectations, uiDraftDeleteExpectations, uiUnsubscribeExpectations, uiReplyHeaderInjectionExpectations, uiForwardAttachmentExpectations, uiSnoozeExpectations, uiScheduledSendExpectations, uiDraftResumeExpectations, uiSpamExpectations, uiQuickStepExpectations, uiLabelLifecycleExpectations, uiMuteExpectations, uiCalendarInviteExpectations, uiReplyAllExpectations, uiPinReparentExpectations, uiViewSourceExpectations, uiUndoActionExpectations, beaconHits, quoteBeaconHits, ssrfUnsubscribeHits, inlineCidObservations, contextReplyObservations, contextReplyBeaconHits, printObservations, printBeaconHits, quotedCssEntityObservations, cssEntityBeaconHits, quotedWhitespaceBeaconObservations, wsImgBeaconHits, quotedCssParenEscBeaconObservations, cssParenEscBeaconHits, attrGtBeaconObservations, attrGtBeaconHits, filterPreviewRetroactiveLeakExpectations, moveToFolderCreateLabelExpectations, crossAccountContactExpansionExpectations, modalShortcutBleedthroughExpectations, accountListLeakExpectations, snoozedActionCorruptionExpectations, nonMailShortcutBleedthroughExpectations, categoryAndBadgeTrashLeakExpectations, snoozedMoveToFolderExpectations, dndSidebarCorruptionExpectations, bundledInboxCorruptionExpectations, openedUnreadZombieAndDraftBadgeExpectations, draftBadgeLiveDesyncExpectations, staleReadingPaneToggleExpectations, trashSpamArchiveMutualExclusionExpectations, trashSpamSnoozeCorruptionExpectations, nonInboxUndoInboxInjectionExpectations, snoozeUndoAndSpamMuteExpectations, electronFsIpcPathTraversalExpectations, dndSnoozeAndEwsFolderCorruptionExpectations, exchangeArchivedTrashUndoExpectations, exchangeDndArchiveHijackExpectations, spamTrashUnsubscribeArchiveHijackExpectations, replyDraftPreserveExpectations, emptyTrashPreserveExpectations, actionBarPermDeletePreserveExpectations, replyThreadingExpectations, inlineForwardExpectations, unifiedMoveExpectations, exchangeFolderMoveExpectations, unifiedContextMenuForwardExpectations, unifiedComposerSigTemplateExpectations, unifiedCommandPaletteSpamExpectations, unifiedUndoTrashExpectations, unifiedTrashLeakExpectations, unifiedSnoozePinExpectations, attachmentLibrarySpamTrashLeakExpectations, attachmentMoveRekeyExpectations, smartFolderTrashSpamLeakExpectations, unifiedComposerAvailabilityExpectations, contactSidebarLeakExpectations, tasksAccountScopeExpectations, searchBulkSelectExpectations, settingsPeopleAndAutocompleteLeakExpectations, replyDraftFollowupExpectations, scheduledSendUndoAndReplyExpectations, inlineReplyUndoSendExpectations, syncHook, dbPathRef }),
+      startAdminServer({ gmail, imap, proton, ews, graph, deletedSubjects, flagExpectations, deletedFolders, movedMessages, renamedFolders, categoryExpectations, partialExpungeExpectations, attachmentPreservationExpectations, crossFolderDeltaExpectations, spamTrashExpectations, multiFlagExpectations, draftLifecycleExpectations, crossDeltaThreadExpectations, partialFolderDeleteExpectations, rendererProbeExpectations, searchProbeExpectations, sidecarSpoofExpectations, nestedSpecialFolderExpectations, multiFolderCopyExpectations, multiFolderCopyLifecycleExpectations, multiFolderFolderLifecycleExpectations, historicalCursorResetExpectations, lateRootReparentLabelExpectations, clientFilterExpectations, clientFilterRoutingExpectations, nonInboxTrashExpectations, permanentDeleteExpectations, uiSendExpectations, uiMoveToFolderExpectations, uiDraftDeleteExpectations, uiUnsubscribeExpectations, uiReplyHeaderInjectionExpectations, uiForwardAttachmentExpectations, uiSnoozeExpectations, uiScheduledSendExpectations, uiDraftResumeExpectations, uiSpamExpectations, uiQuickStepExpectations, uiLabelLifecycleExpectations, uiMuteExpectations, uiCalendarInviteExpectations, uiReplyAllExpectations, uiPinReparentExpectations, uiViewSourceExpectations, uiUndoActionExpectations, beaconHits, quoteBeaconHits, ssrfUnsubscribeHits, inlineCidObservations, contextReplyObservations, contextReplyBeaconHits, printObservations, printBeaconHits, quotedCssEntityObservations, cssEntityBeaconHits, quotedWhitespaceBeaconObservations, wsImgBeaconHits, quotedCssParenEscBeaconObservations, cssParenEscBeaconHits, attrGtBeaconObservations, attrGtBeaconHits, filterPreviewRetroactiveLeakExpectations, moveToFolderCreateLabelExpectations, crossAccountContactExpansionExpectations, modalShortcutBleedthroughExpectations, accountListLeakExpectations, snoozedActionCorruptionExpectations, nonMailShortcutBleedthroughExpectations, categoryAndBadgeTrashLeakExpectations, snoozedMoveToFolderExpectations, dndSidebarCorruptionExpectations, bundledInboxCorruptionExpectations, openedUnreadZombieAndDraftBadgeExpectations, draftBadgeLiveDesyncExpectations, staleReadingPaneToggleExpectations, trashSpamArchiveMutualExclusionExpectations, trashSpamSnoozeCorruptionExpectations, nonInboxUndoInboxInjectionExpectations, snoozeUndoAndSpamMuteExpectations, electronFsIpcPathTraversalExpectations, dndSnoozeAndEwsFolderCorruptionExpectations, exchangeArchivedTrashUndoExpectations, exchangeDndArchiveHijackExpectations, spamTrashUnsubscribeArchiveHijackExpectations, exchangeCustomFolderTrashUndoExpectations, exchangeTrashSpamArchiveNoopExpectations, offlineUndoZombieQueueExpectations, offlineGmailBatchModifyExpectations, exchangeRepliedThreadUndoExpectations, dateFilterSearchExpectations, customFolderMoveExpectations, draftResumeFidelityExpectations, resumedDraftCleanupExpectations, clientFilterActionFidelityExpectations, replyDraftPreserveExpectations, emptyTrashPreserveExpectations, actionBarPermDeletePreserveExpectations, replyThreadingExpectations, inlineForwardExpectations, unifiedMoveExpectations, exchangeFolderMoveExpectations, unifiedContextMenuForwardExpectations, unifiedComposerSigTemplateExpectations, unifiedCommandPaletteSpamExpectations, unifiedUndoTrashExpectations, unifiedTrashLeakExpectations, unifiedSnoozePinExpectations, attachmentLibrarySpamTrashLeakExpectations, attachmentMoveRekeyExpectations, smartFolderTrashSpamLeakExpectations, unifiedComposerAvailabilityExpectations, contactSidebarLeakExpectations, tasksAccountScopeExpectations, searchBulkSelectExpectations, settingsPeopleAndAutocompleteLeakExpectations, replyDraftFollowupExpectations, scheduledSendUndoAndReplyExpectations, inlineReplyUndoSendExpectations, syncHook, dbPathRef }),
     ]);
 
   const manifest: ChaosManifest = {
@@ -8552,6 +10157,16 @@ async function main(): Promise<void> {
   syncHook.uiWave103ExchangeArchivedTrashUndoTest = (params) => oracle.uiWave103ExchangeArchivedTrashUndoTest(params);
   syncHook.uiWave104ExchangeDndArchiveHijackTest = (params) => oracle.uiWave104ExchangeDndArchiveHijackTest(params);
   syncHook.uiWave105SpamTrashUnsubscribeArchiveHijackTest = (params) => oracle.uiWave105SpamTrashUnsubscribeArchiveHijackTest(params);
+  syncHook.uiWave106ExchangeCustomFolderTrashUndoTest = (params) => oracle.uiWave106ExchangeCustomFolderTrashUndoTest(params);
+  syncHook.uiWave110ExchangeTrashSpamArchiveNoopTest = (params) => oracle.uiWave110ExchangeTrashSpamArchiveNoopTest(params);
+  syncHook.uiWave111OfflineUndoZombieQueueTest = (params) => oracle.uiWave111OfflineUndoZombieQueueTest(params);
+  syncHook.uiWave112OfflineGmailBatchModifyTest = (params) => oracle.uiWave112OfflineGmailBatchModifyTest(params);
+  syncHook.uiWave113ExchangeRepliedThreadUndoTest = (params) => oracle.uiWave113ExchangeRepliedThreadUndoTest(params);
+  syncHook.uiWave114DateFilterSearchAndSmartFolderTest = (params) => oracle.uiWave114DateFilterSearchAndSmartFolderTest(params);
+  syncHook.uiWave115CustomFolderMoveTest = (params) => oracle.uiWave115CustomFolderMoveTest(params);
+  syncHook.uiWave116DraftResumeFidelityTest = (params) => oracle.uiWave116DraftResumeFidelityTest(params);
+  syncHook.uiWave117ResumedDraftCleanupAndSchedUndoTest = (params) => oracle.uiWave117ResumedDraftCleanupAndSchedUndoTest(params);
+  syncHook.uiWave118ClientFilterActionFidelityTest = (params) => oracle.uiWave118ClientFilterActionFidelityTest(params);
   syncHook.uiReplyThreadingSend = (params) => oracle.uiReplyThreadingSend(params);
   syncHook.uiInlineForwardTest = (params) => oracle.uiInlineForwardTest(params);
   syncHook.uiUnifiedMoveToFolder = (params) => oracle.uiUnifiedMoveToFolder(params);
@@ -9689,6 +11304,673 @@ async function main(): Promise<void> {
         };
       });
       oracle.checkUiSpamTrashUnsubscribeArchiveHijack(enrichedWave105);
+    }
+    if (exchangeCustomFolderTrashUndoExpectations.length > 0) {
+      const enrichedWave106: ExchangeCustomFolderTrashUndoCheck[] = exchangeCustomFolderTrashUndoExpectations.map((chk) => {
+        const gmb = graph.getMailbox(chk.graphEmail);
+        const gArchiveId = gmb.resolveFolder("archive")?.id;
+        const gTrashId = gmb.resolveFolder("deleteditems")?.id;
+        const gMsg = [...gmb.messages.values()].find((m) => m.subject === chk.graphSubject);
+        const gFolderName = gMsg ? (gmb.folders.get(gMsg.parentFolderId)?.displayName ?? gMsg.parentFolderId) : "missing";
+
+        const emb = ews.getMailbox(chk.ewsEmail);
+        const eArchiveId = emb.resolveFolder("archive")?.id;
+        const eTrashId = emb.resolveFolder("deleteditems")?.id;
+        const eItem = [...emb.items.values()].find((i) => i.subject === chk.ewsSubject);
+        const eFolderName = eItem ? (emb.folders.get(eItem.parentFolderId)?.displayName ?? eItem.parentFolderId) : "missing";
+
+        return {
+          ...chk,
+          graphServerInCustomFolder: Boolean(gMsg && chk.graphFolderId && gMsg.parentFolderId === chk.graphFolderId),
+          graphServerInArchive: Boolean(gMsg && gArchiveId && gMsg.parentFolderId === gArchiveId),
+          graphServerInTrash: Boolean(gMsg && gTrashId && gMsg.parentFolderId === gTrashId),
+          graphServerLocation: gMsg ? `folder=${gFolderName} (${gMsg.parentFolderId})` : "missing",
+          ewsServerInCustomFolder: Boolean(eItem && chk.ewsFolderId && eItem.parentFolderId === chk.ewsFolderId),
+          ewsServerInArchive: Boolean(eItem && eArchiveId && eItem.parentFolderId === eArchiveId),
+          ewsServerInTrash: Boolean(eItem && eTrashId && eItem.parentFolderId === eTrashId),
+          ewsServerLocation: eItem ? `folder=${eFolderName} (${eItem.parentFolderId})` : "missing",
+        };
+      });
+      oracle.checkUiExchangeCustomFolderTrashUndo(enrichedWave106);
+    }
+    if (exchangeTrashSpamArchiveNoopExpectations.length > 0) {
+      const enrichedWave110: ExchangeTrashSpamArchiveNoopCheck[] = exchangeTrashSpamArchiveNoopExpectations.map((chk) => {
+        const gmb = graph.getMailbox(chk.graphEmail);
+        const gArchiveId = gmb.resolveFolder("archive")?.id;
+        const gTrashId = gmb.resolveFolder("deleteditems")?.id;
+        const gSpamId = gmb.resolveFolder("junkemail")?.id;
+
+        const enrichGraph = (c: ExchangeTrashSpamArchiveNoopCheck["graphTrash"]) => {
+          const msg = [...gmb.messages.values()].find((m) => m.subject === c.subject);
+          const folderName = msg ? (gmb.folders.get(msg.parentFolderId)?.displayName ?? msg.parentFolderId) : "missing";
+          return {
+            ...c,
+            serverInArchive: Boolean(msg && gArchiveId && msg.parentFolderId === gArchiveId),
+            serverInTrash: Boolean(msg && gTrashId && msg.parentFolderId === gTrashId),
+            serverInSpam: Boolean(msg && gSpamId && msg.parentFolderId === gSpamId),
+            serverLocation: msg ? `folder=${folderName} (${msg.parentFolderId})` : "missing",
+          };
+        };
+
+        const emb = ews.getMailbox(chk.ewsEmail);
+        const eArchiveId = emb.resolveFolder("archive")?.id;
+        const eTrashId = emb.resolveFolder("deleteditems")?.id;
+        const eSpamId = emb.resolveFolder("junkemail")?.id;
+
+        const enrichEws = (c: ExchangeTrashSpamArchiveNoopCheck["ewsTrash"]) => {
+          const item = [...emb.items.values()].find((i) => i.subject === c.subject);
+          const folderName = item ? (emb.folders.get(item.parentFolderId)?.displayName ?? item.parentFolderId) : "missing";
+          return {
+            ...c,
+            serverInArchive: Boolean(item && eArchiveId && item.parentFolderId === eArchiveId),
+            serverInTrash: Boolean(item && eTrashId && item.parentFolderId === eTrashId),
+            serverInSpam: Boolean(item && eSpamId && item.parentFolderId === eSpamId),
+            serverLocation: item ? `folder=${folderName} (${item.parentFolderId})` : "missing",
+          };
+        };
+
+        return {
+          ...chk,
+          graphTrash: enrichGraph(chk.graphTrash),
+          graphSpam: enrichGraph(chk.graphSpam),
+          ewsTrash: enrichEws(chk.ewsTrash),
+          ewsSpam: enrichEws(chk.ewsSpam),
+        };
+      });
+      oracle.checkUiExchangeTrashSpamArchiveNoop(enrichedWave110);
+    }
+    if (offlineUndoZombieQueueExpectations.length > 0) {
+      const enrichedWave111: OfflineUndoZombieQueueCheck[] = offlineUndoZombieQueueExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          if (c.providerKind === "gmail") {
+            const gmb = gmail.getMailbox(c.email);
+            const msg = [...gmb.messages.values()].find((m) => m.subject === c.subject);
+            const labels = msg?.labelIds ?? [];
+            const inInbox = labels.includes("INBOX");
+            const inTrash = labels.includes("TRASH");
+            const inArchive = Boolean(msg) && !inInbox && !inTrash && !labels.includes("SPAM");
+            return {
+              ...c,
+              serverChecked: true,
+              serverInInbox: inInbox,
+              serverInArchive: inArchive,
+              serverInTrash: inTrash,
+              serverLocation: msg ? `labels=[${labels.join(",")}]` : "missing",
+            };
+          }
+          if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            const inboxId = gmb.resolveFolder("inbox")?.id;
+            const archiveId = gmb.resolveFolder("archive")?.id;
+            const trashId = gmb.resolveFolder("deleteditems")?.id;
+            const msg = [...gmb.messages.values()].find((m) => m.subject === c.subject);
+            const folderName = msg ? (gmb.folders.get(msg.parentFolderId)?.displayName ?? msg.parentFolderId) : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverInInbox: Boolean(msg && inboxId && msg.parentFolderId === inboxId),
+              serverInArchive: Boolean(msg && archiveId && msg.parentFolderId === archiveId),
+              serverInTrash: Boolean(msg && trashId && msg.parentFolderId === trashId),
+              serverLocation: msg ? `folder=${folderName} (${msg.parentFolderId})` : "missing",
+            };
+          }
+          if (c.providerKind === "ews") {
+            const emb = ews.getMailbox(c.email);
+            const inboxId = emb.resolveFolder("inbox")?.id;
+            const archiveId = emb.resolveFolder("archive")?.id;
+            const trashId = emb.resolveFolder("deleteditems")?.id;
+            const item = [...emb.items.values()].find((i) => i.subject === c.subject);
+            const folderName = item ? (emb.folders.get(item.parentFolderId)?.displayName ?? item.parentFolderId) : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverInInbox: Boolean(item && inboxId && item.parentFolderId === inboxId),
+              serverInArchive: Boolean(item && archiveId && item.parentFolderId === archiveId),
+              serverInTrash: Boolean(item && trashId && item.parentFolderId === trashId),
+              serverLocation: item ? `folder=${folderName} (${item.parentFolderId})` : "missing",
+            };
+          }
+          // IMAP stores archive/trash in CRDT conversation labels (not IMAP folder moves),
+          // so SQLite thread_labels + sidecar reconciliation is authoritative.
+          return {
+            ...c,
+            serverChecked: false,
+            serverInInbox: true,
+            serverInArchive: false,
+            serverInTrash: false,
+            serverLocation: "imap-crdt-labels",
+          };
+        }),
+      }));
+      oracle.checkUiOfflineUndoZombieQueue(enrichedWave111);
+    }
+    if (offlineGmailBatchModifyExpectations.length > 0) {
+      const enrichedWave112: OfflineGmailBatchModifyCheck[] = offlineGmailBatchModifyExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          const gmb = gmail.getMailbox(c.email);
+          const msg = [...gmb.messages.values()].find((m) => m.subject === c.subject);
+          return {
+            ...c,
+            serverChecked: true,
+            serverLabels: [...(msg?.labelIds ?? [])].sort(),
+          };
+        }),
+      }));
+      oracle.checkUiOfflineGmailBatchModify(enrichedWave112);
+    }
+    if (exchangeRepliedThreadUndoExpectations.length > 0) {
+      const enrichedWave113: ExchangeRepliedThreadUndoCheck[] = exchangeRepliedThreadUndoExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            const inboxId = gmb.resolveFolder("inbox")?.id;
+            const sentId = gmb.resolveFolder("sentitems")?.id;
+            const archiveId = gmb.resolveFolder("archive")?.id;
+            const trashId = gmb.resolveFolder("deleteditems")?.id;
+            const matching = [...gmb.messages.values()].filter((m) => m.subject.includes(c.subjectToken));
+            const recvMsg = matching.find((m) => !m.subject.startsWith("Re:")) ?? matching[0];
+            const replyMsg = matching.find((m) => m.subject.startsWith("Re:"));
+            const folderName = (fid: string | undefined) =>
+              fid ? `${gmb.folders.get(fid)?.displayName ?? fid} (${fid})` : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverRecvInInbox: Boolean(recvMsg && inboxId && recvMsg.parentFolderId === inboxId),
+              serverRecvInSent: Boolean(recvMsg && sentId && recvMsg.parentFolderId === sentId),
+              serverRecvInArchive: Boolean(recvMsg && archiveId && recvMsg.parentFolderId === archiveId),
+              serverRecvInTrash: Boolean(recvMsg && trashId && recvMsg.parentFolderId === trashId),
+              serverRecvLocation: recvMsg ? folderName(recvMsg.parentFolderId) : "missing",
+              serverReplyInSent: Boolean(replyMsg && sentId && replyMsg.parentFolderId === sentId),
+              serverReplyLocation: replyMsg ? folderName(replyMsg.parentFolderId) : "missing",
+            };
+          } else {
+            const emb = ews.getMailbox(c.email);
+            const inboxId = emb.resolveFolder("inbox")?.id;
+            const sentId = emb.resolveFolder("sentitems")?.id;
+            const archiveId = emb.resolveFolder("archive")?.id;
+            const trashId = emb.resolveFolder("deleteditems")?.id;
+            const matching = [...emb.items.values()].filter((i) => i.subject.includes(c.subjectToken));
+            const recvItem = matching.find((i) => !i.subject.startsWith("Re:")) ?? matching[0];
+            const replyItem = matching.find((i) => i.subject.startsWith("Re:"));
+            const folderName = (fid: string | undefined) =>
+              fid ? `${emb.folders.get(fid)?.displayName ?? fid} (${fid})` : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverRecvInInbox: Boolean(recvItem && inboxId && recvItem.parentFolderId === inboxId),
+              serverRecvInSent: Boolean(recvItem && sentId && recvItem.parentFolderId === sentId),
+              serverRecvInArchive: Boolean(recvItem && archiveId && recvItem.parentFolderId === archiveId),
+              serverRecvInTrash: Boolean(recvItem && trashId && recvItem.parentFolderId === trashId),
+              serverRecvLocation: recvItem ? folderName(recvItem.parentFolderId) : "missing",
+              serverReplyInSent: Boolean(replyItem && sentId && replyItem.parentFolderId === sentId),
+              serverReplyLocation: replyItem ? folderName(replyItem.parentFolderId) : "missing",
+            };
+          }
+        }),
+      }));
+      oracle.checkUiExchangeRepliedThreadUndo(enrichedWave113);
+    }
+    if (dateFilterSearchExpectations.length > 0) {
+      oracle.checkUiDateFilterSearchAndSmartFolder(dateFilterSearchExpectations);
+    }
+    if (customFolderMoveExpectations.length > 0) {
+      const enrichedWave115: CustomFolderMoveCheck[] = customFolderMoveExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          if (c.providerKind === "gmail") {
+            const gmb = gmail.getMailbox(c.email);
+            const msgToB = [...gmb.messages.values()].find((m) => m.subject === c.subjectToFolderB);
+            const msgToInbox = [...gmb.messages.values()].find((m) => m.subject === c.subjectToInbox);
+            return {
+              ...c,
+              serverChecked: true,
+              serverToFolderBHasFolderA: Boolean(msgToB && msgToB.labelIds.includes(c.folderAServerId)),
+              serverToFolderBHasFolderB: Boolean(msgToB && msgToB.labelIds.includes(c.folderBServerId)),
+              serverToFolderBLocation: msgToB ? `labels=[${msgToB.labelIds.join(",")}]` : "missing",
+              serverToInboxHasFolderA: Boolean(msgToInbox && msgToInbox.labelIds.includes(c.folderAServerId)),
+              serverToInboxHasInbox: Boolean(msgToInbox && msgToInbox.labelIds.includes("INBOX")),
+              serverToInboxLocation: msgToInbox ? `labels=[${msgToInbox.labelIds.join(",")}]` : "missing",
+            };
+          }
+          if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            const inboxId = gmb.resolveFolder("inbox")?.id;
+            const msgToB = [...gmb.messages.values()].find((m) => m.subject === c.subjectToFolderB);
+            const msgToInbox = [...gmb.messages.values()].find((m) => m.subject === c.subjectToInbox);
+            const fmt = (fid: string | undefined) =>
+              fid ? `folder=${gmb.folders.get(fid)?.displayName ?? fid} (${fid})` : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverToFolderBHasFolderA: Boolean(msgToB && msgToB.parentFolderId === c.folderAServerId),
+              serverToFolderBHasFolderB: Boolean(msgToB && msgToB.parentFolderId === c.folderBServerId),
+              serverToFolderBLocation: fmt(msgToB?.parentFolderId),
+              serverToInboxHasFolderA: Boolean(msgToInbox && msgToInbox.parentFolderId === c.folderAServerId),
+              serverToInboxHasInbox: Boolean(msgToInbox && inboxId && msgToInbox.parentFolderId === inboxId),
+              serverToInboxLocation: fmt(msgToInbox?.parentFolderId),
+            };
+          }
+          if (c.providerKind === "ews") {
+            const emb = ews.getMailbox(c.email);
+            const inboxId = emb.resolveFolder("inbox")?.id;
+            const itemToB = [...emb.items.values()].find((i) => i.subject === c.subjectToFolderB);
+            const itemToInbox = [...emb.items.values()].find((i) => i.subject === c.subjectToInbox);
+            const fmt = (fid: string | undefined) =>
+              fid ? `folder=${emb.folders.get(fid)?.displayName ?? fid} (${fid})` : "missing";
+            return {
+              ...c,
+              serverChecked: true,
+              serverToFolderBHasFolderA: Boolean(itemToB && itemToB.parentFolderId === c.folderAServerId),
+              serverToFolderBHasFolderB: Boolean(itemToB && itemToB.parentFolderId === c.folderBServerId),
+              serverToFolderBLocation: fmt(itemToB?.parentFolderId),
+              serverToInboxHasFolderA: Boolean(itemToInbox && itemToInbox.parentFolderId === c.folderAServerId),
+              serverToInboxHasInbox: Boolean(itemToInbox && inboxId && itemToInbox.parentFolderId === inboxId),
+              serverToInboxLocation: fmt(itemToInbox?.parentFolderId),
+            };
+          }
+          // IMAP & Proton keep IMAP folders unchanged and persist conversation labels in CRDT sidecar;
+          // post-sync SQLite check verifies both local and synced CRDT label state.
+          return {
+            ...c,
+            serverChecked: false,
+            serverToFolderBLocation: "imap-crdt-sidecar",
+            serverToInboxLocation: "imap-crdt-sidecar",
+          };
+        }),
+      }));
+      oracle.checkUiCustomFolderMove(enrichedWave115);
+    }
+    if (draftResumeFidelityExpectations.length > 0) {
+      const extractThreadingHeaders = (raw?: Buffer): { inReplyTo: string | null; references: string | null } => {
+        if (!raw) return { inReplyTo: null, references: null };
+        const text = raw.toString("utf8");
+        const sep = text.indexOf("\r\n\r\n");
+        const lfSep = text.indexOf("\n\n");
+        const headerBlock =
+          sep >= 0 ? text.slice(0, sep) : lfSep >= 0 ? text.slice(0, lfSep) : text;
+        const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, " ");
+        let inReplyTo: string | null = null;
+        let references: string | null = null;
+        for (const line of unfolded.split(/\r?\n/)) {
+          const colon = line.indexOf(":");
+          if (colon <= 0) continue;
+          const name = line.slice(0, colon).trim().toLowerCase();
+          const val = line.slice(colon + 1).trim();
+          if (name === "in-reply-to" && inReplyTo === null) inReplyTo = val;
+          if (name === "references" && references === null) references = val;
+        }
+        return { inReplyTo, references };
+      };
+      const rawContainsPayload = (raw: Buffer | undefined, payload: string): boolean => {
+        if (!raw) return false;
+        const str = raw.toString("utf8");
+        const b64 = Buffer.from(payload, "utf8").toString("base64");
+        return str.includes(payload) || str.replace(/\r?\n/g, "").includes(b64);
+      };
+      const enrichedWave116: DraftResumeFidelityCheck[] = draftResumeFidelityExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          let updatedDraftAFound = false;
+          let updatedDraftAHasAtt = false;
+          let updatedDraftADetail = "missing";
+          let sentRaw: Buffer | undefined;
+
+          if (c.providerKind === "gmail") {
+            const gmb = gmail.getMailbox(c.email);
+            const draftMsgs = [...gmb.messages.values()].filter((m) => m.labelIds.includes("DRAFT"));
+            const updatedA = draftMsgs.find(
+              (m) => m.raw.toString("utf8").includes(c.editedBodyToken) || m.htmlBody.includes(c.editedBodyToken) || m.textBody.includes(c.editedBodyToken),
+            );
+            if (updatedA) {
+              updatedDraftAFound = true;
+              const attNames = updatedA.attachments.map((a) => a.filename);
+              updatedDraftAHasAtt =
+                attNames.includes(c.draftAAttachmentName) ||
+                updatedA.raw.toString("utf8").includes(c.draftAAttachmentName);
+              updatedDraftADetail = `gmailDraftAttachments=[${attNames.join(",")}]`;
+            }
+            sentRaw = [...gmb.messages.values()].find(
+              (m) => m.labelIds.includes("SENT") && m.raw.toString("utf8").includes(c.draftBBodyToken),
+            )?.raw;
+          } else if (c.providerKind === "imap" || c.providerKind === "proton") {
+            const srvImap = c.providerKind === "imap" ? imap : proton;
+            const smtpSrv = c.providerKind === "imap" ? imapSmtp : protonSmtp;
+            const draftsMb = srvImap.getUserMailboxes(c.email).get("Drafts");
+            const updatedA = draftsMb?.messages.find(
+              (m) => !m.flags.has("\\Deleted") && m.raw.toString("utf8").includes(c.editedBodyToken),
+            );
+            if (updatedA) {
+              updatedDraftAFound = true;
+              const attNames = updatedA.parsed.attachments.map((a) => a.filename);
+              updatedDraftAHasAtt =
+                attNames.includes(c.draftAAttachmentName) ||
+                updatedA.raw.toString("utf8").includes(c.draftAAttachmentName);
+              updatedDraftADetail = `${c.providerKind}DraftAttachments=[${attNames.join(",")}]`;
+            }
+            sentRaw = smtpSrv.receivedMessages.find((m) => m.raw.toString("utf8").includes(c.draftBBodyToken))?.raw;
+          } else if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            const draftsId = gmb.resolveFolder("drafts")?.id;
+            const updatedA = [...gmb.messages.values()].find(
+              (m) =>
+                (m.parentFolderId === draftsId || m.isDraft) &&
+                (m.raw.toString("utf8").includes(c.editedBodyToken) || m.bodyContent.includes(c.editedBodyToken)),
+            );
+            if (updatedA) {
+              updatedDraftAFound = true;
+              const attNames = updatedA.attachments.map((a) => a.name);
+              updatedDraftAHasAtt =
+                attNames.includes(c.draftAAttachmentName) ||
+                updatedA.raw.toString("utf8").includes(c.draftAAttachmentName);
+              updatedDraftADetail = `msgraphDraftAttachments=[${attNames.join(",")}]`;
+            }
+            sentRaw = gmb.sentMessages.find((m) => m.raw.toString("utf8").includes(c.draftBBodyToken))?.raw;
+          } else if (c.providerKind === "ews") {
+            const emb = ews.getMailbox(c.email);
+            const draftsId = emb.resolveFolder("drafts")?.id;
+            const updatedA = [...emb.items.values()].find((i) => {
+              const rawBuf = i.raw ?? i.mimeContent;
+              return (
+                (i.parentFolderId === draftsId || i.isDraft) &&
+                (Boolean(rawBuf?.toString("utf8").includes(c.editedBodyToken)) || i.body.includes(c.editedBodyToken))
+              );
+            });
+            if (updatedA) {
+              updatedDraftAFound = true;
+              const rawBuf = updatedA.raw ?? updatedA.mimeContent;
+              const attNames = updatedA.attachments.map((a) => a.name);
+              updatedDraftAHasAtt =
+                attNames.includes(c.draftAAttachmentName) ||
+                Boolean(rawBuf?.toString("utf8").includes(c.draftAAttachmentName));
+              updatedDraftADetail = `ewsDraftAttachments=[${attNames.join(",")}]`;
+            }
+            const sentItem = emb.sentItems.find((i) => (i.raw ?? i.mimeContent)?.toString("utf8").includes(c.draftBBodyToken));
+            sentRaw = sentItem?.raw ?? sentItem?.mimeContent;
+          }
+
+          const sentHdrs = extractThreadingHeaders(sentRaw);
+          return {
+            ...c,
+            serverChecked: true,
+            serverUpdatedDraftAFound: updatedDraftAFound,
+            serverUpdatedDraftAHasAttachment: updatedDraftAHasAtt,
+            serverUpdatedDraftADetail: updatedDraftADetail,
+            serverSentReplyBFound: Boolean(sentRaw),
+            serverSentReplyBHasAttachment: Boolean(sentRaw?.toString("utf8").includes(c.draftBAttachmentName)),
+            serverSentReplyBHasAttachmentPayload: rawContainsPayload(sentRaw, c.draftBAttachmentPayload),
+            serverSentReplyBInReplyTo: sentHdrs.inReplyTo,
+            serverSentReplyBReferences: sentHdrs.references,
+          };
+        }),
+      }));
+      oracle.checkUiDraftResumeFidelity(enrichedWave116);
+    }
+    if (resumedDraftCleanupExpectations.length > 0) {
+      const countOccurrences = (haystack: string, needle: string): number => {
+        if (!haystack || !needle) return 0;
+        let count = 0;
+        let idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) !== -1) {
+          count++;
+          idx += needle.length;
+        }
+        return count;
+      };
+      const checkPostSyncDraftLabel = (accountId: string, threadId: string | null): boolean => {
+        if (!threadId || !dbPathRef.current) return false;
+        try {
+          const db = new DatabaseSync(dbPathRef.current, { readOnly: true });
+          try {
+            const row = db
+              .prepare(
+                "SELECT 1 AS ok FROM thread_labels WHERE account_id = ? AND thread_id = ? AND label_id = 'DRAFT' LIMIT 1",
+              )
+              .get(accountId, threadId) as { ok?: number } | undefined;
+            return Boolean(row?.ok);
+          } finally {
+            db.close();
+          }
+        } catch {
+          return false;
+        }
+      };
+      const enrichedWave117: ResumedDraftCleanupAndSchedUndoCheck[] = resumedDraftCleanupExpectations.map((chk) => {
+        const cases = chk.cases.map((c) => {
+          let serverDraftASent = false;
+          let serverDraftAStillOnServerDrafts = false;
+          let serverDraftBSent = false;
+          let serverDraftBStillOnServerDrafts = false;
+          let serverDraftCStillOnServerDrafts = false;
+          let gmailDraftApiTrace: string | null = null;
+
+          if (c.providerKind === "gmail") {
+            const gmb = gmail.getMailbox(c.email);
+            const allMsgs = [...gmb.messages.values()];
+            const activeDraftMsgs = [...gmb.drafts.values()]
+              .map((d) => gmb.messages.get(d.messageId))
+              .filter((m): m is NonNullable<typeof m> => Boolean(m));
+            serverDraftASent = allMsgs.some(
+              (m) => m.labelIds.includes("SENT") && m.raw.toString("utf8").includes(c.draftABodyToken),
+            );
+            serverDraftAStillOnServerDrafts = activeDraftMsgs.some((m) => m.subject === c.draftASubject);
+            serverDraftBSent = allMsgs.some(
+              (m) => m.labelIds.includes("SENT") && m.raw.toString("utf8").includes(c.draftBBodyToken),
+            );
+            serverDraftBStillOnServerDrafts = activeDraftMsgs.some((m) => m.subject === c.draftBSubject);
+            serverDraftCStillOnServerDrafts = activeDraftMsgs.some((m) => m.subject === c.draftCSubject);
+            if (serverDraftAStillOnServerDrafts || serverDraftBStillOnServerDrafts || serverDraftCStillOnServerDrafts) {
+              const calls = gmb.calls
+                .filter((x) => x.path.includes("/drafts") || x.path.includes("/messages/send"))
+                .map((x) => `${x.method} ${x.path.replace("/gmail/v1/users/me", "")}`);
+              const remainingDrafts = [...gmb.drafts.values()].map((d) => {
+                const dm = gmb.messages.get(d.messageId);
+                return `${d.id}:${dm?.subject ?? "?"}`;
+              });
+              gmailDraftApiTrace = `calls=[${calls.join(", ")}] remainingDrafts=[${remainingDrafts.join(", ")}]`;
+            }
+          } else if (c.providerKind === "imap" || c.providerKind === "proton") {
+            const srvImap = c.providerKind === "imap" ? imap : proton;
+            const smtpSrv = c.providerKind === "imap" ? imapSmtp : protonSmtp;
+            const draftsMb = srvImap.getUserMailboxes(c.email).get("Drafts");
+            const activeDrafts = (draftsMb?.messages ?? []).filter((m) => !m.flags.has("\\Deleted"));
+            serverDraftASent = smtpSrv.receivedMessages.some((m) => m.raw.toString("utf8").includes(c.draftABodyToken));
+            serverDraftAStillOnServerDrafts = activeDrafts.some((m) => m.raw.toString("utf8").includes(c.draftASubject));
+            serverDraftBSent = smtpSrv.receivedMessages.some((m) => m.raw.toString("utf8").includes(c.draftBBodyToken));
+            serverDraftBStillOnServerDrafts = activeDrafts.some((m) => m.raw.toString("utf8").includes(c.draftBSubject));
+            serverDraftCStillOnServerDrafts = activeDrafts.some((m) => m.raw.toString("utf8").includes(c.draftCSubject));
+          } else if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            const draftsId = gmb.resolveFolder("drafts")?.id;
+            const activeDrafts = [...gmb.messages.values()].filter((m) => m.parentFolderId === draftsId || m.isDraft);
+            serverDraftASent = gmb.sentMessages.some((m) => m.raw.toString("utf8").includes(c.draftABodyToken));
+            serverDraftAStillOnServerDrafts = activeDrafts.some((m) => m.subject === c.draftASubject);
+            serverDraftBSent = gmb.sentMessages.some((m) => m.raw.toString("utf8").includes(c.draftBBodyToken));
+            serverDraftBStillOnServerDrafts = activeDrafts.some((m) => m.subject === c.draftBSubject);
+            serverDraftCStillOnServerDrafts = activeDrafts.some((m) => m.subject === c.draftCSubject);
+          } else if (c.providerKind === "ews") {
+            const emb = ews.getMailbox(c.email);
+            const draftsId = emb.resolveFolder("drafts")?.id;
+            const activeDrafts = [...emb.items.values()].filter((i) => i.parentFolderId === draftsId || i.isDraft);
+            serverDraftASent = emb.sentItems.some((i) => (i.raw ?? i.mimeContent)?.toString("utf8").includes(c.draftABodyToken));
+            serverDraftAStillOnServerDrafts = activeDrafts.some((i) => i.subject === c.draftASubject);
+            serverDraftBSent = emb.sentItems.some((i) => (i.raw ?? i.mimeContent)?.toString("utf8").includes(c.draftBBodyToken));
+            serverDraftBStillOnServerDrafts = activeDrafts.some((i) => i.subject === c.draftBSubject);
+            serverDraftCStillOnServerDrafts = activeDrafts.some((i) => i.subject === c.draftCSubject);
+          }
+
+          return {
+            ...c,
+            serverChecked: true,
+            serverDraftASent,
+            serverDraftAStillOnServerDrafts,
+            serverDraftBSent,
+            serverDraftBStillOnServerDrafts,
+            serverDraftCStillOnServerDrafts,
+            postSyncDraftBStillHasDraftLabel:
+              c.providerKind === "gmail"
+                ? false
+                : checkPostSyncDraftLabel(c.accountId, c.sqliteDraftBThreadId),
+            gmailDraftApiTrace,
+          };
+        });
+
+        let schedUndoQuote = chk.schedUndoQuote;
+        if (schedUndoQuote?.tested && schedUndoQuote.sentAfterUndo) {
+          const gmb = gmail.getMailbox(schedUndoQuote.email);
+          const sentMsg = [...gmb.messages.values()].find(
+            (m) =>
+              m.labelIds.includes("SENT") &&
+              (m.raw.toString("utf8").includes(schedUndoQuote!.authoredBodyToken) ||
+                m.htmlBody.includes(schedUndoQuote!.authoredBodyToken) ||
+                m.textBody.includes(schedUndoQuote!.authoredBodyToken)),
+          );
+          if (sentMsg) {
+            schedUndoQuote = {
+              ...schedUndoQuote,
+              serverSentFound: true,
+              serverSentQuoteOccurrencesHtml: countOccurrences(sentMsg.htmlBody, schedUndoQuote.quoteToken),
+              serverSentQuoteOccurrencesText: countOccurrences(sentMsg.textBody, schedUndoQuote.quoteToken),
+            };
+          }
+        }
+
+        return { ...chk, cases, schedUndoQuote };
+      });
+      oracle.checkUiResumedDraftCleanupAndSchedUndo(enrichedWave117);
+    }
+    if (clientFilterActionFidelityExpectations.length > 0) {
+      const readLatestImapSidecarPersonalLabels = (
+        srv: FakeImapServer,
+        email: string,
+        threadId: string | null,
+      ): string[] | null => {
+        if (!threadId) return null;
+        const mbs = srv.getUserMailboxes(email);
+        let latestLabels: string[] | null = null;
+        let latestUpdatedAt = -1;
+        for (const [name, folder] of mbs.entries()) {
+          if (name !== ".metadata" && !name.endsWith("/.metadata")) continue;
+          for (const msg of folder.messages) {
+            const rawStr = msg.raw.toString("utf8");
+            const sepIdx = rawStr.indexOf("\r\n\r\n");
+            const sepIdxLf = rawStr.indexOf("\n\n");
+            const bodyStr =
+              sepIdx !== -1
+                ? rawStr.slice(sepIdx + 4).trim()
+                : sepIdxLf !== -1
+                  ? rawStr.slice(sepIdxLf + 2).trim()
+                  : "";
+            if (!bodyStr) continue;
+            const candidates: unknown[] = [];
+            try {
+              candidates.push(JSON.parse(bodyStr));
+            } catch {
+              for (const line of bodyStr.split(/\r?\n/)) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                try {
+                  candidates.push(JSON.parse(trimmed));
+                } catch {
+                  // ignore non-JSON lines
+                }
+              }
+            }
+            for (const cand of candidates) {
+              if (!cand || typeof cand !== "object") continue;
+              const obj = cand as Record<string, unknown>;
+              const cid = String(obj.conversationId ?? obj.targetId ?? "");
+              if (cid !== threadId) continue;
+              if (Array.isArray(obj.personalLabels)) {
+                const ts = typeof obj.updatedAt === "number" ? obj.updatedAt : 0;
+                if (ts >= latestUpdatedAt) {
+                  latestUpdatedAt = ts;
+                  latestLabels = obj.personalLabels.map((x) => String(x));
+                }
+              }
+            }
+          }
+        }
+        return latestLabels;
+      };
+
+      const enrichedWave118: ClientFilterActionFidelityCheck[] = clientFilterActionFidelityExpectations.map((chk) => ({
+        ...chk,
+        cases: chk.cases.map((c) => {
+          let serverApplyOnlyFolderId: string | null = c.serverApplyOnlyFolderId;
+          let serverApplyOnlyFolderName: string | null = c.serverApplyOnlyFolderName;
+          let serverArchiveFolderId: string | null = c.serverArchiveFolderId;
+          let serverFolderTrashFolderId: string | null = c.serverFolderTrashFolderId;
+          let serverFolderTrashFolderName: string | null = c.serverFolderTrashFolderName;
+          let serverDeletedItemsFolderId: string | null = c.serverDeletedItemsFolderId;
+          let serverIncomingSidecarPersonalLabels: string[] | null = c.serverIncomingSidecarPersonalLabels;
+          let serverExistingReadSidecarPersonalLabels: string[] | null = c.serverExistingReadSidecarPersonalLabels;
+          let serverSnoozedTrashSidecarPersonalLabels: string[] | null = c.serverSnoozedTrashSidecarPersonalLabels;
+
+          if (c.providerKind === "msgraph") {
+            const gmb = graph.getMailbox(c.email);
+            serverArchiveFolderId = gmb.resolveFolder("archive")?.id ?? null;
+            serverDeletedItemsFolderId = gmb.resolveFolder("deleteditems")?.id ?? null;
+            const applyMsg = [...gmb.messages.values()].find((m) => m.subject === c.applyOnlySubject);
+            if (applyMsg) {
+              serverApplyOnlyFolderId = applyMsg.parentFolderId;
+              serverApplyOnlyFolderName = gmb.folders.get(applyMsg.parentFolderId)?.displayName ?? applyMsg.parentFolderId;
+            }
+            const fTrashMsg = [...gmb.messages.values()].find((m) => m.subject === c.folderTrashSubject);
+            if (fTrashMsg) {
+              serverFolderTrashFolderId = fTrashMsg.parentFolderId;
+              serverFolderTrashFolderName = gmb.folders.get(fTrashMsg.parentFolderId)?.displayName ?? fTrashMsg.parentFolderId;
+            }
+          } else if (c.providerKind === "ews") {
+            const emb = ews.getMailbox(c.email);
+            serverArchiveFolderId = emb.resolveFolder("archive")?.id ?? null;
+            serverDeletedItemsFolderId = emb.resolveFolder("deleteditems")?.id ?? null;
+            const applyItem = [...emb.items.values()].find((i) => i.subject === c.applyOnlySubject);
+            if (applyItem) {
+              serverApplyOnlyFolderId = applyItem.parentFolderId;
+              serverApplyOnlyFolderName = emb.folders.get(applyItem.parentFolderId)?.displayName ?? applyItem.parentFolderId;
+            }
+            const fTrashItem = [...emb.items.values()].find((i) => i.subject === c.folderTrashSubject);
+            if (fTrashItem) {
+              serverFolderTrashFolderId = fTrashItem.parentFolderId;
+              serverFolderTrashFolderName = emb.folders.get(fTrashItem.parentFolderId)?.displayName ?? fTrashItem.parentFolderId;
+            }
+          } else if (c.providerKind === "imap" || c.providerKind === "proton") {
+            const srvImap = c.providerKind === "imap" ? imap : proton;
+            serverIncomingSidecarPersonalLabels = readLatestImapSidecarPersonalLabels(
+              srvImap,
+              c.email,
+              c.archiveIncomingThreadId,
+            );
+            serverExistingReadSidecarPersonalLabels = readLatestImapSidecarPersonalLabels(
+              srvImap,
+              c.email,
+              c.archiveExistingReadThreadId,
+            );
+            serverSnoozedTrashSidecarPersonalLabels = readLatestImapSidecarPersonalLabels(
+              srvImap,
+              c.email,
+              c.snoozedTrashThreadId,
+            );
+          }
+
+          return {
+            ...c,
+            serverApplyOnlyFolderId,
+            serverApplyOnlyFolderName,
+            serverArchiveFolderId,
+            serverFolderTrashFolderId,
+            serverFolderTrashFolderName,
+            serverDeletedItemsFolderId,
+            serverIncomingSidecarPersonalLabels,
+            serverExistingReadSidecarPersonalLabels,
+            serverSnoozedTrashSidecarPersonalLabels,
+          };
+        }),
+      }));
+      oracle.checkUiClientFilterActionFidelity(enrichedWave118);
     }
     if (replyDraftPreserveExpectations.length > 0) {
       const replyDraftChecks: ReplyDraftPreserveCheck[] = replyDraftPreserveExpectations.map((exp) => {

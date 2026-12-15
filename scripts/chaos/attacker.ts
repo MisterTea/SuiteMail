@@ -15518,7 +15518,1770 @@ async function runWave105UiSpamTrashUnsubscribeArchiveHijack(manifest: ChaosMani
   await new Promise((r) => setTimeout(r, 3_500));
 }
 
+/**
+ * Wave 106: MSGraph & EWS Custom-Folder Thread Trash -> Undo Archive Hijack.
+ *
+ * Targets `src/services/emailActions.ts:964-1006` (`trashThread` Undo handler) +
+ * `src/services/email/msgraphProvider.ts:278-281` + `src/services/email/ewsProvider.ts:294-297`.
+ *
+ * A thread living in a user-created Exchange folder is moved to Trash and the user immediately
+ * clicks "Undo". The Undo handler only restores INBOX/SPAM labels and calls
+ * `provider.removeLabel(threadId, "TRASH")`, which on Exchange hardcodes `moveAll(ids, "archive")`.
+ * The message should return to its original custom folder, not be dumped into Archive.
+ */
+async function runWave106UiExchangeCustomFolderTrashUndo(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 106: MSGraph & EWS Custom-Folder Trash -> Undo Archive Hijack ===");
+  const ep = manifest.endpoints;
+  const graphMb = manifest.mailboxes.find((m) => m.providerKind === "msgraph");
+  const ewsMb = manifest.mailboxes.find((m) => m.providerKind === "ews");
+  if (!graphMb || !ewsMb) return;
+
+  const ts = Date.now();
+  const short = String(ts).slice(-5);
+  const graphFolderName = `W106GraphProj${short}`;
+  const ewsFolderName = `W106EwsProj${short}`;
+  const graphSubject = `[W106-Graph-CustomFolder-TrashUndo-${ts}]`;
+  const ewsSubject = `[W106-EWS-CustomFolder-TrashUndo-${ts}]`;
+  let graphFolderId = "";
+  let ewsFolderId = "";
+
+  const makeRaw = (kind: string, email: string, subject: string): string =>
+    [
+      `From: Wave106 ${kind} Project Sender <w106-${kind}-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave106-${kind}-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 106 ${kind} custom-folder Trash->Undo archive hijack probe.`,
+    ].join("\r\n");
+
+  for (const target of [
+    { mb: graphMb, folderName: graphFolderName, subject: graphSubject },
+    { mb: ewsMb, folderName: ewsFolderName, subject: ewsSubject },
+  ]) {
+    await safeAttack("wave106-create-folder", target.mb.accountId, `${target.mb.providerKind}-create-folder-wave106`, async () => {
+      const res = await adminFaultJson<{ ok: boolean; folderId: string }>(ep.adminUrl, "/fault/create-exchange-folder", {
+        providerKind: target.mb.providerKind,
+        email: target.mb.email,
+        folderName: target.folderName,
+      });
+      if (target.mb.providerKind === "msgraph") graphFolderId = res.folderId ?? "";
+      else ewsFolderId = res.folderId ?? "";
+      return `${target.folderName}=${res.folderId}`;
+    });
+    const folderId = target.mb.providerKind === "msgraph" ? graphFolderId : ewsFolderId;
+    await safeAttack("wave106-inject", target.mb.accountId, `${target.mb.providerKind}-inject-wave106-custom-folder`, async () => {
+      const res = await adminFaultJson<{ ok: boolean; injectedId: string; injectedFolderId: string }>(
+        ep.adminUrl,
+        "/fault/inject-raw-exchange-folder",
+        {
+          providerKind: target.mb.providerKind,
+          email: target.mb.email,
+          folderId,
+          rawBase64: Buffer.from(makeRaw(target.mb.providerKind, target.mb.email, target.subject), "utf8").toString("base64"),
+        },
+      );
+      if (!res.ok) throw new Error(`inject into custom folder failed: ${JSON.stringify(res)}`);
+      return target.subject;
+    });
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+
+  await safeAttack("wave106-exchange-custom-folder-trash-undo", `${graphMb.accountId}+${ewsMb.accountId}`, "ui-exchange-custom-folder-trash-undo", async () => {
+    const params = {
+      graphAccountId: graphMb.accountId,
+      graphEmail: graphMb.email,
+      graphFolderName,
+      graphFolderId,
+      graphSubject,
+      ewsAccountId: ewsMb.accountId,
+      ewsEmail: ewsMb.email,
+      ewsFolderName,
+      ewsFolderId,
+      ewsSubject,
+    };
+    const uiRes = await adminFaultJson<{
+      ok: boolean;
+      error?: string | null;
+      graphFolderLabelBefore: string | null;
+      graphUndoClicked: boolean;
+      graphLabelsAfterUndo: string[];
+      ewsFolderLabelBefore: string | null;
+      ewsUndoClicked: boolean;
+      ewsLabelsAfterUndo: string[];
+    }>(ep.adminUrl, "/fault/ui-wave106-exchange-custom-folder-trash-undo", params);
+
+    await adminFault(ep.adminUrl, "/fault/record-ui-wave106-exchange-custom-folder-trash-undo", {
+      ...params,
+      ...uiRes,
+    });
+
+    return `ok=${uiRes.ok} err=${uiRes.error ?? ""} graph(folderLabel=${uiRes.graphFolderLabelBefore},undo=${uiRes.graphUndoClicked},labels=[${uiRes.graphLabelsAfterUndo.join(",")}]) ews(folderLabel=${uiRes.ewsFolderLabelBefore},undo=${uiRes.ewsUndoClicked},labels=[${uiRes.ewsLabelsAfterUndo.join(",")}])`;
+  });
+
+  // Settle sync so the remote server location reconciles back into SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+}
+
+
+async function runWave107ConcurrentThreadMutations(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 107: Chaotic Concurrent Thread Mutations ===");
+  const ep = manifest.endpoints;
+  const imapMb = manifest.mailboxes.find((m) => m.providerKind === "imap");
+  if (!imapMb) return;
+
+  const ts = Date.now();
+  const subject = `[W107-Concurrent-${ts}]`;
+  
+  const makeRaw = (email: string, subj: string): string =>
+    [
+      `From: Wave107 Sender <w107-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subj}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave107-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 107 concurrent UI operations.`,
+    ].join("\r\n");
+
+  await safeAttack("wave107-inject", imapMb.accountId, "imap-inject-wave107", async () => {
+    const res = await adminFaultJson<{ ok: boolean; injectedId: string }>(
+      ep.adminUrl,
+      "/fault/inject-raw",
+      {
+        providerKind: "imap",
+        email: imapMb.email,
+        rawBase64: Buffer.from(makeRaw(imapMb.email, subject), "utf8").toString("base64"),
+      },
+    );
+    if (!res.ok) throw new Error(`inject failed: ${JSON.stringify(res)}`);
+    return subject;
+  });
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+
+  await safeAttack("wave107-bombard", imapMb.accountId, "ui-concurrent-bombard", async () => {
+    const promises = [
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-trash-thread", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-pin-thread", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-mute-thread", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFault(ep.adminUrl, "/fault/trigger-sync"),
+    ];
+    await Promise.allSettled(promises);
+    return "bombarded";
+  });
+  
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+}
+
+
+async function runWave108CalendarConcurrency(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 108: Chaotic Calendar RSVP Concurrency ===");
+  const ep = manifest.endpoints;
+  const imapMb = manifest.mailboxes.find((m) => m.providerKind === "imap");
+  if (!imapMb) return;
+
+  const ts = Date.now();
+  const subject = `[W108-Calendar-${ts}]`;
+  
+  const icsData = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//SuiteMail Chaos//EN",
+    "BEGIN:VEVENT",
+    `UID:w108-${ts}@example.test`,
+    "DTSTAMP:20240101T000000Z",
+    "DTSTART:20250101T100000Z",
+    "DTEND:20250101T110000Z",
+    "SUMMARY:Wave 108 Meeting",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+
+  const makeRaw = (email: string, subj: string): string => {
+    return [
+      `From: Wave108 Sender <w108-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subj}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave108-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: multipart/mixed; boundary="boundary-w108"`,
+      ``,
+      `--boundary-w108`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 108 calendar invite.`,
+      `--boundary-w108`,
+      `Content-Type: text/calendar; method=REQUEST; charset=UTF-8`,
+      `Content-Transfer-Encoding: 8bit`,
+      ``,
+      icsData,
+      `--boundary-w108--`
+    ].join("\r\n");
+  };
+
+  await safeAttack("wave108-inject", imapMb.accountId, "imap-inject-wave108", async () => {
+    const res = await adminFaultJson<{ ok: boolean; injectedId: string }>(
+      ep.adminUrl,
+      "/fault/inject-raw",
+      {
+        providerKind: "imap",
+        email: imapMb.email,
+        rawBase64: Buffer.from(makeRaw(imapMb.email, subject), "utf8").toString("base64"),
+      },
+    );
+    if (!res.ok) throw new Error(`inject failed: ${JSON.stringify(res)}`);
+    return subject;
+  });
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+
+  await safeAttack("wave108-bombard", imapMb.accountId, "ui-calendar-concurrent-bombard", async () => {
+    const promises = [
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-calendar-invite-rsvp", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-trash-thread", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFault(ep.adminUrl, "/fault/trigger-sync"),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-pin-thread", { accountId: imapMb.accountId, email: imapMb.email, subject })
+    ];
+    await Promise.allSettled(promises);
+    return "bombarded";
+  });
+  
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+}
+
+
+async function runWave109SearchSettingsAttachmentConcurrency(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 109: Chaotic Search, Settings & Attachments Concurrency ===");
+  const ep = manifest.endpoints;
+  const imapMb = manifest.mailboxes.find((m) => m.providerKind === "imap");
+  if (!imapMb) return;
+
+  const ts = Date.now();
+  const subject = `[W109-Concurrent-${ts}]`;
+  
+  const makeRaw = (email: string, subj: string): string => {
+    return [
+      `From: Wave109 Sender <w109-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subj}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave109-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: multipart/mixed; boundary="boundary-w109"`,
+      ``,
+      `--boundary-w109`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 109 concurrency testing.`,
+      `--boundary-w109`,
+      `Content-Type: text/plain; name="attachment.txt"`,
+      `Content-Disposition: attachment; filename="attachment.txt"`,
+      ``,
+      `Attachment data`,
+      `--boundary-w109--`
+    ].join("\r\n");
+  };
+
+  await safeAttack("wave109-inject", imapMb.accountId, "imap-inject-wave109", async () => {
+    const res = await adminFaultJson<{ ok: boolean; injectedId: string }>(
+      ep.adminUrl,
+      "/fault/inject-raw",
+      {
+        providerKind: "imap",
+        email: imapMb.email,
+        rawBase64: Buffer.from(makeRaw(imapMb.email, subject), "utf8").toString("base64"),
+      },
+    );
+    if (!res.ok) throw new Error(`inject failed: ${JSON.stringify(res)}`);
+    return subject;
+  });
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+
+  await safeAttack("wave109-bombard", imapMb.accountId, "ui-search-settings-concurrent-bombard", async () => {
+    const promises = [
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-search-bulk-select", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-settings-people-autocomplete-leak", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-attachment-move-rekey", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFaultJson<{ ok: boolean }>(ep.adminUrl, "/fault/ui-trash-thread", { accountId: imapMb.accountId, email: imapMb.email, subject }),
+      adminFault(ep.adminUrl, "/fault/trigger-sync"),
+    ];
+    await Promise.allSettled(promises);
+    return "bombarded";
+  });
+  
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 2000));
+}
+
+/**
+ * Wave 110: MSGraph & EWS Archive on Trash & Spam Threads Silent Remote No-Op & Divergence.
+ *
+ * Targets `src/services/email/msgraphProvider.ts:191-194` & `46-63` (`MsGraphProvider.archive`),
+ * `src/services/email/ewsProvider.ts:191-194` & `42-59` (`EwsProvider.archive`), and
+ * `src/services/emailActions.ts:213-221` (`applyLocalDbUpdate` deletes `TRASH` & `SPAM`).
+ *
+ * Clicking `Archive (e)` on a Trash or Spam thread strips TRASH/SPAM in local SQLite and
+ * removes the thread from Trash/Spam view with a "Conversation archived" toast, yet both
+ * Exchange providers pass `onlyLabelId = "INBOX"` to `this.messageIds()`, returning `[]`
+ * and silently skipping `moveAll(ids, "archive")`. The message remains trapped in Deleted
+ * Items / Junk Email on the remote Exchange server.
+ */
+async function runWave110UiExchangeTrashSpamArchiveNoop(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 110: MSGraph & EWS Archive on Trash & Spam Silent Remote No-Op ===");
+  const ep = manifest.endpoints;
+  const graphMb = manifest.mailboxes.find((m) => m.providerKind === "msgraph");
+  const ewsMb = manifest.mailboxes.find((m) => m.providerKind === "ews");
+  if (!graphMb || !ewsMb) return;
+
+  const ts = Date.now();
+  const graphTrashSubject = `[W110-Graph-TrashArchive-${ts}]`;
+  const graphSpamSubject = `[W110-Graph-SpamArchive-${ts}]`;
+  const ewsTrashSubject = `[W110-EWS-TrashArchive-${ts}]`;
+  const ewsSpamSubject = `[W110-EWS-SpamArchive-${ts}]`;
+
+  const makeRaw = (tag: string, email: string, subject: string): string =>
+    [
+      `From: Wave110 ${tag} Sender <w110-${tag}-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave110-${tag}-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 110 ${tag} Trash/Spam->Archive silent remote no-op probe.`,
+    ].join("\r\n");
+
+  const injectSeeds = [
+    { mb: graphMb, tag: "graph-trash", subject: graphTrashSubject },
+    { mb: graphMb, tag: "graph-spam", subject: graphSpamSubject },
+    { mb: ewsMb, tag: "ews-trash", subject: ewsTrashSubject },
+    { mb: ewsMb, tag: "ews-spam", subject: ewsSpamSubject },
+  ];
+
+  for (const seed of injectSeeds) {
+    await safeAttack("wave110-inject", seed.mb.accountId, `${seed.mb.providerKind}-inject-${seed.tag}`, async () => {
+      await adminFault(ep.adminUrl, "/fault/inject-raw", {
+        providerKind: seed.mb.providerKind,
+        email: seed.mb.email,
+        rawBase64: Buffer.from(makeRaw(seed.tag, seed.mb.email, seed.subject), "utf8").toString("base64"),
+      });
+      return seed.subject;
+    });
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+
+  await safeAttack("wave110-exchange-trash-spam-archive-noop", `${graphMb.accountId}+${ewsMb.accountId}`, "ui-exchange-trash-spam-archive-noop", async () => {
+    const params = {
+      graphAccountId: graphMb.accountId,
+      graphEmail: graphMb.email,
+      graphTrashSubject,
+      graphSpamSubject,
+      ewsAccountId: ewsMb.accountId,
+      ewsEmail: ewsMb.email,
+      ewsTrashSubject,
+      ewsSpamSubject,
+    };
+    const uiRes = await adminFaultJson<{
+      ok: boolean;
+      error?: string | null;
+      graphTrash: {
+        setupLabelsBeforeArchive: string[];
+        archiveClicked: boolean;
+        labelsAfterArchive: string[];
+        messageFolderAfterArchive: string | null;
+      };
+      graphSpam: {
+        setupLabelsBeforeArchive: string[];
+        archiveClicked: boolean;
+        labelsAfterArchive: string[];
+        messageFolderAfterArchive: string | null;
+      };
+      ewsTrash: {
+        setupLabelsBeforeArchive: string[];
+        archiveClicked: boolean;
+        labelsAfterArchive: string[];
+        messageFolderAfterArchive: string | null;
+      };
+      ewsSpam: {
+        setupLabelsBeforeArchive: string[];
+        archiveClicked: boolean;
+        labelsAfterArchive: string[];
+        messageFolderAfterArchive: string | null;
+      };
+    }>(ep.adminUrl, "/fault/ui-wave110-exchange-trash-spam-archive-noop", params);
+
+    await adminFault(ep.adminUrl, "/fault/record-ui-wave110-exchange-trash-spam-archive-noop", {
+      ...params,
+      ...uiRes,
+    });
+
+    return `ok=${uiRes.ok} err=${uiRes.error ?? ""} graphTrash(clicked=${uiRes.graphTrash.archiveClicked},labels=[${uiRes.graphTrash.labelsAfterArchive.join(",")}],folder=${uiRes.graphTrash.messageFolderAfterArchive}) graphSpam(clicked=${uiRes.graphSpam.archiveClicked},labels=[${uiRes.graphSpam.labelsAfterArchive.join(",")}],folder=${uiRes.graphSpam.messageFolderAfterArchive}) ewsTrash(clicked=${uiRes.ewsTrash.archiveClicked},labels=[${uiRes.ewsTrash.labelsAfterArchive.join(",")}],folder=${uiRes.ewsTrash.messageFolderAfterArchive}) ewsSpam(clicked=${uiRes.ewsSpam.archiveClicked},labels=[${uiRes.ewsSpam.labelsAfterArchive.join(",")}],folder=${uiRes.ewsSpam.messageFolderAfterArchive})`;
+  });
+
+  // Trigger a settle sync so any remote state reconciles
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+}
+
+/**
+ * Wave 111: Offline Archive & Trash Toast "Undo" Leaves Zombie `pending_operations`
+ * That Re-Archive / Re-Trash Undone Threads Upon Reconnect.
+ *
+ * Targets:
+ * - `src/services/emailActions.ts:703-734` (`executeEmailAction` enqueues `"archive"`/`"trash"`
+ *   into `pending_operations` when `!useUIStore.getState().isOnline` or on retryable error).
+ * - `src/services/emailActions.ts:849-909` (`archiveThread` Undo) & `944-1012` (`trashThread` Undo):
+ *   Restores local SQLite labels on Undo, NEVER deletes/cancels the queued `pending_operations`
+ *   row, and calls `provider.addLabel`/`removeLabel` directly ignoring `isOnline`.
+ * - `src/App.tsx:167-170` + `src/services/queue/queueProcessor.ts:30-115`:
+ *   On reconnect (`online` event -> `triggerQueueFlush()`), `processQueue()` replays the stale
+ *   queued `archive`/`trash` ops against the remote server (and IMAP local CRDT labels), silently
+ *   re-archiving / re-trashing threads the user explicitly clicked "Undo" on!
+ */
+async function runWave111UiOfflineUndoZombieQueue(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 111: Offline Archive & Trash Toast Undo Zombie pending_operations Replay ===");
+  const ep = manifest.endpoints;
+  const targetKinds: Array<"gmail" | "msgraph" | "ews" | "imap"> = ["gmail", "msgraph", "ews", "imap"];
+  const mailboxes = targetKinds
+    .map((kind) => manifest.mailboxes.find((m) => m.providerKind === kind))
+    .filter((m): m is NonNullable<typeof m> => Boolean(m));
+  if (mailboxes.length === 0) return;
+
+  const ts = Date.now();
+  const makeRaw = (tag: string, email: string, subject: string): string =>
+    [
+      `From: Wave111 ${tag} Sender <w111-${tag}-${ts}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave111-${tag}-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 111 ${tag} offline archive/trash undo zombie queue probe.`,
+    ].join("\r\n");
+
+  const targets = mailboxes.map((mb) => ({
+    accountId: mb.accountId,
+    providerKind: mb.providerKind as "gmail" | "msgraph" | "ews" | "imap",
+    email: mb.email,
+    archiveSubject: `[W111-${mb.providerKind}-OfflineArchiveRepro-${ts}]`,
+    trashSubject: `[W111-${mb.providerKind}-OfflineTrashRepro-${ts}]`,
+  }));
+
+  for (const t of targets) {
+    for (const [kind, subject] of [
+      ["archive", t.archiveSubject],
+      ["trash", t.trashSubject],
+    ] as const) {
+      await safeAttack("wave111-inject", t.accountId, `${t.providerKind}-inject-${kind}`, async () => {
+        await adminFault(ep.adminUrl, "/fault/inject-raw", {
+          providerKind: t.providerKind,
+          email: t.email,
+          rawBase64: Buffer.from(makeRaw(`${t.providerKind}-${kind}`, t.email, subject), "utf8").toString("base64"),
+        });
+        return subject;
+      });
+    }
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+
+  await safeAttack(
+    "wave111-offline-undo-zombie-queue",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-offline-undo-zombie-queue",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          accountId: string;
+          providerKind: string;
+          action: string;
+          subject: string;
+          actionClicked: boolean;
+          undoClicked: boolean;
+          labelsAfterOfflineUndo: string[];
+          pendingOpsAfterOfflineUndo: string[];
+          labelsAfterReconnect: string[];
+          pendingOpsAfterReconnect: string[];
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave111-offline-undo-zombie-queue", { targets });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave111-offline-undo-zombie-queue", uiRes);
+
+      const summary = uiRes.cases
+        .map(
+          (c) =>
+            `${c.providerKind}:${c.action}(undo=${c.undoClicked},zombies=[${c.pendingOpsAfterOfflineUndo.join(",")}],postReconnect=[${c.labelsAfterReconnect.join(",")}])`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+
+  // Trigger a settle sync so remote server mutations reconcile back into SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_000));
+}
+
+/**
+ * Wave 112: Offline Gmail `messages.batchModify` Label-Delta Corruption (`executeGmailLabelGroups`).
+ *
+ * Audits `src/services/gmail/labelActions.ts:11-29` and `src/services/queue/queueProcessor.ts:135-178`:
+ * - When 2+ Gmail `archive` or `spam` operations are queued offline and flushed on reconnect,
+ *   `executeGmailLabelGroups()` batches them via `messages.batchModify` using `gmailLabelDelta()`.
+ * - Unlike `GmailApiProvider.archive()` (`removeLabelIds: ["INBOX", "TRASH", "SPAM"]`) and
+ *   `GmailApiProvider.spam(true)` (`addLabelIds: ["SPAM"], removeLabelIds: ["INBOX", "TRASH"]`),
+ *   `gmailLabelDelta()` only strips `["INBOX"]` — omitting `"TRASH"` and `"SPAM"`.
+ * - Result: offline bulk Archive from Trash/Spam snaps back on next sync, and offline bulk
+ *   Mark Spam from Trash leaves messages with BOTH `TRASH` and `SPAM` on Gmail & SQLite.
+ */
+async function runWave112UiOfflineGmailBatchModifyCorruption(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 112: Offline Gmail batchModify Label-Delta Corruption (Trash/Spam Archive & Trash->Spam) ===");
+  const ep = manifest.endpoints;
+  const gmailMb = manifest.mailboxes.find((m) => m.providerKind === "gmail");
+  if (!gmailMb) return;
+
+  const ts = Date.now();
+  const makeRaw = (tag: string, subject: string): string =>
+    [
+      `From: Wave112 ${tag} Sender <w112-${tag}-${ts}@example.test>`,
+      `To: ${gmailMb.email}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <wave112-${tag}-${ts}@example.test>`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 112 ${tag} offline Gmail batchModify label-delta probe.`,
+    ].join("\r\n");
+
+  const trashArchiveSubjects: [string, string] = [
+    `[W112-Gmail-TrashArchive-A-${ts}]`,
+    `[W112-Gmail-TrashArchive-B-${ts}]`,
+  ];
+  const spamArchiveSubjects: [string, string] = [
+    `[W112-Gmail-SpamArchive-A-${ts}]`,
+    `[W112-Gmail-SpamArchive-B-${ts}]`,
+  ];
+  const trashSpamSubjects: [string, string] = [
+    `[W112-Gmail-TrashSpam-A-${ts}]`,
+    `[W112-Gmail-TrashSpam-B-${ts}]`,
+  ];
+
+  const seeds: Array<[string, string]> = [
+    ["trash-arc-a", trashArchiveSubjects[0]],
+    ["trash-arc-b", trashArchiveSubjects[1]],
+    ["spam-arc-a", spamArchiveSubjects[0]],
+    ["spam-arc-b", spamArchiveSubjects[1]],
+    ["trash-spam-a", trashSpamSubjects[0]],
+    ["trash-spam-b", trashSpamSubjects[1]],
+  ];
+
+  for (const [tag, subject] of seeds) {
+    await safeAttack("wave112-inject", gmailMb.accountId, `gmail-inject-${tag}`, async () => {
+      await adminFault(ep.adminUrl, "/fault/inject-raw", {
+        providerKind: "gmail",
+        email: gmailMb.email,
+        rawBase64: Buffer.from(makeRaw(tag, subject), "utf8").toString("base64"),
+      });
+      return subject;
+    });
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 3_500));
+
+  await safeAttack(
+    "wave112-offline-gmail-batch-modify",
+    gmailMb.accountId,
+    "ui-offline-gmail-batch-modify",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          accountId: string;
+          email: string;
+          scenario: string;
+          subject: string;
+          actionClicked: boolean;
+          labelsAfterOfflineAction: string[];
+          pendingOpsAfterOfflineAction: string[];
+          labelsAfterReconnect: string[];
+          pendingOpsAfterReconnect: string[];
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave112-offline-gmail-batch-modify", {
+        accountId: gmailMb.accountId,
+        email: gmailMb.email,
+        trashArchiveSubjects,
+        spamArchiveSubjects,
+        trashSpamSubjects,
+      });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave112-offline-gmail-batch-modify", uiRes);
+
+      const summary = uiRes.cases
+        .map(
+          (c) =>
+            `${c.scenario}(clicked=${c.actionClicked},offline=[${c.labelsAfterOfflineAction.join(",")}],q=[${c.pendingOpsAfterOfflineAction.join(",")}],post=[${c.labelsAfterReconnect.join(",")}])`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+
+  // Trigger a settle sync so remote Gmail labels reconcile back into SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_000));
+}
+
+/**
+ * Wave 113: Exchange (MSGraph & EWS) Replied-to Inbox Thread (`INBOX` + `SENT`)
+ * Archive->Undo & Trash->Undo Sent-Items Hijack.
+ *
+ * Audits `src/services/emailActions.ts:950-980` (archiveThread Undo),
+ * `src/services/emailActions.ts:1041-1080` (trashThread Undo),
+ * `src/services/email/msgraphProvider.ts:245-266` (addLabel),
+ * `src/services/email/ewsProvider.ts:245-274` (addLabel), and
+ * `src/services/microsoft/graphModel.ts:95-102` (MOVE_DESTINATIONS).
+ *
+ * When a normal replied-to Inbox thread (`thread_labels = ['INBOX', 'SENT']`,
+ * received message in `inbox` + user's reply in `sentitems`) is Archived or Trashed
+ * and then Undone, `applyRemoteUndoLabelOps()` replays `provider.addLabel(threadId, "INBOX")`
+ * followed by `provider.addLabel(threadId, "SENT")` (alphabetical SQLite PK order).
+ * On MSGraph and EWS, `addLabel("SENT")` falls through to `moveToFolder(threadId, [], "SENT")`,
+ * mapping `"SENT"` -> `"sentitems"` and moving ALL messages in the thread — including the
+ * received Inbox email — out of `inbox` and into `Sent Items`. On the next sync, `INBOX` is
+ * wiped and the conversation vanishes from Inbox.
+ */
+async function runWave113UiExchangeRepliedThreadUndoSentHijack(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 113: Exchange (MSGraph & EWS) Replied-Thread Archive/Trash Undo Sent-Items Hijack ===");
+  const ep = manifest.endpoints;
+  const graphMb = manifest.mailboxes.find((m) => m.providerKind === "msgraph");
+  const ewsMb = manifest.mailboxes.find((m) => m.providerKind === "ews");
+  const targets = [graphMb, ewsMb].filter((m): m is NonNullable<typeof m> => Boolean(m));
+  if (targets.length === 0) return;
+
+  const ts = Date.now();
+
+  const makeRepliedPair = (
+    email: string,
+    tag: string,
+    token: string,
+  ): { receivedRaw: string; sentReplyRaw: string } => {
+    const recvMsgId = `<wave113-recv-${tag}-${ts}@example.test>`;
+    const replyMsgId = `<wave113-reply-${tag}-${ts}@example.test>`;
+    const receivedRaw = [
+      `From: Partner Contact <partner-${tag}@example.test>`,
+      `To: ${email}`,
+      `Subject: ${token}`,
+      `Date: ${new Date(ts - 60_000).toUTCString()}`,
+      `Message-ID: ${recvMsgId}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 113 received Inbox message for ${token}.`,
+    ].join("\r\n");
+
+    const sentReplyRaw = [
+      `From: ${email}`,
+      `To: Partner Contact <partner-${tag}@example.test>`,
+      `Subject: Re: ${token}`,
+      `Date: ${new Date(ts - 10_000).toUTCString()}`,
+      `Message-ID: ${replyMsgId}`,
+      `In-Reply-To: ${recvMsgId}`,
+      `References: ${recvMsgId}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      `Wave 113 sent reply for ${token}.`,
+    ].join("\r\n");
+
+    return { receivedRaw, sentReplyRaw };
+  };
+
+  const uiTargets: Array<{
+    accountId: string;
+    providerKind: "msgraph" | "ews";
+    email: string;
+    archiveSubjectToken: string;
+    trashSubjectToken: string;
+  }> = [];
+
+  for (const mb of targets) {
+    const kind = mb.providerKind as "msgraph" | "ews";
+    const archiveToken = `[W113-${kind.toUpperCase()}-ArchiveUndo-${ts}]`;
+    const trashToken = `[W113-${kind.toUpperCase()}-TrashUndo-${ts}]`;
+
+    for (const [label, token] of [
+      ["archive", archiveToken],
+      ["trash", trashToken],
+    ] as const) {
+      const pair = makeRepliedPair(mb.email, `${kind}-${label}`, token);
+      await safeAttack("wave113-inject", mb.accountId, `${kind}-inject-replied-${label}`, async () => {
+        await adminFault(ep.adminUrl, "/fault/inject-replied-thread", {
+          providerKind: kind,
+          email: mb.email,
+          receivedRawBase64: Buffer.from(pair.receivedRaw, "utf8").toString("base64"),
+          sentReplyRawBase64: Buffer.from(pair.sentReplyRaw, "utf8").toString("base64"),
+        });
+        return token;
+      });
+    }
+
+    uiTargets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      archiveSubjectToken: archiveToken,
+      trashSubjectToken: trashToken,
+    });
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_000));
+
+  await safeAttack(
+    "wave113-exchange-replied-thread-undo",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-exchange-replied-thread-undo",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          accountId: string;
+          providerKind: "msgraph" | "ews";
+          action: "archive" | "trash";
+          subjectToken: string;
+          setupLabelsBeforeAction: string[];
+          setupMessageCount: number;
+          actionClicked: boolean;
+          undoClicked: boolean;
+          labelsAfterUndo: string[];
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave113-exchange-replied-thread-undo", {
+        targets: uiTargets,
+      });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave113-exchange-replied-thread-undo", uiRes);
+
+      const summary = uiRes.cases
+        .map(
+          (c) =>
+            `${c.providerKind}/${c.action}(setup=[${c.setupLabelsBeforeAction.join(",")}],msgs=${c.setupMessageCount},clicked=${c.actionClicked},undo=${c.undoClicked},post=[${c.labelsAfterUndo.join(",")}])`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+
+  // Trigger a settle sync so remote Exchange folder moves reconcile back into SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+}
+
+/**
+ * Wave 114: Live UI Search `before:` / `after:` Date Operators, Built-in
+ * `"Starred This Week"` Smart Folder (`is:starred after:__LAST_7_DAYS__`),
+ * and Unified Mailbox `"Search all accounts"` Date-Filter Verification.
+ *
+ * Audits `src/services/search/searchParser.ts:27-38` (`parseDateToTimestamp()`)
+ * and `src/services/search/searchQueryBuilder.ts:145-157` (`buildSearchQuery()`):
+ * All providers store `messages.date` in SQLite as Unix MILLISECONDS (~1.77e12),
+ * while `parseDateToTimestamp()` returns Unix SECONDS (`Math.floor(date.getTime() / 1000)`).
+ * Comparing `m.date < parsed.before` (ms < sec) is always false (0 results), and
+ * `m.date > parsed.after` (ms > sec) is always true (leaks 45-day-old emails into
+ * `after:` search, `"Starred This Week"` smart folder list + unread badge, and
+ * Unified Mailbox search).
+ */
+async function runWave114UiDateFilterSearchAndSmartFolder(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 114: Search before:/after: & Smart Folder Date-Filter Seconds-vs-Milliseconds Mismatch ===");
+  const ep = manifest.endpoints;
+  const gmailMb = manifest.mailboxes.find((m) => m.providerKind === "gmail");
+  const imapMb = manifest.mailboxes.find((m) => m.providerKind === "imap");
+  const graphMb = manifest.mailboxes.find((m) => m.providerKind === "msgraph");
+  const targets = [gmailMb, imapMb, graphMb].filter((m): m is NonNullable<typeof m> => Boolean(m));
+  if (targets.length === 0) return;
+
+  const ts = Date.now();
+  const wavePrefix = `W114DATE${ts}`;
+  const cutoffD = new Date(ts - 14 * 86_400_000);
+  const yyyy = cutoffD.getFullYear();
+  const mm = String(cutoffD.getMonth() + 1).padStart(2, "0");
+  const dd = String(cutoffD.getDate()).padStart(2, "0");
+  const cutoffDate = `${yyyy}-${mm}-${dd}`;
+  const cutoffMs = new Date(yyyy, cutoffD.getMonth(), cutoffD.getDate()).getTime();
+
+  const uiTargets: Array<{
+    accountId: string;
+    providerKind: "gmail" | "imap" | "msgraph";
+    email: string;
+    accountTag: string;
+    oldSubject: string;
+    newSubject: string;
+  }> = [];
+
+  for (const mb of targets) {
+    const kind = mb.providerKind as "gmail" | "imap" | "msgraph";
+    const accountTag = `${wavePrefix}${kind.toUpperCase()}`;
+    const oldSubject = `OldStarred45d ${accountTag} Report`;
+    const newSubject = `NewStarred1d ${accountTag} Report`;
+
+    await safeAttack("wave114-inject-old", mb.accountId, `${kind}-inject-old-45d`, async () => {
+      await adminFault(ep.adminUrl, "/fault/deliver-dated-wave114", {
+        providerKind: kind,
+        email: mb.email,
+        subject: oldSubject,
+        textBody: `Wave 114 historical starred email (45 days old) for ${accountTag}.`,
+        from: `Archive Reporter <archive-${kind}@wave114.test>`,
+        ageDays: 45,
+        isStarred: true,
+      });
+      return oldSubject;
+    });
+
+    await safeAttack("wave114-inject-new", mb.accountId, `${kind}-inject-new-1d`, async () => {
+      await adminFault(ep.adminUrl, "/fault/deliver-dated-wave114", {
+        providerKind: kind,
+        email: mb.email,
+        subject: newSubject,
+        textBody: `Wave 114 recent starred email (1 day old) for ${accountTag}.`,
+        from: `Recent Reporter <recent-${kind}@wave114.test>`,
+        ageDays: 1,
+        isStarred: true,
+      });
+      return newSubject;
+    });
+
+    uiTargets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      accountTag,
+      oldSubject,
+      newSubject,
+    });
+  }
+
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_000));
+
+  await safeAttack(
+    "wave114-date-filter-search-and-smart-folder",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-date-filter-search-and-smart-folder",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        wavePrefix: string;
+        cutoffDate: string;
+        cases: Array<{
+          providerKind: string;
+          controlOldVisible: boolean;
+          controlNewVisible: boolean;
+          beforeOldVisible: boolean;
+          beforeNewVisible: boolean;
+          afterOldVisible: boolean;
+          afterNewVisible: boolean;
+          sfOldVisible: boolean;
+          sfNewVisible: boolean;
+          sfBadgeObserved: number | null;
+          expectedRecentStarredUnreadCount: number;
+        }>;
+        unifiedTested: boolean;
+        unifiedControlOldCount: number;
+        unifiedControlNewCount: number;
+        unifiedBeforeOldCount: number;
+        unifiedBeforeNewCount: number;
+        unifiedAfterOldCount: number;
+        unifiedAfterNewCount: number;
+      }>(ep.adminUrl, "/fault/ui-wave114-date-filter-search", {
+        wavePrefix,
+        cutoffDate,
+        cutoffMs,
+        targets: uiTargets,
+      });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave114-date-filter-search", uiRes);
+
+      const summary = uiRes.cases
+        .map(
+          (c) =>
+            `${c.providerKind}(ctrl=${c.controlOldVisible}/${c.controlNewVisible},before=${c.beforeOldVisible}/${c.beforeNewVisible},after=${c.afterOldVisible}/${c.afterNewVisible},sf=${c.sfOldVisible}/${c.sfNewVisible},badge=${c.sfBadgeObserved}/exp=${c.expectedRecentStarredUnreadCount})`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary} unified(tested=${uiRes.unifiedTested},ctrl=${uiRes.unifiedControlOldCount}/${uiRes.unifiedControlNewCount},before=${uiRes.unifiedBeforeOldCount}/${uiRes.unifiedBeforeNewCount},after=${uiRes.unifiedAfterOldCount}/${uiRes.unifiedAfterNewCount})`;
+    },
+  );
+}
+
+/**
+ * Wave 115: Live UI `MoveToFolderDialog` ("Move to folder") Custom-Folder-to-Custom-Folder
+ * & Custom-Folder-to-Inbox Ghost-Label / Failed-Move Corruption across all 5 providers
+ * (Gmail, IMAP, Proton, MS Graph, EWS).
+ *
+ * Targets:
+ *  - `src/components/email/MoveToFolderDialog.tsx:223-278`: moving a thread from Custom Folder A
+ *    to Custom Folder B (or back to Inbox) only removes `INBOX`/`TRASH`/`SPAM` and NEVER removes
+ *    the source custom folder/label `folderA`, despite optimistically removing the thread from
+ *    the current list and showing a "Moved to ..." toast.
+ *  - `src/services/emailActions.ts:349-417`: `applyLocalDbUpdate("addLabel")` (Gmail/MSGraph/EWS)
+ *    never removes `folderA` from SQLite `thread_labels` (causing immediate local vs remote
+ *    divergence on single-folder Exchange servers), and `applyLocalDbUpdate("moveToFolder")`
+ *    (IMAP/Proton) only deletes `INBOX`/`TRASH`/`SPAM`/`SNOOZED`/`archive`.
+ *  - `src/services/email/imapSmtpProvider.ts:482-523`: `moveToFolder()` only strips
+ *    `INBOX`/`TRASH`/`SPAM`/`SNOOZED`/`archive`, persisting dual `[folderA, folderB]` /
+ *    `[folderA, INBOX]` into SQLite and the remote CRDT sidecar.
+ */
+async function runWave115UiCustomFolderMoveGhostLabels(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 115: MoveToFolderDialog Custom-Folder -> Custom-Folder & Inbox Ghost-Label Corruption ===");
+  const ep = manifest.endpoints;
+  const providerKinds = ["gmail", "imap", "proton", "msgraph", "ews"] as const;
+  const targets: Array<{
+    accountId: string;
+    providerKind: (typeof providerKinds)[number];
+    email: string;
+    folderAName: string;
+    folderBName: string;
+    folderAServerId: string;
+    folderBServerId: string;
+    subjectToFolderB: string;
+    subjectToInbox: string;
+  }> = [];
+
+  const ts = Date.now();
+  const short = String(ts).slice(-5);
+
+  const makeRaw = (from: string, to: string, subject: string, messageId: string, body: string): string =>
+    [
+      `From: ${from}`,
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: ${messageId}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      body,
+    ].join("\r\n");
+
+  for (const kind of providerKinds) {
+    const mb = manifest.mailboxes.find((m) => m.providerKind === kind);
+    if (!mb) continue;
+
+    const folderAName = `W115Src${kind}${short}`;
+    const folderBName = `W115Dst${kind}${short}`;
+    const subjectToFolderB = `[W115-${kind.toUpperCase()}-ToFolderB-${ts}]`;
+    const subjectToInbox = `[W115-${kind.toUpperCase()}-ToInbox-${ts}]`;
+    const subjectSentinelB = `[W115-${kind.toUpperCase()}-SentinelB-${ts}]`;
+
+    let folderAServerId = "";
+    let folderBServerId = "";
+
+    await safeAttack("wave115-setup", mb.accountId, `${kind}-setup-custom-folders`, async () => {
+      const rawToFolderB = makeRaw(
+        `Wave115 Src Sender <w115-src-${kind}-${ts}@example.test>`,
+        mb.email,
+        subjectToFolderB,
+        `<w115-to-b-${kind}-${ts}@example.test>`,
+        `Wave 115 custom-folder -> custom-folder move probe for ${kind}.`,
+      );
+      const rawToInbox = makeRaw(
+        `Wave115 Inbox Sender <w115-inbox-${kind}-${ts}@example.test>`,
+        mb.email,
+        subjectToInbox,
+        `<w115-to-inbox-${kind}-${ts}@example.test>`,
+        `Wave 115 custom-folder -> Inbox move probe for ${kind}.`,
+      );
+      const rawSentinelB = makeRaw(
+        `Wave115 Dest Sentinel <w115-sentinel-${kind}-${ts}@example.test>`,
+        mb.email,
+        subjectSentinelB,
+        `<w115-sentinel-b-${kind}-${ts}@example.test>`,
+        `Wave 115 destination folder sentinel for ${kind}.`,
+      );
+      const res = await adminFaultJson<{
+        ok: boolean;
+        folderAServerId?: string;
+        folderBServerId?: string;
+        error?: string;
+      }>(ep.adminUrl, "/fault/setup-custom-folders-wave115", {
+        providerKind: kind,
+        email: mb.email,
+        folderAName,
+        folderBName,
+        rawToFolderBBase64: Buffer.from(rawToFolderB, "utf8").toString("base64"),
+        rawToInboxBase64: Buffer.from(rawToInbox, "utf8").toString("base64"),
+        rawSentinelBBase64: Buffer.from(rawSentinelB, "utf8").toString("base64"),
+      });
+      if (!res.ok) throw new Error(`wave115 setup failed for ${kind}: ${res.error ?? "unknown"}`);
+      folderAServerId = res.folderAServerId ?? "";
+      folderBServerId = res.folderBServerId ?? "";
+      return `${folderAName}=${folderAServerId}, ${folderBName}=${folderBServerId}`;
+    });
+
+    targets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      folderAName,
+      folderBName,
+      folderAServerId,
+      folderBServerId,
+      subjectToFolderB,
+      subjectToInbox,
+    });
+  }
+
+  if (targets.length === 0) return;
+
+  // Sync so both custom folders and both Folder A threads land in SQLite + Sidebar
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+
+  await safeAttack(
+    "wave115-custom-folder-move",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-wave115-custom-folder-move",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          providerKind: string;
+          folderALabelId: string | null;
+          folderBLabelId: string | null;
+          toFolderBLabelsImmediate: string[];
+          toInboxLabelsImmediate: string[];
+          uiFolderAOpenedAfterMove: boolean;
+          uiFolderAStillShowsToFolderB: boolean;
+          uiFolderAStillShowsToInbox: boolean;
+          caseError?: string | null;
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave115-custom-folder-move", { targets });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave115-custom-folder-move", uiRes);
+
+      const summary = (uiRes.cases ?? [])
+        .map(
+          (c) =>
+            `${c.providerKind}(toB=[${c.toFolderBLabelsImmediate.join(",")}],toInbox=[${c.toInboxLabelsImmediate.join(",")}],uiA=${c.uiFolderAOpenedAfterMove ? `${c.uiFolderAStillShowsToFolderB}/${c.uiFolderAStillShowsToInbox}` : "skip"}${c.caseError ? `,err=${c.caseError}` : ""})`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+
+  // Settle sync so post-sync SQLite + server state are verified by the oracle
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+}
+
+/**
+ * Wave 116: Live UI Draft Resume (`openThreadDraft`) Attachment Loss, Quoted-Comma Recipient
+ * Corruption, and Reply Threading Header Loss across all 5 providers (`gmail`, `imap`, `proton`,
+ * `msgraph`, `ews`).
+ *
+ * For each provider:
+ * - Seeds Draft A in Drafts with an attachment (`wave116-draft-contract.txt`) and RFC 5322
+ *   quoted-comma display names (`"Doe, Jane" <jane.doe@wave116.test>`, `"Smith, Bob" <bob.smith@wave116.test>`).
+ * - Seeds a Parent Inbox message (`Message-ID: <wave116-parent-...@wave116.test>`) and a Reply
+ *   Draft B in Drafts with `In-Reply-To`/`References` pointing at Parent and an attachment
+ *   (`wave116-reply-spec.txt`).
+ * - Opens Draft A via Drafts view (`openThreadDraft`), asserts attachment + recipient chips in
+ *   Composer, edits body, and clicks Save & Close (`updateDraft` -> verifies server draft preserves
+ *   attachment).
+ * - Opens Draft B via Drafts view (`openThreadDraft`), asserts attachment in Composer, and clicks
+ *   Send (verifies transmitted MIME preserves attachment + `In-Reply-To` + `References`).
+ */
+async function runWave116UiDraftResumeAttachmentAndThreadingFidelity(
+  manifest: ChaosManifest,
+): Promise<void> {
+  const ep = manifest.endpoints;
+  const runId = Date.now().toString(36);
+  const providerOrder: Array<"gmail" | "imap" | "proton" | "msgraph" | "ews"> = [
+    "gmail",
+    "imap",
+    "proton",
+    "msgraph",
+    "ews",
+  ];
+
+  const targets: Array<{
+    accountId: string;
+    providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+    email: string;
+    draftASubject: string;
+    draftAAttachmentName: string;
+    draftAAttachmentPayload: string;
+    editedBodyToken: string;
+    draftBSubject: string;
+    draftBAttachmentName: string;
+    draftBAttachmentPayload: string;
+    draftBBodyToken: string;
+    parentMessageId: string;
+  }> = [];
+
+  for (const kind of providerOrder) {
+    const mb = manifest.mailboxes.find((m) => m.providerKind === kind);
+    if (!mb) continue;
+
+    const draftASubject = `Wave116 DraftA ${kind} ${runId}`;
+    const draftAAttachmentName = `wave116-contract-${kind}.txt`;
+    const draftAAttachmentPayload = `WAVE116-DRAFTA-PAYLOAD-${kind}-${runId}`;
+    const editedBodyToken = `WAVE116_EDIT_${kind}_${runId}`;
+
+    const parentSubject = `Wave116 Q3 Review ${kind} ${runId}`;
+    const parentMessageId = `<wave116-parent-${kind}-${runId}@wave116.test>`;
+    const draftBSubject = `Re: ${parentSubject}`;
+    const draftBAttachmentName = `wave116-reply-spec-${kind}.txt`;
+    const draftBAttachmentPayload = `WAVE116-DRAFTB-PAYLOAD-${kind}-${runId}`;
+    const draftBBodyToken = `WAVE116_REPLY_${kind}_${runId}`;
+
+    const draftARaw = buildMimeMessage({
+      from: mb.email,
+      to: ['"Doe, Jane" <jane.doe@wave116.test>'],
+      cc: ['"Smith, Bob" <bob.smith@wave116.test>'],
+      subject: draftASubject,
+      textBody: `Wave116 standalone draft initial body ${runId}.`,
+      htmlBody: `<p>Wave116 standalone draft initial body ${runId}.</p>`,
+      attachments: [
+        {
+          filename: draftAAttachmentName,
+          contentType: "text/plain",
+          content: Buffer.from(draftAAttachmentPayload, "utf8"),
+        },
+      ],
+    });
+
+    const parentRaw = buildMimeMessage({
+      from: "External Partner <partner@wave116.test>",
+      to: [mb.email],
+      subject: parentSubject,
+      messageId: parentMessageId,
+      textBody: `Please review the Q3 numbers before Friday (${runId}).`,
+      htmlBody: `<p>Please review the Q3 numbers before Friday (${runId}).</p>`,
+    });
+
+    const draftBRaw = buildMimeMessage({
+      from: mb.email,
+      to: ["partner@wave116.test"],
+      subject: draftBSubject,
+      inReplyTo: parentMessageId,
+      references: [parentMessageId],
+      textBody: `Wave116 reply token ${draftBBodyToken} ready for signoff.`,
+      htmlBody: `<p>Wave116 reply token ${draftBBodyToken} ready for signoff.</p>`,
+      attachments: [
+        {
+          filename: draftBAttachmentName,
+          contentType: "text/plain",
+          content: Buffer.from(draftBAttachmentPayload, "utf8"),
+        },
+      ],
+    });
+
+    await safeAttack("wave116-draft-resume", mb.accountId, "setup-drafts-with-attachments", async () => {
+      const res = await adminFaultJson<{
+        ok: boolean;
+        gmailParentThreadId?: string;
+        error?: string;
+      }>(ep.adminUrl, "/fault/setup-draft-resume-wave116", {
+        providerKind: kind,
+        email: mb.email,
+        draftARawBase64: draftARaw.toString("base64"),
+        parentRawBase64: parentRaw.toString("base64"),
+        draftBRawBase64: draftBRaw.toString("base64"),
+      });
+      if (!res.ok) throw new Error(`wave116 setup failed for ${kind}: ${res.error ?? "unknown"}`);
+
+      if (kind === "gmail") {
+        const auth = { Authorization: `Bearer ${mb.secret}`, "Content-Type": "application/json" };
+        const createA = await fetch(`${ep.gmailUrl}/gmail/v1/users/me/drafts`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({ message: { raw: toBase64Url(draftARaw) } }),
+        });
+        if (!createA.ok) throw new Error(`Gmail Draft A create failed: ${createA.status}`);
+
+        const createB = await fetch(`${ep.gmailUrl}/gmail/v1/users/me/drafts`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({
+            message: {
+              raw: toBase64Url(draftBRaw),
+              ...(res.gmailParentThreadId ? { threadId: res.gmailParentThreadId } : {}),
+            },
+          }),
+        });
+        if (!createB.ok) throw new Error(`Gmail Draft B create failed: ${createB.status}`);
+      }
+      return `draftA=${draftASubject} draftB=${draftBSubject}`;
+    });
+
+    targets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      draftASubject,
+      draftAAttachmentName,
+      draftAAttachmentPayload,
+      editedBodyToken,
+      draftBSubject,
+      draftBAttachmentName,
+      draftBAttachmentPayload,
+      draftBBodyToken,
+      parentMessageId,
+    });
+  }
+
+  if (targets.length === 0) return;
+
+  // Sync so both drafts, attachments, and parent Inbox message land in SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+
+  await safeAttack(
+    "wave116-draft-resume",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-wave116-draft-resume-fidelity",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          providerKind: string;
+          sqliteDraftAAttachments: string[];
+          composerDraftAAttachments: string[];
+          composerDraftABogusChips: string[];
+          sqliteDraftBAttachments: string[];
+          composerDraftBAttachments: string[];
+          draftAEditSaved: boolean;
+          draftBSendClicked: boolean;
+          caseError?: string | null;
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave116-draft-resume-fidelity", { targets });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave116-draft-resume-fidelity", uiRes);
+
+      const summary = (uiRes.cases ?? [])
+        .map(
+          (c) =>
+            `${c.providerKind}(attA:${c.sqliteDraftAAttachments.length}->${c.composerDraftAAttachments.length},bogusChips:${c.composerDraftABogusChips.length},attB:${c.sqliteDraftBAttachments.length}->${c.composerDraftBAttachments.length},savedA:${c.draftAEditSaved},sentB:${c.draftBSendClicked}${c.caseError ? `,err=${c.caseError}` : ""})`,
+        )
+        .join(" ");
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+
+  // Settle sync before final server & oracle verification
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_000));
+}
+
+/**
+ * Wave 117: Live UI Resumed Draft Send/Schedule Zombie Cleanup & Scheduled-Send Undo Quote Duplication
+ * across all 5 providers (`gmail`, `imap`, `proton`, `msgraph`, `ews`).
+ *
+ * Targets three concrete bugs in `src/components/composer/Composer.tsx`:
+ * 1. `Composer.tsx:644-647` (`handleSend`): only calls `deleteDraftAction()` (remote delete),
+ *    never calling `deleteStoredDraft()` or dispatching `draft-count-changed` / `suitemail-sync-done`.
+ *    Leaves sent standalone & reply drafts as zombies in SQLite, Drafts UI, and Sidebar badge
+ *    (and on IMAP/Proton, `imapSmtpProvider.ts:635-690` pushes stale `DRAFT` to CRDT sidecar).
+ * 2. `Composer.tsx:784-790` (`handleSchedule`): only calls `deleteDraftAction()`, likewise
+ *    leaving scheduled resumed drafts as zombies in SQLite, Drafts UI, and Sidebar badge.
+ * 3. `Composer.tsx:709, 809-810` + `ScheduledSendToast.tsx:46-60`: `handleSchedule` saves
+ *    `bodyHtml: getFullHtml()` (which already appends `quotedHtml`) AND `quotedHtml: state.quotedHtml`,
+ *    duplicating the quoted email into the editor body and outgoing MIME upon clicking Undo.
+ */
+async function runWave117UiResumedDraftCleanupAndSchedUndo(
+  manifest: ChaosManifest,
+): Promise<void> {
+  const ep = manifest.endpoints;
+  const runId = Date.now().toString(36);
+  const providerOrder: Array<"gmail" | "imap" | "proton" | "msgraph" | "ews"> = [
+    "gmail",
+    "imap",
+    "proton",
+    "msgraph",
+    "ews",
+  ];
+  const schedUndoAuthoredToken = `WAVE117_SCHED_UNDO_BODY_${runId}`;
+
+  const targets: Array<{
+    accountId: string;
+    providerKind: "gmail" | "imap" | "proton" | "msgraph" | "ews";
+    email: string;
+    draftASubject: string;
+    draftABodyToken: string;
+    draftBSubject: string;
+    draftBBodyToken: string;
+    parentSubject: string;
+    parentQuoteToken: string;
+    draftCSubject: string;
+    draftCBodyToken: string;
+    schedUndoSubject?: string;
+    schedUndoQuoteToken?: string;
+  }> = [];
+
+  for (const kind of providerOrder) {
+    const mb = manifest.mailboxes.find((m) => m.providerKind === kind);
+    if (!mb) continue;
+
+    const draftASubject = `Wave117 StandaloneSend ${kind} ${runId}`;
+    const draftABodyToken = `WAVE117_SEND_A_${kind}_${runId}`;
+
+    const parentSubject = `Wave117 ReplyThread ${kind} ${runId}`;
+    const parentMessageId = `<wave117-parent-${kind}-${runId}@wave117.test>`;
+    const parentQuoteToken = `WAVE117_QUOTE_${kind}_${runId}`;
+    const draftBSubject = `Re: ${parentSubject}`;
+    const draftBBodyToken = `WAVE117_SEND_B_${kind}_${runId}`;
+
+    const draftCSubject = `Wave117 StandaloneSched ${kind} ${runId}`;
+    const draftCBodyToken = `WAVE117_SCHED_C_${kind}_${runId}`;
+
+    const schedUndoSubject = kind === "gmail" ? `Wave117 SchedUndoQuote ${runId}` : undefined;
+    const schedUndoQuoteToken = kind === "gmail" ? `WAVE117_SCHED_QUOTE_${runId}` : undefined;
+    const schedUndoRaw =
+      kind === "gmail" && schedUndoSubject && schedUndoQuoteToken
+        ? buildMimeMessage({
+            from: "Partner Contact <partner-sched@wave117.test>",
+            to: [mb.email],
+            subject: schedUndoSubject,
+            messageId: `<wave117-sched-parent-${runId}@wave117.test>`,
+            textBody: `Clean inbox partner email quote marker ${schedUndoQuoteToken}.`,
+            htmlBody: `<p>Clean inbox partner email quote marker ${schedUndoQuoteToken}.</p>`,
+          })
+        : null;
+
+    const draftARaw = buildMimeMessage({
+      from: mb.email,
+      to: ["standalone-dest@wave117.test"],
+      subject: draftASubject,
+      textBody: `Wave117 standalone draft to send: ${draftABodyToken}.`,
+      htmlBody: `<p>Wave117 standalone draft to send: ${draftABodyToken}.</p>`,
+    });
+
+    const parentRaw = buildMimeMessage({
+      from: "Partner Contact <partner@wave117.test>",
+      to: [mb.email],
+      subject: parentSubject,
+      messageId: parentMessageId,
+      textBody: `Original partner message quote marker ${parentQuoteToken}.`,
+      htmlBody: `<p>Original partner message quote marker ${parentQuoteToken}.</p>`,
+    });
+
+    const draftBRaw = buildMimeMessage({
+      from: mb.email,
+      to: ["partner@wave117.test"],
+      subject: draftBSubject,
+      inReplyTo: parentMessageId,
+      references: [parentMessageId],
+      textBody: `Wave117 reply draft to send: ${draftBBodyToken}.`,
+      htmlBody: `<p>Wave117 reply draft to send: ${draftBBodyToken}.</p>`,
+    });
+
+    const draftCRaw = buildMimeMessage({
+      from: mb.email,
+      to: ["sched-dest@wave117.test"],
+      subject: draftCSubject,
+      textBody: `Wave117 standalone draft to schedule: ${draftCBodyToken}.`,
+      htmlBody: `<p>Wave117 standalone draft to schedule: ${draftCBodyToken}.</p>`,
+    });
+
+    await safeAttack("wave117-draft-cleanup", mb.accountId, "setup-resumed-drafts", async () => {
+      const res = await adminFaultJson<{
+        ok: boolean;
+        gmailParentThreadId?: string;
+        error?: string;
+      }>(ep.adminUrl, "/fault/setup-draft-cleanup-wave117", {
+        providerKind: kind,
+        email: mb.email,
+        draftARawBase64: draftARaw.toString("base64"),
+        parentRawBase64: parentRaw.toString("base64"),
+        draftBRawBase64: draftBRaw.toString("base64"),
+        draftCRawBase64: draftCRaw.toString("base64"),
+        ...(schedUndoRaw ? { schedUndoRawBase64: schedUndoRaw.toString("base64") } : {}),
+      });
+      if (!res.ok) throw new Error(`wave117 setup failed for ${kind}: ${res.error ?? "unknown"}`);
+
+      if (kind === "gmail") {
+        const auth = { Authorization: `Bearer ${mb.secret}`, "Content-Type": "application/json" };
+        const createA = await fetch(`${ep.gmailUrl}/gmail/v1/users/me/drafts`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({ message: { raw: toBase64Url(draftARaw) } }),
+        });
+        if (!createA.ok) throw new Error(`Gmail Draft A create failed: ${createA.status}`);
+
+        const createB = await fetch(`${ep.gmailUrl}/gmail/v1/users/me/drafts`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({
+            message: {
+              raw: toBase64Url(draftBRaw),
+              ...(res.gmailParentThreadId ? { threadId: res.gmailParentThreadId } : {}),
+            },
+          }),
+        });
+        if (!createB.ok) throw new Error(`Gmail Draft B create failed: ${createB.status}`);
+
+        const createC = await fetch(`${ep.gmailUrl}/gmail/v1/users/me/drafts`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({ message: { raw: toBase64Url(draftCRaw) } }),
+        });
+        if (!createC.ok) throw new Error(`Gmail Draft C create failed: ${createC.status}`);
+      }
+      return `draftA=${draftASubject} draftB=${draftBSubject} draftC=${draftCSubject}`;
+    });
+
+    targets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      draftASubject,
+      draftABodyToken,
+      draftBSubject,
+      draftBBodyToken,
+      parentSubject,
+      parentQuoteToken,
+      draftCSubject,
+      draftCBodyToken,
+      ...(schedUndoSubject ? { schedUndoSubject } : {}),
+      ...(schedUndoQuoteToken ? { schedUndoQuoteToken } : {}),
+    });
+  }
+
+  if (targets.length === 0) return;
+
+  // Sync so all seeded drafts + parent Inbox messages land in SQLite
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+
+  await safeAttack(
+    "wave117-draft-cleanup",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-wave117-resumed-draft-cleanup",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          providerKind: string;
+          draftAStillHasDraftLabel: boolean;
+          draftAStillVisibleInDraftsUi: boolean;
+          draftBStillHasDraftLabel: boolean;
+          draftBStillVisibleInDraftsUi: boolean;
+          draftCStillHasDraftLabel: boolean;
+          draftCStillVisibleInDraftsUi: boolean;
+          sidebarDraftsBadgeBefore: number;
+          sidebarDraftsBadgeAfterSchedC: number;
+          caseError?: string | null;
+        }>;
+        schedUndoQuote?: {
+          editorContainsQuoteAfterUndo?: boolean;
+          sentAfterUndo?: boolean;
+          error?: string | null;
+        } | null;
+      }>(ep.adminUrl, "/fault/ui-wave117-resumed-draft-cleanup", {
+        targets,
+        schedUndoAuthoredToken,
+      });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave117-resumed-draft-cleanup", uiRes);
+
+      const summary = (uiRes.cases ?? [])
+        .map(
+          (c) =>
+            `${c.providerKind}(zombieA:${c.draftAStillHasDraftLabel}/${c.draftAStillVisibleInDraftsUi},zombieB:${c.draftBStillHasDraftLabel}/${c.draftBStillVisibleInDraftsUi},zombieC:${c.draftCStillHasDraftLabel}/${c.draftCStillVisibleInDraftsUi},badge:${c.sidebarDraftsBadgeBefore}->${c.sidebarDraftsBadgeAfterSchedC}${c.caseError ? `,err=${c.caseError}` : ""})`,
+        )
+        .join(" ");
+      const suSummary = uiRes.schedUndoQuote
+        ? ` schedUndoQuote(bakedInEditor=${uiRes.schedUndoQuote.editorContainsQuoteAfterUndo},sent=${uiRes.schedUndoQuote.sentAfterUndo}${uiRes.schedUndoQuote.error ? `,err=${uiRes.schedUndoQuote.error}` : ""})`
+        : "";
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}${suSummary}`;
+    },
+  );
+
+  // Settle sync before final server + post-sync SQLite verification (checks CRDT ghost DRAFT persistence)
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+}
+
+/**
+ * Wave 118: Client-Side Filter Action Fidelity across all 5 providers
+ * (Gmail, IMAP, Proton, MS Graph, EWS).
+ *
+ * Targets `src/services/filters/filterEngine.ts` (`computeFilterActions`,
+ * `applyFiltersToMessages`, `applyFilterActionsToThreads`) bypassing high-level
+ * action primitives (`archiveThread`, `trashThread`, Exchange folder-move semantics):
+ *  - Part 1 (MSGraph & EWS): Incoming `{ applyLabel: customFolderId }` (without `archive`)
+ *    moves the message out of Inbox into the custom folder on Exchange while leaving
+ *    `INBOX`/`FOCUSED` in SQLite `thread_labels` (ghost Inbox thread + silent remote NO-OP
+ *    on subsequent Archive).
+ *  - Part 2 (IMAP & Proton): Incoming & live UI retroactive `{ archive: true }` calls
+ *    `removeThreadLabel("INBOX")` -> `imapSmtpProvider.removeLabel("INBOX")`, stripping
+ *    `INBOX` without adding `'archive'` (orphaning threads from `'archive'` and pushing
+ *    empty `personalLabels: []` on read emails).
+ *  - Part 3 (All 5 providers): Live UI retroactive `{ trash: true }` on a snoozed thread
+ *    (+ custom-folder thread on Exchange) calls `addThreadLabel("TRASH")` instead of
+ *    `trashThread()`, failing to clear `SNOOZED` / `is_snoozed` / `snooze_until` across
+ *    all 5 providers and failing to remove source `customFolderLabelId` on Exchange.
+ */
+async function runWave118UiClientFilterActionFidelity(manifest: ChaosManifest): Promise<void> {
+  console.log("\n=== WAVE 118: Client-Side Filter Action Fidelity (Exchange ApplyLabel, IMAP Archive, Retro Trash) ===");
+  const ep = manifest.endpoints;
+  const providerKinds = ["msgraph", "ews", "imap", "proton", "gmail"] as const;
+  const ts = Date.now();
+  const short = String(ts).slice(-5);
+
+  const makeRaw = (from: string, to: string, subject: string, messageId: string, body: string): string =>
+    [
+      `From: ${from}`,
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: ${messageId}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      body,
+    ].join("\r\n");
+
+  const targets: Array<{
+    accountId: string;
+    providerKind: (typeof providerKinds)[number];
+    email: string;
+    customFolderName: string;
+    customFolderServerId: string;
+    applyOnlyToken: string;
+    applyOnlySubject: string;
+    archiveIncomingToken: string;
+    archiveIncomingSubject: string;
+    archiveExistingToken: string;
+    archiveExistingReadSubject: string;
+    retroTrashToken: string;
+    snoozedTrashSubject: string;
+    folderTrashSubject: string;
+  }> = [];
+
+  // Phase 1: Create Exchange custom folders & inject existing messages (snoozedTrash, folderTrash, archiveExistingRead)
+  for (const kind of providerKinds) {
+    const mb = manifest.mailboxes.find((m) => m.providerKind === kind);
+    if (!mb) continue;
+
+    const customFolderName = kind === "msgraph" || kind === "ews" ? `W118Projects${kind}${short}` : "";
+    const applyOnlyToken = `W118APPLY${kind.toUpperCase()}${short}`;
+    const applyOnlySubject =
+      kind === "msgraph" || kind === "ews" ? `[Wave118 ApplyLabel ${applyOnlyToken}]` : "";
+    const archiveIncomingToken = `W118ARCINC${kind.toUpperCase()}${short}`;
+    const archiveIncomingSubject =
+      kind === "imap" || kind === "proton" ? `[Wave118 ArchiveIncoming ${archiveIncomingToken}]` : "";
+    const archiveExistingToken = `W118ARCEX${kind.toUpperCase()}${short}`;
+    const archiveExistingReadSubject =
+      kind === "imap" || kind === "proton" ? `[Wave118 ArchiveExistingRead ${archiveExistingToken}]` : "";
+    const retroTrashToken = `W118RTRASH${kind.toUpperCase()}${short}`;
+    const snoozedTrashSubject = `[Wave118 SnoozedTrash ${retroTrashToken}]`;
+    const folderTrashSubject =
+      kind === "msgraph" || kind === "ews" ? `[Wave118 FolderTrash ${retroTrashToken}]` : "";
+
+    let customFolderServerId = "";
+
+    await safeAttack("wave118-phase1", mb.accountId, `${kind}-setup-phase1`, async () => {
+      const rawSnoozedTrash = makeRaw(
+        `Wave118 Snooze Sender <w118-snooze-${kind}-${ts}@example.test>`,
+        mb.email,
+        snoozedTrashSubject,
+        `<w118-snooze-${kind}-${ts}@example.test>`,
+        `Wave 118 snoozed thread targeted by live UI retroactive trash filter (${retroTrashToken}).`,
+      );
+      const rawFolderTrash = folderTrashSubject
+        ? makeRaw(
+            `Wave118 Folder Sender <w118-folder-${kind}-${ts}@example.test>`,
+            mb.email,
+            folderTrashSubject,
+            `<w118-folder-${kind}-${ts}@example.test>`,
+            `Wave 118 Exchange custom-folder thread targeted by live UI retroactive trash filter (${retroTrashToken}).`,
+          )
+        : "";
+      const rawArchiveExistingRead = archiveExistingReadSubject
+        ? makeRaw(
+            `Wave118 Read Archive Sender <w118-arcex-${kind}-${ts}@example.test>`,
+            mb.email,
+            archiveExistingReadSubject,
+            `<w118-arcex-${kind}-${ts}@example.test>`,
+            `Wave 118 existing read email targeted by live UI retroactive archive filter (${archiveExistingToken}).`,
+          )
+        : "";
+
+      const res = await adminFaultJson<{ ok: boolean; customFolderServerId?: string; error?: string }>(
+        ep.adminUrl,
+        "/fault/setup-wave118-phase1",
+        {
+          providerKind: kind,
+          email: mb.email,
+          customFolderName,
+          rawSnoozedTrashBase64: Buffer.from(rawSnoozedTrash, "utf8").toString("base64"),
+          ...(rawFolderTrash
+            ? { rawFolderTrashBase64: Buffer.from(rawFolderTrash, "utf8").toString("base64") }
+            : {}),
+          ...(rawArchiveExistingRead
+            ? { rawArchiveExistingReadBase64: Buffer.from(rawArchiveExistingRead, "utf8").toString("base64") }
+            : {}),
+        },
+      );
+      if (!res.ok) throw new Error(`wave118 phase1 setup failed for ${kind}: ${res.error ?? "unknown"}`);
+      customFolderServerId = res.customFolderServerId ?? "";
+      return `customFolder=${customFolderName || "n/a"}(${customFolderServerId || "n/a"})`;
+    });
+
+    targets.push({
+      accountId: mb.accountId,
+      providerKind: kind,
+      email: mb.email,
+      customFolderName,
+      customFolderServerId,
+      applyOnlyToken,
+      applyOnlySubject,
+      archiveIncomingToken,
+      archiveIncomingSubject,
+      archiveExistingToken,
+      archiveExistingReadSubject,
+      retroTrashToken,
+      snoozedTrashSubject,
+      folderTrashSubject,
+    });
+  }
+
+  if (targets.length === 0) return;
+
+  // Sync #1: Discover Exchange custom folders in SQLite `labels` table + ingest Phase 1 messages
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 4_500));
+
+  // Phase 2: Install incoming filter rules & inject incoming messages (MSGraph/EWS applyLabel; IMAP/Proton archive)
+  for (const t of targets) {
+    if (t.providerKind !== "msgraph" && t.providerKind !== "ews" && t.providerKind !== "imap" && t.providerKind !== "proton") {
+      continue;
+    }
+    await safeAttack("wave118-phase2", t.accountId, `${t.providerKind}-install-incoming-filter`, async () => {
+      const isExchange = t.providerKind === "msgraph" || t.providerKind === "ews";
+      const matchToken = isExchange ? t.applyOnlyToken : t.archiveIncomingToken;
+      const incomingSubject = isExchange ? t.applyOnlySubject : t.archiveIncomingSubject;
+      const rawIncoming = makeRaw(
+        `Wave118 Incoming Sender <w118-inc-${t.providerKind}-${ts}@example.test>`,
+        t.email,
+        incomingSubject,
+        `<w118-inc-${t.providerKind}-${ts}@example.test>`,
+        `Wave 118 incoming filter test email (${matchToken}).`,
+      );
+      const res = await adminFaultJson<{ ok: boolean; customFolderLabelId?: string | null; error?: string }>(
+        ep.adminUrl,
+        "/fault/setup-wave118-phase2",
+        {
+          providerKind: t.providerKind,
+          accountId: t.accountId,
+          email: t.email,
+          customFolderName: t.customFolderName,
+          customFolderServerId: t.customFolderServerId,
+          snoozedTrashSubject: t.snoozedTrashSubject,
+          filterId: `wave118-inc-filter-${t.accountId}-${ts}`,
+          filterName: isExchange
+            ? `Wave118 Exchange ApplyLabel (${t.providerKind})`
+            : `Wave118 IMAP Archive (${t.providerKind})`,
+          matchToken,
+          rawIncomingBase64: Buffer.from(rawIncoming, "utf8").toString("base64"),
+        },
+      );
+      if (!res.ok) throw new Error(`wave118 phase2 setup failed for ${t.providerKind}: ${res.error ?? "unknown"}`);
+      return `installed incoming filter (label=${res.customFolderLabelId ?? "archive"})`;
+    });
+  }
+
+  // Sync #2 (SINGLE sync): Ingest incoming messages and fire incoming client-side filters
+  await adminFault(ep.adminUrl, "/fault/trigger-sync");
+  await new Promise((r) => setTimeout(r, 5_000));
+
+  // Execute live UI + SQLite audit across all 5 providers
+  await safeAttack(
+    "wave118-filter-fidelity",
+    targets.map((t) => t.accountId).join("+"),
+    "ui-wave118-filter-fidelity",
+    async () => {
+      const uiRes = await adminFaultJson<{
+        ok: boolean;
+        error?: string | null;
+        cases: Array<{
+          providerKind: string;
+          applyOnlyVisibleInInboxUi: boolean;
+          applyOnlyLabelsBeforeArchive: string[];
+          archiveIncomingLabels: string[];
+          archiveExistingReadLabels: string[];
+          snoozedTrashLabelsAfter: string[];
+          snoozedTrashIsSnoozedAfter: number | null;
+          snoozedTrashStillVisibleInSnoozedUi: boolean;
+          folderTrashLabelsAfter: string[];
+          caseError?: string | null;
+        }>;
+      }>(ep.adminUrl, "/fault/ui-wave118-filter-fidelity", {
+        targets: targets.map((t) => ({
+          accountId: t.accountId,
+          providerKind: t.providerKind,
+          email: t.email,
+          customFolderName: t.customFolderName,
+          customFolderServerId: t.customFolderServerId,
+          applyOnlySubject: t.applyOnlySubject,
+          archiveIncomingSubject: t.archiveIncomingSubject,
+          archiveExistingToken: t.archiveExistingToken,
+          archiveExistingReadSubject: t.archiveExistingReadSubject,
+          retroTrashToken: t.retroTrashToken,
+          snoozedTrashSubject: t.snoozedTrashSubject,
+          folderTrashSubject: t.folderTrashSubject,
+        })),
+      });
+
+      await adminFault(ep.adminUrl, "/fault/record-ui-wave118-filter-fidelity", uiRes);
+
+      const summary = (uiRes.cases ?? [])
+        .map(
+          (c) =>
+            `${c.providerKind}(p1Ghost:${c.applyOnlyVisibleInInboxUi}/${JSON.stringify(c.applyOnlyLabelsBeforeArchive)},p2Inc:${JSON.stringify(c.archiveIncomingLabels)},p2Read:${JSON.stringify(c.archiveExistingReadLabels)},p3Snz:${c.snoozedTrashIsSnoozedAfter}/${c.snoozedTrashStillVisibleInSnoozedUi}/${JSON.stringify(c.snoozedTrashLabelsAfter)},p3Fld:${JSON.stringify(c.folderTrashLabelsAfter)}${c.caseError ? `,err=${c.caseError}` : ""})`,
+        )
+        .join(" ");
+      console.log(`      [wave118-detail] ${summary}`);
+      return `ok=${uiRes.ok} err=${uiRes.error ?? ""} ${summary}`;
+    },
+  );
+}
+
 async function main(): Promise<void> {
+
+
   const { manifestPath, durationSec, waves } = parseArgs();
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as ChaosManifest;
   const startMs = Date.now();
@@ -15628,7 +17391,20 @@ async function main(): Promise<void> {
     { num: 102, fn: runWave102UiDndSnoozeAndEwsFolderCorruption, pauseMs: 1500 },
     { num: 103, fn: runWave103UiExchangeArchivedTrashUndo, pauseMs: 1500 },
     { num: 104, fn: runWave104UiExchangeDndArchiveHijack, pauseMs: 1500 },
-    { num: 105, fn: runWave105UiSpamTrashUnsubscribeArchiveHijack, pauseMs: 0 },
+    { num: 105, fn: runWave105UiSpamTrashUnsubscribeArchiveHijack, pauseMs: 1500 },
+    { num: 106, fn: runWave106UiExchangeCustomFolderTrashUndo, pauseMs: 0 },
+    { num: 107, fn: runWave107ConcurrentThreadMutations, pauseMs: 2000 },
+    { num: 108, fn: runWave108CalendarConcurrency, pauseMs: 2000 },
+    { num: 109, fn: runWave109SearchSettingsAttachmentConcurrency, pauseMs: 2000 },
+    { num: 110, fn: runWave110UiExchangeTrashSpamArchiveNoop, pauseMs: 0 },
+    { num: 111, fn: runWave111UiOfflineUndoZombieQueue, pauseMs: 0 },
+    { num: 112, fn: runWave112UiOfflineGmailBatchModifyCorruption, pauseMs: 0 },
+    { num: 113, fn: runWave113UiExchangeRepliedThreadUndoSentHijack, pauseMs: 0 },
+    { num: 114, fn: runWave114UiDateFilterSearchAndSmartFolder, pauseMs: 0 },
+    { num: 115, fn: runWave115UiCustomFolderMoveGhostLabels, pauseMs: 0 },
+    { num: 116, fn: runWave116UiDraftResumeAttachmentAndThreadingFidelity, pauseMs: 0 },
+    { num: 117, fn: runWave117UiResumedDraftCleanupAndSchedUndo, pauseMs: 0 },
+    { num: 118, fn: runWave118UiClientFilterActionFidelity, pauseMs: 0 },
   ];
 
   const selected = waves ? waveList.filter((w) => waves.has(w.num)) : waveList;

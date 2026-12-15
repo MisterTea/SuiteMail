@@ -42,20 +42,43 @@ export class EwsProvider implements EmailProvider {
   private async messageIds(
     threadId: string,
     messageIds: string[],
-    onlyLabelId?: string,
+    onlyLabelIds?: string | string[],
   ): Promise<string[]> {
     const rows = await getMessagesForThread(this.accountId, threadId);
     const chosen = messageIds.length > 0
       ? rows.filter((row) => messageIds.includes(row.id))
       : rows;
-    if (!onlyLabelId) return chosen.map((row) => row.id);
-    const folderId = await ewsFolderIdForLabel(this.accountId, onlyLabelId);
-    if (!folderId) return chosen.map((row) => row.id);
-    const inFolder = chosen.filter((row) => row.imap_folder === folderId);
+    if (!onlyLabelIds) return chosen.map((row) => row.id);
+    const labels = Array.isArray(onlyLabelIds) ? onlyLabelIds : [onlyLabelIds];
+    const resolvedFolders = await Promise.all(
+      labels.map((label) => ewsFolderIdForLabel(this.accountId, label)),
+    );
+    const folderIds = new Set(resolvedFolders.filter((id): id is string => Boolean(id)));
+    if (folderIds.size === 0) return chosen.map((row) => row.id);
+    const inFolder = chosen.filter((row) => Boolean(row.imap_folder) && folderIds.has(row.imap_folder!));
     if (inFolder.length > 0) return inFolder.map((row) => row.id);
-    // Do not yank messages that are already known to live in another folder (e.g. Trash or a custom folder)
+    // Do not yank messages that are already known to live in another folder (e.g. Sent or a custom folder)
     if (chosen.every((row) => Boolean(row.imap_folder))) return [];
     return chosen.map((row) => row.id);
+  }
+
+  private async messageIdsExcluding(
+    threadId: string,
+    messageIds: string[],
+    excludedLabelIds: string[],
+  ): Promise<string[]> {
+    const rows = await getMessagesForThread(this.accountId, threadId);
+    const chosen = messageIds.length > 0
+      ? rows.filter((row) => messageIds.includes(row.id))
+      : rows;
+    const resolvedFolders = await Promise.all(
+      excludedLabelIds.map((label) => ewsFolderIdForLabel(this.accountId, label)),
+    );
+    const excludedFolders = new Set(resolvedFolders.filter((id): id is string => Boolean(id)));
+    if (excludedFolders.size === 0) return chosen.map((row) => row.id);
+    return chosen
+      .filter((row) => !row.imap_folder || !excludedFolders.has(row.imap_folder))
+      .map((row) => row.id);
   }
 
   private async moveAll(messageIds: string[], destination: string): Promise<void> {
@@ -189,7 +212,7 @@ export class EwsProvider implements EmailProvider {
   }
 
   async archive(threadId: string, messageIds: string[]): Promise<void> {
-    const ids = await this.messageIds(threadId, messageIds, "INBOX");
+    const ids = await this.messageIds(threadId, messageIds, ["INBOX", "TRASH", "SPAM"]);
     await this.moveAll(ids, "archive");
   }
 
@@ -258,14 +281,26 @@ export class EwsProvider implements EmailProvider {
       return;
     }
     if (labelId === "INBOX") {
-      await this.moveToFolder(threadId, [], "INBOX");
+      const ids = await this.messageIdsExcluding(threadId, [], ["SENT", "DRAFT"]);
+      await this.moveAll(ids, "inbox");
       return;
     }
     if (labelId === "TRASH" || labelId === "SPAM" || labelId === "archive") {
       await this.moveToFolder(threadId, [], labelId);
       return;
     }
-    if (labelId === "STARRED" || labelId === "UNREAD") return;
+    if (
+      labelId === "STARRED" ||
+      labelId === "UNREAD" ||
+      labelId === "SENT" ||
+      labelId === "DRAFT" ||
+      labelId === "IMPORTANT" ||
+      labelId === "SNOOZED" ||
+      labelId === "CHAT" ||
+      labelId.startsWith("CATEGORY_")
+    ) {
+      return;
+    }
     await this.moveToFolder(threadId, [], labelId);
   }
 
@@ -288,7 +323,8 @@ export class EwsProvider implements EmailProvider {
       return;
     }
     if (labelId === "INBOX") {
-      await this.archive(threadId, []);
+      const ids = await this.messageIds(threadId, [], "INBOX");
+      await this.moveAll(ids, "archive");
       return;
     }
     if (labelId === "TRASH" || labelId === "SPAM") {

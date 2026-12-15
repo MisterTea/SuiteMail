@@ -5,9 +5,14 @@ import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useToastStore } from "@/stores/toastStore";
 import { getAccount } from "@/services/db/accounts";
+import { categoryNameFromLabelId } from "@/services/microsoft/graphModel";
 import { GMAIL_PERMANENT_DELETE_UNAVAILABLE } from "@/services/email/types";
 import { getEmailProvider } from "@/services/email/providerFactory";
-import { enqueuePendingOperation } from "@/services/db/pendingOperations";
+import {
+  cancelPendingOperation,
+  enqueuePendingOperation,
+  getPendingOpsCount,
+} from "@/services/db/pendingOperations";
 import { classifyError } from "@/utils/networkErrors";
 import { getDb } from "@/services/db/connection";
 import { navigateToThread, navigateBack, getSelectedThreadId } from "@/router/navigate";
@@ -82,6 +87,7 @@ export type EmailAction =
 export interface ActionResult {
   success: boolean;
   queued?: boolean;
+  queuedOperationId?: string;
   error?: string;
   data?: unknown;
 }
@@ -222,9 +228,22 @@ async function applyLocalDbUpdate(
       break;
     case "trash":
       await db.execute(
-        "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('INBOX', 'SNOOZED', 'SPAM')",
+        "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('INBOX', 'SNOOZED', 'SPAM', 'FOCUSED', 'archive')",
         [accountId, action.threadId],
       );
+      {
+        const provider = (await Promise.resolve(getAccount(accountId)).catch(() => null))?.provider;
+        if (provider === "msgraph" || provider === "ews") {
+          await db.execute(
+            `DELETE FROM thread_labels
+             WHERE account_id = $1 AND thread_id = $2
+               AND label_id NOT IN ('TRASH', 'SENT', 'DRAFT', 'STARRED', 'UNREAD', 'IMPORTANT', 'CHAT')
+               AND label_id NOT LIKE 'CATEGORY_%'
+               AND label_id NOT LIKE 'category:%'`,
+            [accountId, action.threadId],
+          );
+        }
+      }
       await db.execute(
         "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
         [accountId, action.threadId],
@@ -341,10 +360,19 @@ async function applyLocalDbUpdate(
         );
       }
       break;
-    case "addLabel":
+    case "addLabel": {
       if (action.labelId === "INBOX") {
         await db.execute(
-          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('SNOOZED', 'TRASH', 'SPAM')",
+          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('SNOOZED', 'TRASH', 'SPAM', 'archive')",
+          [accountId, action.threadId],
+        );
+        await db.execute(
+          "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
+          [accountId, action.threadId],
+        );
+      } else if (action.labelId === "TRASH") {
+        await db.execute(
+          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('INBOX', 'SNOOZED', 'SPAM', 'FOCUSED', 'archive')",
           [accountId, action.threadId],
         );
         await db.execute(
@@ -352,11 +380,44 @@ async function applyLocalDbUpdate(
           [accountId, action.threadId],
         );
       }
+      // On Exchange (MSGraph / EWS), adding a folder label physically moves the message out of
+      // its current folder into the target folder. Strip prior folder labels (including INBOX/FOCUSED)
+      // so local SQLite and Inbox UI never retain a ghost thread in the source folder.
+      const isExchangeFolderTarget =
+        categoryNameFromLabelId(action.labelId) === null &&
+        action.labelId !== "STARRED" &&
+        action.labelId !== "UNREAD" &&
+        action.labelId !== "SENT" &&
+        action.labelId !== "DRAFT" &&
+        action.labelId !== "IMPORTANT" &&
+        action.labelId !== "FOCUSED" &&
+        action.labelId !== "SNOOZED" &&
+        action.labelId !== "CHAT" &&
+        !action.labelId.startsWith("CATEGORY_");
+      if (isExchangeFolderTarget) {
+        const provider = (await Promise.resolve(getAccount(accountId)).catch(() => null))?.provider;
+        if (provider === "msgraph" || provider === "ews") {
+          await db.execute(
+            `DELETE FROM thread_labels
+             WHERE account_id = $1 AND thread_id = $2
+               AND label_id != $3
+               AND label_id NOT IN ('SENT', 'DRAFT', 'STARRED', 'UNREAD', 'IMPORTANT', 'CHAT')
+               AND label_id NOT LIKE 'CATEGORY_%'
+               AND label_id NOT LIKE 'category:%'`,
+            [accountId, action.threadId, action.labelId],
+          );
+          await db.execute(
+            "UPDATE threads SET is_snoozed = 0, snooze_until = NULL WHERE account_id = $1 AND id = $2 AND is_snoozed = 1",
+            [accountId, action.threadId],
+          );
+        }
+      }
       await db.execute(
         "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, $3)",
         [accountId, action.threadId, action.labelId],
       );
       break;
+    }
     case "removeLabel":
       await db.execute(
         "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id = $3",
@@ -396,8 +457,25 @@ async function applyLocalDbUpdate(
         );
       } else {
         await db.execute(
-          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('INBOX', 'TRASH', 'SPAM', 'SNOOZED')",
+          "DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN ('INBOX', 'TRASH', 'SPAM', 'archive', 'SNOOZED')",
           [accountId, action.threadId],
+        );
+      }
+      if (!labelId.startsWith("label:")) {
+        await db.execute(
+          `DELETE FROM thread_labels
+           WHERE account_id = $1 AND thread_id = $2
+             AND label_id != $3
+             AND (
+               label_id LIKE 'folder-%'
+               OR label_id IN (
+                 SELECT id FROM labels
+                 WHERE account_id = $1
+                   AND imap_folder_path IS NOT NULL
+                   AND id NOT IN ('INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'STARRED', 'UNREAD', 'IMPORTANT', 'FOCUSED', 'SNOOZED', 'archive')
+               )
+             )`,
+          [accountId, action.threadId, labelId],
         );
       }
       await db.execute(
@@ -702,14 +780,14 @@ export async function executeEmailAction(
     const iosSend = effectiveAction.type === "sendMessage" && isIOS();
     if (!useUIStore.getState().isOnline) {
       if (iosSend) return { success: false, error: "You’re offline. Your message is saved in Drafts." };
-      await enqueuePendingOperation(
+      const queuedOperationId = await enqueuePendingOperation(
         accountId,
         effectiveAction.type,
         getResourceId(effectiveAction),
         actionToParams(effectiveAction),
       );
       removalOutcome = "queued";
-      return { success: true, queued: true };
+      return { success: true, queued: true, queuedOperationId };
     }
 
     // 4. Try online execution
@@ -723,14 +801,14 @@ export async function executeEmailAction(
       if (classified.isRetryable) {
         if (iosSend) return { success: false, error: "Delivery couldn’t be confirmed. Check Sent before trying again. Your draft is saved." };
         // Queue for retry
-        await enqueuePendingOperation(
+        const queuedOperationId = await enqueuePendingOperation(
           accountId,
           effectiveAction.type,
           getResourceId(effectiveAction),
           actionToParams(effectiveAction),
         );
         removalOutcome = "queued";
-        return { success: true, queued: true };
+        return { success: true, queued: true, queuedOperationId };
       }
 
       // Permanent error — revert optimistic update
@@ -819,10 +897,110 @@ async function snapshotPriorThreadState(
   return { labels, isSnoozed, snoozeUntil };
 }
 
+async function refreshPendingOpsBadge(): Promise<void> {
+  try {
+    const count = await getPendingOpsCount();
+    useUIStore.getState()?.setPendingOpsCount?.(count);
+  } catch {
+    // Ignore in isolated unit tests
+  }
+}
+
+async function applyRemoteUndoLabelOps(
+  accountId: string,
+  threadId: string,
+  opts: {
+    removeLabels?: string[];
+    addLabels?: string[];
+    actionResult?: ActionResult;
+  },
+): Promise<void> {
+  // If the original action failed permanently, it never touched the remote server or queue.
+  if (opts.actionResult && !opts.actionResult.success) {
+    return;
+  }
+
+  // If the original action was queued (offline or retryable error), atomically cancel
+  // the still-pending queue entry so it does not replay on reconnect.
+  if (opts.actionResult?.queued && opts.actionResult.queuedOperationId) {
+    const cancelled = await cancelPendingOperation(opts.actionResult.queuedOperationId);
+    if (cancelled) {
+      await refreshPendingOpsBadge();
+      return;
+    }
+  }
+
+  const ops: Array<{ type: "removeLabel" | "addLabel"; labelId: string }> = [
+    ...(opts.removeLabels ?? []).map((labelId) => ({ type: "removeLabel" as const, labelId })),
+    ...(opts.addLabels ?? []).map((labelId) => ({ type: "addLabel" as const, labelId })),
+  ];
+  if (ops.length === 0) return;
+
+  const isOnline = useUIStore.getState()?.isOnline ?? true;
+  if (!isOnline) {
+    for (const op of ops) {
+      await enqueuePendingOperation(accountId, op.type, threadId, {
+        threadId,
+        labelId: op.labelId,
+      });
+    }
+    await refreshPendingOpsBadge();
+    return;
+  }
+
+  const provider = await getEmailProvider(accountId);
+  for (const op of ops) {
+    try {
+      if (op.type === "removeLabel" && provider && "removeLabel" in provider) {
+        await provider.removeLabel(threadId, op.labelId);
+      } else if (op.type === "addLabel" && provider && "addLabel" in provider) {
+        await provider.addLabel(threadId, op.labelId);
+      }
+    } catch (err) {
+      const classified = classifyError(err);
+      if (classified.isRetryable) {
+        await enqueuePendingOperation(accountId, op.type, threadId, {
+          threadId,
+          labelId: op.labelId,
+        });
+        await refreshPendingOpsBadge();
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
+const UNDO_NON_RESTORABLE_LABELS = new Set([
+  "SNOOZED",
+  "SENT",
+  "DRAFT",
+  "STARRED",
+  "UNREAD",
+  "IMPORTANT",
+  "FOCUSED",
+  "CHAT",
+  "archive",
+  "ARCHIVE",
+  "CATEGORY_PERSONAL",
+  "CATEGORY_SOCIAL",
+  "CATEGORY_PROMOTIONS",
+  "CATEGORY_UPDATES",
+  "CATEGORY_FORUMS",
+]);
+
+function isUndoRestorableLabel(labelId: string, excludeTrash: boolean): boolean {
+  if (excludeTrash && labelId === "TRASH") return false;
+  if (UNDO_NON_RESTORABLE_LABELS.has(labelId)) return false;
+  if (labelId.startsWith("CATEGORY_")) return false;
+  return true;
+}
+
 export function archiveThread(
   accountId: string,
   threadId: string,
   messageIds: string[],
+  options?: { silent?: boolean },
 ): Promise<ActionResult> {
   const store = useThreadStore.getState();
   const candidate = store?.threadMap?.get
@@ -845,7 +1023,7 @@ export function archiveThread(
     { onLocalDbUpdated: resolveLocalDb },
   );
 
-  try {
+  if (!options?.silent) try {
     useToastStore.getState().showToast({
       message: "Conversation archived",
       action: {
@@ -872,7 +1050,7 @@ export function archiveThread(
             const wasSnoozed = priorState.isSnoozed || (priorLabels?.includes("SNOOZED") ?? false);
             const remoteLabelsToRestore = priorLabels === null
               ? (wasSnoozed ? [] : ["INBOX"])
-              : priorLabels.filter((l) => l === "INBOX" || l === "TRASH" || l === "SPAM");
+              : priorLabels.filter((l) => isUndoRestorableLabel(l, false));
             const db = await getDb();
             if (wasSnoozed) {
               await db.execute(
@@ -893,14 +1071,12 @@ export function archiveThread(
             if (typeof window !== "undefined") {
               window.dispatchEvent(new Event("suitemail-thread-changed"));
             }
-            // Wait for the in-flight remote archive call to settle before sending remote Undo.
-            await actionPromise.catch(() => undefined);
-            const provider = await getEmailProvider(accountId);
-            if (provider && "addLabel" in provider) {
-              for (const labelId of remoteLabelsToRestore) {
-                await provider.addLabel(threadId, labelId);
-              }
-            }
+            // Wait for the in-flight remote archive call (or offline enqueue) to settle before sending remote Undo.
+            const actionResult = await actionPromise.catch(() => undefined);
+            await applyRemoteUndoLabelOps(accountId, threadId, {
+              addLabels: remoteLabelsToRestore,
+              actionResult,
+            });
           } catch (err) {
             console.warn("Undo archive failed:", err);
           }
@@ -918,6 +1094,7 @@ export function trashThread(
   accountId: string,
   threadId: string,
   messageIds: string[],
+  options?: { silent?: boolean },
 ): Promise<ActionResult> {
   const store = useThreadStore.getState();
   const candidate = store?.threadMap?.get
@@ -940,7 +1117,7 @@ export function trashThread(
     { onLocalDbUpdated: resolveLocalDb },
   );
 
-  try {
+  if (!options?.silent) try {
     useToastStore.getState().showToast({
       message: "Moved to Trash",
       action: {
@@ -966,7 +1143,7 @@ export function trashThread(
             const wasSnoozed = priorState.isSnoozed || (priorLabels?.includes("SNOOZED") ?? false);
             const remoteLabelsToRestore = priorLabels === null
               ? (wasSnoozed ? [] : ["INBOX"])
-              : priorLabels.filter((l) => l === "INBOX" || l === "SPAM");
+              : priorLabels.filter((l) => isUndoRestorableLabel(l, true));
             const db = await getDb();
             if (!wasAlreadyTrash) {
               await db.execute(
@@ -993,17 +1170,13 @@ export function trashThread(
             if (typeof window !== "undefined") {
               window.dispatchEvent(new Event("suitemail-thread-changed"));
             }
-            // Wait for the in-flight remote trash call to settle before sending remote Undo.
-            await actionPromise.catch(() => undefined);
-            const provider = await getEmailProvider(accountId);
-            if (provider && "removeLabel" in provider && !wasAlreadyTrash) {
-              await provider.removeLabel(threadId, "TRASH");
-            }
-            if (provider && "addLabel" in provider) {
-              for (const labelId of remoteLabelsToRestore) {
-                await provider.addLabel(threadId, labelId);
-              }
-            }
+            // Wait for the in-flight remote trash call (or offline enqueue) to settle before sending remote Undo.
+            const actionResult = await actionPromise.catch(() => undefined);
+            await applyRemoteUndoLabelOps(accountId, threadId, {
+              removeLabels: !wasAlreadyTrash ? ["TRASH"] : [],
+              addLabels: remoteLabelsToRestore,
+              actionResult,
+            });
           } catch (err) {
             console.warn("Undo trash failed:", err);
           }

@@ -11,13 +11,15 @@ export interface GmailLabelDelta {
 export function gmailLabelDelta(operationType: string, params: Record<string, unknown>): GmailLabelDelta | null {
   switch (operationType) {
     case "archive":
-      return { addLabelIds: [], removeLabelIds: ["INBOX"] };
+      return { addLabelIds: [], removeLabelIds: ["INBOX", "TRASH", "SPAM"] };
     case "markRead":
       return params.read ? { addLabelIds: [], removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"], removeLabelIds: [] };
     case "star":
       return params.starred ? { addLabelIds: ["STARRED"], removeLabelIds: [] } : { addLabelIds: [], removeLabelIds: ["STARRED"] };
     case "spam":
-      return params.isSpam ? { addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"] } : { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"] };
+      return params.isSpam
+        ? { addLabelIds: ["SPAM"], removeLabelIds: ["INBOX", "TRASH"] }
+        : { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM", "TRASH"] };
     case "moveToFolder":
       return typeof params.folderPath === "string" ? { addLabelIds: [params.folderPath], removeLabelIds: [] } : null;
     case "addLabel":

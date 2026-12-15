@@ -1,7 +1,8 @@
 import type { FilterCriteria, FilterActions } from "../db/filters";
 import { getEnabledFiltersForAccount } from "../db/filters";
 import type { ParsedMessage } from "../gmail/messageParser";
-import { addThreadLabel, removeThreadLabel, markThreadRead, starThread } from "../emailActions";
+import { addThreadLabel, removeThreadLabel, markThreadRead, starThread, archiveThread, trashThread } from "../emailActions";
+import { categoryNameFromLabelId } from "../microsoft/graphModel";
 import { isEmailFiltered, markEmailFiltered } from "../crdt/metadataCrdt";
 import {
   ensureMetadataDownloadedForEmail,
@@ -60,6 +61,8 @@ export function messageMatchesFilter(
 export interface FilterResult {
   addLabelIds: string[];
   removeLabelIds: string[];
+  archive: boolean;
+  trash: boolean;
   markRead: boolean;
   star: boolean;
 }
@@ -91,9 +94,57 @@ export function computeFilterActions(actions: FilterActions): FilterResult {
   return {
     addLabelIds,
     removeLabelIds,
+    archive: actions.archive ?? false,
+    trash: actions.trash ?? false,
     markRead: actions.markRead ?? false,
     star: actions.star ?? false,
   };
+}
+
+async function executeFilterResultOnThread(
+  accountId: string,
+  threadId: string,
+  result: FilterResult,
+  provider?: string,
+): Promise<void> {
+  const addLabels = [...new Set(result.addLabelIds)];
+  const removeLabels = [...new Set(result.removeLabelIds)];
+  const isExchange = provider === "msgraph" || provider === "ews";
+  const customAddLabels = addLabels.filter((l) => l !== "TRASH" && l !== "STARRED");
+
+  if (result.trash) {
+    for (const labelId of customAddLabels) {
+      // On Exchange, skip non-category folder moves when trashing so the message lands in Deleted Items.
+      if (isExchange && categoryNameFromLabelId(labelId) === null) continue;
+      await addThreadLabel(accountId, threadId, labelId);
+    }
+    await trashThread(accountId, threadId, [], { silent: true });
+  } else {
+    let movedToExchangeFolder = false;
+    for (const labelId of customAddLabels) {
+      await addThreadLabel(accountId, threadId, labelId);
+      if (isExchange && categoryNameFromLabelId(labelId) === null) {
+        movedToExchangeFolder = true;
+      }
+    }
+    if (result.archive && !(isExchange && movedToExchangeFolder)) {
+      await archiveThread(accountId, threadId, [], { silent: true });
+    }
+    for (const labelId of removeLabels) {
+      if (labelId === "INBOX" && (result.archive || (isExchange && movedToExchangeFolder))) {
+        continue;
+      }
+      await removeThreadLabel(accountId, threadId, labelId);
+    }
+  }
+
+  if (result.markRead) {
+    await markThreadRead(accountId, threadId, [], true);
+  }
+
+  if (result.star) {
+    await starThread(accountId, threadId, [], true);
+  }
 }
 
 /**
@@ -139,6 +190,8 @@ export async function applyFiltersToMessages(
           // Merge results
           existing.addLabelIds.push(...result.addLabelIds);
           existing.removeLabelIds.push(...result.removeLabelIds);
+          existing.archive = existing.archive || result.archive;
+          existing.trash = existing.trash || result.trash;
           existing.markRead = existing.markRead || result.markRead;
           existing.star = existing.star || result.star;
         } else {
@@ -148,30 +201,13 @@ export async function applyFiltersToMessages(
     }
   }
 
+  const provider = (await Promise.resolve(getAccount(accountId)).catch(() => null))?.provider;
+
   // Apply combined actions per thread in parallel
   const outcomes = await Promise.allSettled(
     [...threadActions].map(async ([threadId, result]) => {
-      const addLabels = [...new Set(result.addLabelIds)];
-      const removeLabels = [...new Set(result.removeLabelIds)];
-
       try {
-        // Apply label changes via provider
-        for (const labelId of addLabels) {
-          await addThreadLabel(accountId, threadId, labelId);
-        }
-        for (const labelId of removeLabels) {
-          await removeThreadLabel(accountId, threadId, labelId);
-        }
-
-        // Mark as read via provider
-        if (result.markRead) {
-          await markThreadRead(accountId, threadId, [], true);
-        }
-
-        // Star via provider
-        if (result.star) {
-          await starThread(accountId, threadId, [], true);
-        }
+        await executeFilterResultOnThread(accountId, threadId, result, provider);
       } catch (err) {
         console.error(`Failed to apply filter actions to thread ${threadId}:`, err);
         throw err;
@@ -564,6 +600,7 @@ export async function applyFilterActionsToThreads(
 ): Promise<void> {
   const result = computeFilterActions(actions);
   const uniqueThreadIds = [...new Set(threadIds)];
+  const provider = (await Promise.resolve(getAccount(accountId)).catch(() => null))?.provider;
 
   const BATCH_SIZE = 10;
   for (let i = 0; i < uniqueThreadIds.length; i += BATCH_SIZE) {
@@ -579,18 +616,7 @@ export async function applyFilterActionsToThreads(
           } catch {
             // Ignore in isolated unit tests where getThreadLabelIds may not be mocked.
           }
-          for (const labelId of result.addLabelIds) {
-            await addThreadLabel(accountId, threadId, labelId);
-          }
-          for (const labelId of result.removeLabelIds) {
-            await removeThreadLabel(accountId, threadId, labelId);
-          }
-          if (result.markRead) {
-            await markThreadRead(accountId, threadId, [], true);
-          }
-          if (result.star) {
-            await starThread(accountId, threadId, [], true);
-          }
+          await executeFilterResultOnThread(accountId, threadId, result, provider);
         } catch (err) {
           console.error(`Failed to apply filter actions to thread ${threadId}:`, err);
         }
