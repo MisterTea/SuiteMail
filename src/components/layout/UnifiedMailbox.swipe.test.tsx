@@ -132,9 +132,9 @@ describe("UnifiedMailbox swipe gestures", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it("archives an email when swiped left past threshold in Inbox and removes it from the list", async () => {
+  it.each(["Unread", "Inbox"])("archives an email when swiped left past threshold in %s and removes it from the list", async (folder) => {
     render(<UnifiedMailbox />);
-    fireEvent.click(screen.getByRole("button", { name: "Inbox", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: folder, exact: true }));
 
     const rowButton = await screen.findByRole("button", { name: /Work email/ });
     fireEvent.touchStart(rowButton, { touches: [{ clientX: 220, clientY: 100 }] });

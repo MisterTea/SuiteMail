@@ -81,6 +81,8 @@ describe("All Accounts", () => {
         ('work', 'shared', 'Unread at work', 30, 0),
         ('home', 'shared', 'Already read at home', 20, 1),
         ('home', 'unread', 'Unread at home', 10, 0);
+      INSERT INTO thread_labels VALUES
+        ('work', 'shared', 'INBOX'), ('home', 'shared', 'INBOX'), ('home', 'unread', 'INBOX');
     `);
     render(<UnifiedMailbox />);
     const folders = within(screen.getByLabelText("Mail folders"));
@@ -106,6 +108,34 @@ describe("All Accounts", () => {
     fireEvent.click(folders.getByRole("button", { name: "Inbox" }));
     fireEvent.click(unread);
     expect(await screen.findByText("No conversations found.")).toBeInTheDocument();
+  });
+
+  it("drops archived conversations from Unread after a reload and shows them in All mail", async () => {
+    sqlite.exec(`
+      INSERT INTO threads (account_id, id, subject, last_message_at, is_read) VALUES
+        ('work', 'shared', 'Archived at work', 30, 0),
+        ('work', 'retained', 'Opened at work', 20, 0),
+        ('home', 'shared', 'Still in the inbox at home', 10, 0);
+      INSERT INTO thread_labels VALUES
+        ('work', 'shared', 'INBOX'), ('work', 'retained', 'INBOX'), ('home', 'shared', 'INBOX');
+    `);
+    render(<UnifiedMailbox />);
+    expect(await screen.findByText("Archived at work")).toBeInTheDocument();
+    expect(screen.getByText("Opened at work")).toHaveClass("font-semibold");
+
+    sqlite.exec("UPDATE threads SET is_read = 1 WHERE account_id = 'work' AND id = 'retained'");
+    act(() => window.dispatchEvent(new Event("suitemail-thread-changed")));
+    await waitFor(() => expect(screen.getByText("Opened at work")).not.toHaveClass("font-semibold"));
+
+    sqlite.exec("DELETE FROM thread_labels WHERE account_id = 'work' AND label_id = 'INBOX'");
+    act(() => window.dispatchEvent(new Event("suitemail-sync-done")));
+    await waitFor(() => expect(screen.queryByText("Archived at work")).not.toBeInTheDocument());
+    expect(screen.queryByText("Opened at work")).not.toBeInTheDocument();
+    expect(screen.getByText("Still in the inbox at home")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All mail", exact: true }));
+    expect(await screen.findByText("Archived at work")).toHaveClass("font-semibold");
+    expect(screen.getByText("Opened at work")).toBeInTheDocument();
   });
 
   it("does not show spam mail in any All Accounts view", async () => {

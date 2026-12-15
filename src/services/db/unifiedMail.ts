@@ -57,7 +57,7 @@ export async function getUnifiedThreads(
        ))
      ORDER BY t.is_pinned DESC, t.last_message_at DESC, t.account_id, t.id
      LIMIT $4 OFFSET $5`,
-    [JSON.stringify(accountIds), unread ? null : label, threadKeys, limit, offset, unread ? JSON.stringify(retainedUnread) : null],
+    [JSON.stringify(accountIds), unread ? "INBOX" : label, threadKeys, limit, offset, unread ? JSON.stringify(retainedUnread) : null],
   );
   return rows.map(({ inbox_snippet, ...row }) => inbox ? { ...row, snippet: inbox_snippet } : row);
 }

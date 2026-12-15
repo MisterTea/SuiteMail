@@ -130,6 +130,8 @@ export function UnifiedMailbox() {
   const [query, setQuery] = useState("");
   const trimmedQuery = query.trim();
   const isUnreadView = label === "UNREAD" && !trimmedQuery;
+  const leavesViewOnArchive = isUnreadView || (label === "INBOX" && !trimmedQuery);
+  const activeSwipeLabel = toSwipeLabel(label, Boolean(trimmedQuery));
   const sessionUnread = useMemo(() => isUnreadView ? new Map<string, [string, string]>() : null, [isUnreadView]);
   const deviceDrafts = useIOSDrafts(accountIds.join(","), isIOS() && label === "DRAFT" && !trimmedQuery);
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -195,7 +197,7 @@ export function UnifiedMailbox() {
           sessionUnread ? [...sessionUnread.values()] : [],
         );
         const mapped = await Promise.all(rows.slice(0, limit).map(mapDbThread));
-        const results = !trimmedQuery && label === "INBOX"
+        const results = leavesViewOnArchive
           ? mapped.filter((thread) => !isPendingInboxRemoval(thread.accountId, thread.id))
           : mapped;
         if (current) {
@@ -218,7 +220,7 @@ export function UnifiedMailbox() {
       current = false;
       clearTimeout(timer);
     };
-  }, [accountIds, label, trimmedQuery, limit, revision, sessionUnread]);
+  }, [accountIds, label, trimmedQuery, limit, revision, sessionUnread, leavesViewOnArchive]);
 
   return (
     <div data-mail-layout className={`flex flex-1 min-w-0 min-h-0 pb-14 md:pb-0 ${readingPane === "bottom" ? "flex-col" : "flex-row"}`}>
@@ -261,9 +263,6 @@ export function UnifiedMailbox() {
           {threads.map((thread) => {
             const key = mailboxThreadKey(thread);
             const email = mailAccounts.find((account) => account.id === thread.accountId)?.email;
-            const isSearching = Boolean(trimmedQuery);
-            const activeSwipeLabel = toSwipeLabel(label, isSearching);
-            const leavesViewOnArchive = !isSearching && label === "INBOX";
             return (
               <UnifiedThreadRow
                 key={key}
@@ -290,7 +289,7 @@ export function UnifiedMailbox() {
                     setOpenedThread((prev) => (prev && mailboxThreadKey(prev) === swipedKey ? null : prev));
                   } else if (outcome === "starred") {
                     const nextStarred = !swipedThread.isStarred;
-                    if (!isSearching && label === "STARRED" && !nextStarred) {
+                    if (!trimmedQuery && label === "STARRED" && !nextStarred) {
                       setThreads((prev) => prev.filter((t) => mailboxThreadKey(t) !== swipedKey));
                     } else {
                       setThreads((prev) =>
