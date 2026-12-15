@@ -2,8 +2,8 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { Capacitor } from "@capacitor/core";
 import { useRef, useCallback, useLayoutEffect, useMemo, useState, useEffect } from "react";
 import { ImageOff } from "lucide-react";
-import { platformOpenUrl as openUrl } from "@/platform";
-import { stripRemoteImages, hasBlockedImages, upgradeHttpImageSources } from "@/utils/imageBlocker";
+import { platformInvoke, platformOpenUrl as openUrl } from "@/platform";
+import { stripRemoteImages, hasBlockedImages, deferHttpImageSources, HTTP_IMAGE_SOURCE_ATTRIBUTE } from "@/utils/imageBlocker";
 import { auditTrackingPixels, type DetectedTracker } from "@/utils/trackingPixels";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
 import { recordDiagnosticLog } from "@/services/diagnostics/diagnosticLogs";
@@ -105,6 +105,7 @@ export function EmailRenderer({
   const disableDarkMode = useMemo(() => html ? emailDisablesDarkMode(html) : false, [html]);
 
   const shouldBlock = blockImages && !senderAllowlisted && !overrideShow;
+  const hasNativeImageLoader = typeof window.supermail?.invoke === "function";
 
   // Stabilize the inlineAttachments dependency so parent re-renders passing a fresh
   // `.filter(...)` array do not cancel in-flight cid: fetches.
@@ -192,7 +193,8 @@ export function EmailRenderer({
       ?? `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
 
     if (sanitizedBody) {
-      body = shouldBlock ? stripRemoteImages(body) : upgradeHttpImageSources(body);
+      if (shouldBlock) body = stripRemoteImages(body);
+      else if (hasNativeImageLoader) body = deferHttpImageSources(body);
     }
 
     // Replace cid: references with resolved data URIs
@@ -204,7 +206,7 @@ export function EmailRenderer({
     }
 
     return body;
-  }, [sanitizedBody, text, shouldBlock, cidMap]);
+  }, [sanitizedBody, text, shouldBlock, hasNativeImageLoader, cidMap]);
 
   const blocked = useMemo(() => {
     if (!shouldBlock || !sanitizedBody) return false;
@@ -222,16 +224,17 @@ export function EmailRenderer({
     if (!doc) return;
 
     doc.open();
+    let disposed = false;
     const reportedImages = new WeakSet<HTMLImageElement>();
     const reportImageError = (image: HTMLImageElement) => {
       if (reportedImages.has(image) || image.hasAttribute("data-blocked-src")) return;
       reportedImages.add(image);
-      const source = image.currentSrc || image.getAttribute("src");
+      const source = image.getAttribute(HTTP_IMAGE_SOURCE_ATTRIBUTE) || image.currentSrc || image.getAttribute("src");
       recordDiagnosticLog("warn", ["[email-image] Failed to load", describeImageSource(source)]);
     };
     const onImageError = (event: Event) => {
-      const target = event.target as HTMLImageElement | null;
-      if (target?.tagName === "IMG") reportImageError(target);
+      const image = event.target as HTMLImageElement | null;
+      if (image?.tagName === "IMG") reportImageError(image);
     };
     if (!isPlainText) doc.addEventListener("error", onImageError, true);
     // Start HTML from sender colors, then selectively darken before the first paint.
@@ -341,8 +344,21 @@ export function EmailRenderer({
 </html>`);
     doc.close();
     if (!isPlainText) {
+      const downloads = new Map<string, Promise<string>>();
       for (const image of doc.images) {
-        if (!image.getAttribute("src")?.trim() && !image.getAttribute("srcset")?.trim()) {
+        const source = image.getAttribute(HTTP_IMAGE_SOURCE_ATTRIBUTE);
+        if (source && hasNativeImageLoader && !shouldBlock && !image.hasAttribute("data-blocked-src")) {
+          let download = downloads.get(source);
+          if (!download) {
+            download = platformInvoke<string>("fetch_http_email_image", { url: source });
+            downloads.set(source, download);
+          }
+          void download.then((dataUrl) => {
+            if (!disposed && image.isConnected) image.src = dataUrl;
+          }, () => {
+            if (!disposed && image.isConnected) reportImageError(image);
+          });
+        } else if (!image.getAttribute("src")?.trim() && !image.getAttribute("srcset")?.trim()) {
           reportImageError(image);
         }
       }
@@ -398,13 +414,14 @@ export function EmailRenderer({
     const stopSelectionScroll = ios ? scrollEmailSelection(iframe, doc) : undefined;
 
     return () => {
+      disposed = true;
       stopSelectionScroll?.();
       doc.removeEventListener("error", onImageError, true);
       doc.removeEventListener("click", handleClick, true);
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [bodyHtml, isDark, isPlainText, disableDarkMode, android, androidMobile, ios]);
+  }, [bodyHtml, isDark, isPlainText, disableDarkMode, android, androidMobile, ios, shouldBlock, hasNativeImageLoader]);
 
   const handleLoadImages = useCallback(() => {
     setOverrideShow(true);

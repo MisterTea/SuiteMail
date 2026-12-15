@@ -2,6 +2,7 @@ pub mod ai_backend;
 pub mod commands;
 pub mod db;
 pub mod dispatcher;
+mod email_image;
 pub mod ews;
 pub mod graph_types;
 pub mod imap;

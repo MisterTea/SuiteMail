@@ -49,7 +49,7 @@ fn dispatch(command: &str, args: Value) -> Result<Value, String> {
         }
         command if command.starts_with("imap_") || command.starts_with("smtp_") ||
             command.starts_with("msgraph_") || command.starts_with("ews_") ||
-            matches!(command, "oauth_device_code_begin" | "oauth_device_code_poll" | "oauth_refresh_token") => RUNTIME
+            matches!(command, "oauth_device_code_begin" | "oauth_device_code_poll" | "oauth_refresh_token" | "fetch_http_email_image") => RUNTIME
             .get_or_init(|| tokio::runtime::Runtime::new().expect("Tokio runtime"))
             .block_on(supermail_core::dispatcher::dispatch(command, args)),
         _ => Err(format!("Command '{command}' is unavailable on iOS")),

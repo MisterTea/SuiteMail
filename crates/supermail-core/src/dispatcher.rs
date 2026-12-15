@@ -13,6 +13,10 @@ fn str_arg(args: &Value, name: &str) -> Result<String, String> {
 
 pub async fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
     match cmd {
+        "fetch_http_email_image" => {
+            let url = str_arg(&args, "url")?;
+            Ok(json!(crate::email_image::fetch_http_image(&url).await?))
+        }
         "oauth_device_code_begin" => oauth::device_code_begin(
             str_arg(&args, "tenant")?, str_arg(&args, "clientId")?, str_arg(&args, "scope")?,
         ).await,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { stripRemoteImages, restoreRemoteImages, hasBlockedImages, upgradeHttpImageSources } from "./imageBlocker";
+import { stripRemoteImages, restoreRemoteImages, hasBlockedImages, deferHttpImageSources } from "./imageBlocker";
 
 describe("stripRemoteImages", () => {
   it("blocks remote http images", () => {
@@ -93,11 +93,11 @@ describe("hasBlockedImages", () => {
   });
 });
 
-describe("upgradeHttpImageSources", () => {
-  it("upgrades HTTP image sources and preserves the rest of each URL", () => {
+describe("deferHttpImageSources", () => {
+  it("preserves the original HTTP URLs for the native loader", () => {
     const html = `<img alt="a > b" src="http://cdn.example.com/logo.png?v=1&amp;k=2"><img src='HTTP://cdn.example.com/photo.png'>`;
-    expect(upgradeHttpImageSources(html)).toBe(
-      `<img alt="a > b" src="https://cdn.example.com/logo.png?v=1&amp;k=2"><img src='https://cdn.example.com/photo.png'>`,
+    expect(deferHttpImageSources(html)).toBe(
+      `<img alt="a > b" data-suitemail-http-image="http://cdn.example.com/logo.png?v=1&amp;k=2"><img data-suitemail-http-image='HTTP://cdn.example.com/photo.png'>`,
     );
   });
 
@@ -105,7 +105,7 @@ describe("upgradeHttpImageSources", () => {
     const html = '<img data-blocked-src="http://cdn.example.com/logo.png" src="">'
       + '<img src="https://cdn.example.com/logo.png"><img src="cid:logo"><img src="data:image/png;base64,abc">'
       + '<a href="http://example.com/">Link</a>';
-    expect(upgradeHttpImageSources(html)).toBe(html);
+    expect(deferHttpImageSources(html)).toBe(html);
   });
 });
 
