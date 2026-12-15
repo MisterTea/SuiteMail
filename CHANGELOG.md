@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.29 (2026-12-15)
+
+* Fix multi-provider sync, draft lifecycle, client-side filter, and search bugs across Gmail, Microsoft Graph, EWS, IMAP/SMTP, and Proton Bridge (including Exchange archive from Trash/Spam, offline undo queue cleanup, replied-thread undo routing, custom-folder move cleanup, resumed draft attachments/headers/send handling, and Unix timestamp normalization).
+* Load permitted HTTP images through the native core on desktop and mobile using their original URL scheme while preserving image permissions and tracker filtering.
+* Normalize Android mailbox notification group summary labels using the trimmed inbox address.
+* Add live post-deploy manifest verification and automatic retries to the GitHub Pages website workflow.
+
 ## 0.1.28 (2026-12-13)
 
 * Embed Proton Bridge across all platforms and harden sync notifications.
