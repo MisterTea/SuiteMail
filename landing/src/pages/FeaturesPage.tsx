@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,6 +11,7 @@ import {
 import { SiteLayout } from '../components/SiteLayout'
 import { withBase } from '../lib/paths'
 import {
+  FEATURED_TOURS,
   STORYBOARDS,
   STORYBOARD_CATEGORIES,
   type StoryboardCategory,
@@ -18,7 +19,8 @@ import {
 
 export function FeaturesPage() {
   const [selectedCategory, setSelectedCategory] = useState<'All' | StoryboardCategory>('All')
-  const [activeId, setActiveId] = useState<number>(1)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const activeId = selectedId ?? FEATURED_TOURS[0].id
   const [showTranscript, setShowTranscript] = useState<boolean>(true)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const theaterRef = useRef<HTMLElement | null>(null)
@@ -35,62 +37,68 @@ export function FeaturesPage() {
 
   const activeIndex = STORYBOARDS.findIndex((sb) => sb.id === activeStoryboard.id)
 
-  const selectStoryboard = (id: number, autoPlay = false, scrollToTheater = false) => {
-    setActiveId(id)
+  const selectStoryboard = (id: number, scrollToTheater = false) => {
+    setSelectedId(id)
     if (scrollToTheater && theaterRef.current) {
       theaterRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-    if (autoPlay) {
-      requestAnimationFrame(() => {
-        videoRef.current?.play().catch(() => {
-          // Browser autoplay policy may require manual play
-        })
-      })
+    if (id === activeId) {
+      videoRef.current?.play().catch(() => {})
     }
   }
 
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.load()
-    }
-  }, [activeStoryboard.videoFile])
-
   const goPrev = () => {
     const prev = STORYBOARDS[(activeIndex - 1 + STORYBOARDS.length) % STORYBOARDS.length]
-    selectStoryboard(prev.id, true)
+    selectStoryboard(prev.id)
   }
 
   const goNext = () => {
     const next = STORYBOARDS[(activeIndex + 1) % STORYBOARDS.length]
-    selectStoryboard(next.id, true)
+    selectStoryboard(next.id)
   }
 
   return (
     <SiteLayout activePage="features">
       {/* Header */}
       <section className="border-b border-line subtle-grid">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-14 pb-12 sm:pt-20 sm:pb-16">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-10">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pine-soft text-pine-ink text-xs font-semibold tracking-wide mb-5">
             <Film className="w-3.5 h-3.5" />
-            20 NARRATED FEATURE STORYBOARDS
+            {STORYBOARDS.length} NARRATED WALKTHROUGHS
           </div>
           <h1 className="font-display text-4xl sm:text-6xl text-ink leading-[1.06] max-w-3xl">
-            Every everyday email workflow,{' '}
-            <span className="italic text-pine">narrated and demonstrated.</span>
+            See <span className="italic text-pine">SuiteMail</span> in action
           </h1>
-          <p className="mt-4 text-base sm:text-lg text-ink-muted max-w-2xl leading-relaxed">
-            Watch real desktop recordings of SuiteMail in action across all 20 core storyboards—from
-            instant local reading and composing to snoozing, calendar RSVPs, one-click
-            unsubscribe, phishing protection, and bulk triage.
+          <p className="mt-3 text-base sm:text-lg text-ink-muted leading-relaxed">
+            Write a mail rule in plain English, label messages by meaning, or read all your inboxes together.
           </p>
         </div>
       </section>
 
       {/* Featured Interactive Theater */}
-      <section ref={theaterRef} className="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-8 scroll-mt-20">
+      <section ref={theaterRef} className="max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-8 scroll-mt-20">
+        <div className="grid sm:grid-cols-3 gap-2 mb-4" role="group" aria-label="Featured walkthroughs">
+          {FEATURED_TOURS.map((tour, index) => (
+            <button
+              key={tour.id}
+              type="button"
+              aria-pressed={activeId === tour.id}
+              onClick={() => selectStoryboard(tour.id, true)}
+              className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-colors ${
+                activeId === tour.id
+                  ? 'border-pine bg-pine-soft text-pine-ink'
+                  : 'border-line bg-surface text-ink hover:border-pine'
+              }`}
+            >
+              <span className="font-mono text-xs opacity-70">0{index + 1}</span>
+              {tour.title}
+              <Play className="ml-auto h-4 w-4 shrink-0" />
+            </button>
+          ))}
+        </div>
         <div className="rounded-2xl bg-studio text-white p-5 sm:p-8 shadow-xl ring-1 ring-ink/10">
           <div className="flex flex-col gap-6">
-            {/* Desktop-window Video Player (16:10, matches the 1440x900 recordings) */}
+            {/* Desktop-window Video Player (16:10) */}
             <div className="w-full rounded-xl bg-black ring-1 ring-white/15 shadow-2xl overflow-hidden">
               <div className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white/10 border-b border-white/10" aria-hidden="true">
                 <span className="w-2.5 h-2.5 rounded-full bg-white/25" />
@@ -107,7 +115,9 @@ export function FeaturesPage() {
               </div>
               <div className="bg-black aspect-[16/10]">
                 <video
+                  key={activeId}
                   ref={videoRef}
+                  autoPlay={selectedId !== null}
                   controls
                   playsInline
                   preload="metadata"
@@ -127,7 +137,7 @@ export function FeaturesPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono text-emerald-300 mb-3">
                   <span className="px-2.5 py-1 rounded-full bg-white/10">
-                    STORYBOARD {String(activeStoryboard.id).padStart(2, '0')} / 20
+                    STORYBOARD {String(activeIndex + 1).padStart(2, '0')} / {STORYBOARDS.length}
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-200">
                     {activeStoryboard.category}
@@ -197,7 +207,7 @@ export function FeaturesPage() {
         </div>
       </section>
 
-      {/* Category Filter + Full 20-Storyboard Gallery */}
+      {/* Category Filter + Full Storyboard Gallery */}
       <section className="max-w-6xl mx-auto px-5 sm:px-8 py-10">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <h2 className="font-display text-2xl sm:text-3xl text-ink">
@@ -253,7 +263,7 @@ export function FeaturesPage() {
                     />
                   </div>
                   <span className="absolute top-5 left-5 px-2 py-0.5 rounded-md bg-black/70 text-[11px] font-mono text-emerald-300">
-                    #{String(sb.id).padStart(2, '0')}
+                    #{String(STORYBOARDS.indexOf(sb) + 1).padStart(2, '0')}
                   </span>
                 </div>
 
@@ -272,7 +282,7 @@ export function FeaturesPage() {
 
                   <button
                     type="button"
-                    onClick={() => selectStoryboard(sb.id, true, true)}
+                    onClick={() => selectStoryboard(sb.id, true)}
                     className={`mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
                       isActive
                         ? 'bg-pine text-white'
@@ -280,7 +290,7 @@ export function FeaturesPage() {
                     }`}
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    {isActive ? 'Playing in Theater' : 'Watch in Theater'}
+                    {isActive ? 'Play in Theater' : 'Watch in Theater'}
                   </button>
                 </div>
               </article>

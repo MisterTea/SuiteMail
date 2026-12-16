@@ -25,7 +25,39 @@ export const STORYBOARD_CATEGORIES: ('All' | StoryboardCategory)[] = [
   'Calendar & Safety',
 ]
 
+// IDs stay paired with the recording and narration files regardless of display order.
+export const FEATURED_TOURS: StoryboardItem[] = [
+  {
+    id: 21,
+    slug: 'local-agents',
+    title: 'Local Agents',
+    category: 'Organization & Search',
+    summary: 'Local AI turns plain English into a mail rule entirely on your device. SuiteMail uses AICore on supported Android devices and Apple Foundation Models on supported iOS devices.',
+    narration: 'With local AI, SuiteMail builds the rule entirely on your device. It uses AICore on Android and Apple Foundation Models on iOS. Open a newsletter, choose More, then Filter emails like this. Tell your local agent to move mail from this sender to Newsletters and mark it as read. Generate the filter. Check the sender and matching messages, then choose Add Filter to approve the rule.',
+    videoFile: 'storyboard-21-local-agents.mp4',
+  },
+  {
+    id: 22,
+    slug: 'deep-message-inspection',
+    title: 'Deep Message Inspection',
+    category: 'Organization & Search',
+    summary: 'Label project updates by meaning. A single rule can catch both a deadline change and a request to expand the scope.',
+    narration: 'In Mailbox settings, open Mail Rules. Under Deep Message Inspection, add a classification rule. Choose Projects and describe the updates you want to label, like changes to deadlines or scope. Save the rule to label matching mail during sync.',
+    videoFile: 'storyboard-22-deep-message-inspection.mp4',
+  },
+  {
+    id: 23,
+    slug: 'multi-tenant',
+    title: 'Multi-tenant mailboxes',
+    category: 'Inbox & Triage',
+    summary: 'Manage Gmail, Exchange and Proton Mail in SuiteMail. All Accounts brings every inbox onto one screen and shows which address received each message.',
+    narration: 'Open the account menu to switch between Gmail, Exchange and Proton Mail. Choose All Accounts, then Inbox, to see all three together. Each conversation shows which address received it.',
+    videoFile: 'storyboard-23-multi-tenant.mp4',
+  },
+]
+
 export const STORYBOARDS: StoryboardItem[] = [
+  ...FEATURED_TOURS,
   {
     id: 1,
     slug: 'read-and-browse-inbox',

@@ -404,22 +404,21 @@ export function HomePage() {
           <div className="max-w-xl">
             <div className="inline-flex items-center gap-2 text-xs font-mono text-emerald-300 mb-3">
               <Sparkles className="w-3.5 h-3.5" />
-              20 NARRATED WORKFLOW STORYBOARDS
+              NARRATED WALKTHROUGHS
             </div>
             <h2 className="font-display text-3xl sm:text-4xl text-white">
               See every workflow in action
             </h2>
             <p className="mt-3 text-sm sm:text-base text-white/75 leading-relaxed">
-              Explore narrated walkthroughs of reading, composing, snoozing, scheduling, calendar
-              RSVPs, one-click unsubscribe, phishing protection, bulk triage, and more on the
-              Features page.
+              Watch Local Agents build a filter, create a Deep Message Inspection rule,
+              and read Gmail, Exchange and Proton Mail together in All Accounts.
             </p>
           </div>
           <a
             href={withBase('features/')}
             className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-white text-[#14171a] font-semibold text-sm sm:text-base hover:bg-[#e8e4dc] transition-colors shrink-0"
           >
-            Explore All 20 Storyboards
+            Explore All Features
             <ArrowRight className="w-4 h-4" />
           </a>
         </div>
