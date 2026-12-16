@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.31 (2026-12-16)
+
+* Fix remote images staying blocked after choosing Load images or Always load from sender, including after restarting the app.
+* Keep the sender's original URL when loading permitted remote images.
+* Fix iOS signing and provisioning for TestFlight uploads.
+
 ## 0.1.30 (2026-12-15)
 
 * Keep archived conversations out of the All Accounts Unread tab after sync. Archived conversations retain their unread status in All mail.
