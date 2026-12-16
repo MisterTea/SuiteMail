@@ -61,7 +61,7 @@ xcodebuild \
   -destination 'generic/platform=iOS' \
   -archivePath "$archive" \
   ${provisioning_args[@]+"${provisioning_args[@]}"} \
-  "${auth_args[@]}" \
+  ${auth_args[@]+"${auth_args[@]}"} \
   "${archive_settings[@]}" \
   archive
 
@@ -70,7 +70,7 @@ xcodebuild -exportArchive \
   -exportPath "$output/export" \
   -exportOptionsPlist "${IOS_EXPORT_OPTIONS_PLIST:-ios/ExportOptions.plist}" \
   ${provisioning_args[@]+"${provisioning_args[@]}"} \
-  "${auth_args[@]}"
+  ${auth_args[@]+"${auth_args[@]}"}
 
 ipas=("$output/export/"*.ipa)
 if [[ ! -f "${ipas[0]}" ]]; then
