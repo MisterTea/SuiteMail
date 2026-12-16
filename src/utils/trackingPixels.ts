@@ -45,12 +45,15 @@ export function auditTrackingPixels(html: string): TrackingAuditResult {
   const imgRegex = /<img\b((?:[^>"']|"[^"]*"|'[^']*')*?)>/gi;
 
   const sanitizedHtml = html.replace(imgRegex, (fullImg, attributes: string) => {
-    // Extract src (handling WHATWG URL Standard §4.3 tab/newline/entity obfuscation)
-    const srcMatch = attributes.match(/\bsrc\s*=\s*(["'])([\s\S]*?)\1/i) ||
-      attributes.match(/\bdata-blocked-src\s*=\s*(["'])([\s\S]*?)\1/i);
-    if (!srcMatch || !srcMatch[2]) return fullImg;
-
-    const url = normalizeWhatwgUrl(srcMatch[2]);
+    // Read complete attributes so URL parameters and alt text cannot look like dimensions.
+    const values = new Map<string, string>();
+    for (const [, rawName, doubleQuoted, singleQuoted, unquoted] of attributes.matchAll(
+      /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g,
+    )) {
+      const name = rawName!.toLowerCase();
+      if (!values.has(name)) values.set(name, doubleQuoted ?? singleQuoted ?? unquoted ?? "");
+    }
+    const url = normalizeWhatwgUrl(values.get("src") || values.get("data-blocked-src") || "");
     if (!/^(?:https?:)?\/\//i.test(url)) return fullImg;
 
     // Check 1: Known tracker domain/path
@@ -63,10 +66,11 @@ export function auditTrackingPixels(html: string): TrackingAuditResult {
     }
 
     // Check 2: 1x1 or 0x0 image dimensions or hidden styles
+    const style = values.get("style") ?? "";
     const isDimensionPixel =
-      /\b(width|height)\s*=\s*(["']?)[01](px)?\2/i.test(attributes) ||
-      /style\s*=\s*["'][^"']*\b(width|height)\s*:\s*[01]px[^"']*["']/i.test(attributes) ||
-      /style\s*=\s*["'][^"']*\bdisplay\s*:\s*none[^"']*["']/i.test(attributes);
+      ["width", "height"].some((name) => /^[01](?:px)?$/i.test(values.get(name)?.trim() ?? "")) ||
+      /(?:^|;)\s*(?:width|height)\s*:\s*[01]px\s*(?:!important\s*)?(?:;|$)/i.test(style) ||
+      /(?:^|;)\s*display\s*:\s*none\s*(?:!important\s*)?(?:;|$)/i.test(style);
 
     if (matchedProvider || isDimensionPixel) {
       const provider = matchedProvider ?? "Tracking Pixel";

@@ -28,7 +28,7 @@ export { isEmailFiltered, markEmailFiltered };
  * All set criteria must match (AND logic). Matching is case-insensitive substring.
  */
 export function messageMatchesFilter(
-  message: ParsedMessage,
+  message: Pick<ParsedMessage, "fromAddress" | "fromName" | "toAddresses" | "subject" | "bodyText" | "bodyHtml" | "hasAttachments">,
   criteria: FilterCriteria,
 ): boolean {
   if (criteria.from) {

@@ -28,8 +28,9 @@ interface EmailRendererProps {
 }
 
 function makeSenderWidthsResponsive(doc: Document) {
-  const css = doc.defaultView?.CSS;
-  if (!css) return;
+  const frameWindow = doc.defaultView;
+  if (!frameWindow?.CSS) return;
+  const { CSS: css, HTMLTableCellElement } = frameWindow;
 
   for (const element of doc.querySelectorAll<HTMLElement>("[width], [style]")) {
     const { style } = element;
@@ -42,7 +43,14 @@ function makeSenderWidthsResponsive(doc: Document) {
     // its percentage max-width can resolve. Clamp the width itself instead.
     for (const [property, value] of [["width", width], ["inline-size", style.inlineSize]] as const) {
       if (!value || !css.supports(property, `min(${value}, 100%)`)) continue;
-      style.setProperty(property, `min(${value}, var(--suitemail-email-width-limit, ${value}))`, style.getPropertyPriority(property));
+      // Chromium treats a length mixed with a percentage as auto when sizing
+      // fixed table columns. Keep empty spacer cells on an absolute width.
+      const spacerCell = element instanceof HTMLTableCellElement
+        && (element.parentElement?.children.length ?? 0) > 1
+        && !element.children.length && !element.textContent?.trim()
+        && /^\d+(?:\.\d+)?px$/i.test(value);
+      const limit = spacerCell ? "--suitemail-email-spacer-width-limit" : "--suitemail-email-width-limit";
+      style.setProperty(property, `min(${value}, var(${limit}, ${value}))`, style.getPropertyPriority(property));
     }
     for (const property of ["min-width", "min-inline-size"]) {
       const value = style.getPropertyValue(property);
@@ -308,6 +316,7 @@ export function EmailRenderer({
     @media (max-width: 767px) {
       body {
         --suitemail-email-width-limit: 100%;
+        --suitemail-email-spacer-width-limit: 100vw;
         --suitemail-email-min-width: 0px;
         overflow-wrap: anywhere;
       }
@@ -319,7 +328,7 @@ export function EmailRenderer({
         /* Keep whole words in the minimum width of auto-sized multi-column cells. */
         overflow-wrap: break-word;
       }
-      [style*="--suitemail-email-width-limit"] {
+      [style*="--suitemail-email-width-limit"], [style*="--suitemail-email-spacer-width-limit"] {
         box-sizing: border-box !important;
       }
     }

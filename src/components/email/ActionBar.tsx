@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import type { Thread } from "@/stores/threadStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useAccountStore } from "@/stores/accountStore";
@@ -20,6 +20,7 @@ import type { DbMessage } from "@/services/db/messages";
 import { insertFollowUpReminder, getFollowUpForThread, cancelFollowUpForThread } from "@/services/db/followUpReminders";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { AiFilterSuggestModal } from "@/components/settings/AiFilterSuggestModal";
 import { Modal } from "@/components/ui/Modal";
 import { useNativePhone } from "@/hooks/useNativePhone";
 import { useToastStore } from "@/stores/toastStore";
@@ -35,6 +36,7 @@ interface ActionBarProps {
   onReply?: () => void;
   onReplyAll?: () => void;
   onForward?: () => void;
+  filterMessage?: DbMessage;
   onTranslate?: () => void;
   translationLabel?: string;
   translating?: boolean;
@@ -58,11 +60,12 @@ function Separator() {
   return <div className="w-px h-4 bg-border-primary/50 mx-1.5 shrink-0" />;
 }
 
-export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply", contactSidebarVisible, taskSidebarVisible, onReply, onReplyAll, onForward, onTranslate, translationLabel = "Translate", translating, onPrint, onExport, onPopOut, onToggleContactSidebar, onToggleTaskSidebar }: ActionBarProps) {
+export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply", contactSidebarVisible, taskSidebarVisible, onReply, onReplyAll, onForward, filterMessage, onTranslate, translationLabel = "Translate", translating, onPrint, onExport, onPopOut, onToggleContactSidebar, onToggleTaskSidebar }: ActionBarProps) {
   const androidMobile = useNativePhone();
   const messageActionLayout = useUIStore((s) => s.messageActionLayout);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  const [filterExample, setFilterExample] = useState<DbMessage>();
   const [metadataThreadId, setMetadataThreadId] = useState<string | null>(null);
   const [htmlSourceThreadId, setHtmlSourceThreadId] = useState<string | null>(null);
   const updateThread = useThreadStore((s) => s.updateThread);
@@ -71,6 +74,8 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
   const activeAccountEmail = useAccountStore(
     (s) => s.accounts.find((a) => a.id === activeAccountId)?.email ?? null,
   );
+  const closeFilter = useCallback(() => setFilterExample(undefined), []);
+  useEffect(closeFilter, [closeFilter, activeAccountId, thread.id]);
   const activeLabel = useActiveLabel();
   const isGmail = useAccountStore((s) => s.accounts.find((a) => a.id === activeAccountId)?.provider === "gmail_api");
   const canDelete = activeLabel !== "trash" || !isGmail;
@@ -379,6 +384,10 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
     },
     reply: { title: "Reply (r)", run: onReply, available: hasLastMessage, disabled: noReply },
     translate: { title: translationLabel, label: translationLabel, run: onTranslate, disabled: translating },
+    filterLikeThis: {
+      title: "Filter emails like this",
+      run: filterMessage ? () => setFilterExample(filterMessage) : undefined,
+    },
     metadata: {
       title: "View metadata",
       run: () => setMetadataThreadId(thread.id),
@@ -436,7 +445,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
 
   const isAvailable = (id: MessageActionId) => actions[id].available !== false && !!actions[id].run;
   const topActions = androidMobile ? messageActionLayout.topBar.filter(isAvailable) : [];
-  const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "metadata", "htmlSource"] as const).filter(isAvailable);
+  const moreActions = (androidMobile ? messageActionLayout.more : ["translate", "filterLikeThis", "metadata", "htmlSource"] as const).filter(isAvailable);
   const phoneActionClass = "flex min-h-12 min-w-0! flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium text-text-secondary active:bg-accent/10 disabled:opacity-50";
 
   return (
@@ -470,8 +479,9 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           </button>
         </div>
       )}
-      {showMore && <Modal isOpen onClose={() => setShowMore(false)} title="Message actions" width="w-full max-w-md">
-        <div className={androidMobile
+      {showMore && <Modal isOpen onClose={() => setShowMore(false)} title="Message actions" width="w-full max-w-md"
+        headerClassName="px-4 py-0" panelClassName="pb-1!">
+        <div data-compact-menu={androidMobile || undefined} className={androidMobile
           ? "max-h-[calc(var(--mobile-viewport-height,100dvh)-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))-6rem)] overflow-y-auto overscroll-contain px-2 py-1"
           : "space-y-1 px-3 pb-4"}>
           {!androidMobile && <p className="truncate px-3 py-2 text-sm text-text-tertiary">{thread.subject}</p>}
@@ -481,7 +491,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
             return (
               <button key={id} type="button" title={title} disabled={disabled} aria-pressed={pressed}
                 onClick={() => { setShowMore(false); void run?.(); }}
-                className={`flex w-full items-center rounded-xl text-left text-text-primary active:bg-accent/10 disabled:opacity-50 ${androidMobile ? "min-h-11 gap-3 px-3 py-1.5 text-sm" : "gap-4 px-4 py-3 text-base"}`}>
+                className={`flex w-full items-center rounded-xl text-left text-text-primary active:bg-accent/10 disabled:opacity-50 ${androidMobile ? `gap-3 px-3 py-1 text-sm ${id === "markRead" ? "min-h-12!" : ""}` : "gap-3 px-3 py-2 text-sm"}`}>
                 <Icon size={androidMobile ? 18 : 22} className={pressed ? "shrink-0 fill-amber-400 text-amber-500" : "shrink-0 text-text-secondary"} aria-hidden="true" />
                 <span>{label}</span>
               </button>
@@ -489,6 +499,15 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           })}
         </div>
       </Modal>}
+      {filterExample?.thread_id === thread.id && filterExample.account_id === activeAccountId && (
+        <AiFilterSuggestModal
+          isOpen
+          accountId={filterExample.account_id}
+          exampleMessage={filterExample}
+          onClose={closeFilter}
+          onFilterAdded={() => useToastStore.getState().showToast({ message: "Filter created" })}
+        />
+      )}
       {metadataThreadId === thread.id && activeAccountId && messages && (
         <MessageMetadataPopover
           accountId={activeAccountId}

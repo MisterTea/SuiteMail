@@ -376,7 +376,7 @@ async function appendLedgerEntriesForAccount(
 }
 
 /**
- * Push unsynced deep email inspection (`evaluate_smart_labels`) ledger entries to the
+ * Push unsynced Deep Message Inspection (`evaluate_smart_labels`) ledger entries to the
  * account's `.metadata` sidecar across IMAP/ProtonMail, Gmail API, Microsoft 365, and EWS.
  */
 export function syncPendingDeepEmailInspectionMetadata(accountId: string): Promise<void> {
@@ -398,7 +398,7 @@ export function syncPendingDeepEmailInspectionMetadata(accountId: string): Promi
       await markLedgerEntriesSynced(rows.map((row) => row.id));
     }
   }).catch((error) => {
-    console.warn("Could not sync deep email inspection metadata:", error);
+    console.warn("Could not sync Deep Message Inspection metadata:", error);
   }).finally(() => {
     if (pendingDeepEmailInspectionUploads.get(accountId) === upload) {
       pendingDeepEmailInspectionUploads.delete(accountId);

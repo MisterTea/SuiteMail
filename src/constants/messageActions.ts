@@ -1,5 +1,5 @@
 import {
-  Archive, Ban, BellRing, Clock, Code2, FolderInput, Forward, Info, Languages,
+  Archive, Ban, BellRing, Clock, Code2, Filter, FolderInput, Forward, Info, Languages,
   Mail, MailMinus, Pin, Reply, ReplyAll, Star, Trash2, VolumeX,
 } from "lucide-react";
 
@@ -10,6 +10,7 @@ export const MESSAGE_ACTIONS = {
   star: { label: "Star", icon: Star },
   reply: { label: "Reply", icon: Reply },
   translate: { label: "Translate", icon: Languages },
+  filterLikeThis: { label: "Filter emails like this", icon: Filter },
   metadata: { label: "View metadata", icon: Info },
   htmlSource: { label: "View HTML source", icon: Code2 },
   markRead: { label: "Mark read or unread", icon: Mail },

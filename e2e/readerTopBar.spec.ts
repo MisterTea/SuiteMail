@@ -6,9 +6,23 @@ test("phone reader actions can move between the top bar and More and survive rel
   const server = new FakeServer(3334);
   await server.start();
   try {
+    server.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_provider', 'aicore')").run();
+    const generatedRule = {
+      name: "Archive onboarding guides",
+      criteria: { subject: "Onboarding Guide" },
+      actions: { archive: true },
+    };
+    const toolCall = JSON.stringify({ tool: "suggest_filter", parameters: generatedRule });
     await page.addInitScript(`${getElectronBridgeScript(3334)}
       window.CapacitorCustomPlatform = { name: "android" };
       const bridge = window.supermail;
+      const invoke = bridge.invoke;
+      bridge.invoke = (command, args) => {
+        if (command === "aicore_generate" && args.systemPrompt.includes("Design an email filter")) {
+          return Promise.resolve(${JSON.stringify(toolCall)});
+        }
+        return invoke(command, args);
+      };
       Object.defineProperty(window, "supermail", {
         configurable: true, get: () => bridge, set: () => {},
       });
@@ -23,6 +37,12 @@ test("phone reader actions can move between the top bar and More and survive rel
 
     await page.goto("/#/mail/inbox");
     await expect(thread).toBeVisible();
+    await page.getByRole("button", { name: "Open folders menu" }).tap();
+    const folderDrawer = page.locator("aside").filter({ hasText: "Mail folders" });
+    const folder = folderDrawer.getByRole("navigation").getByRole("button", { name: /^Starred/ }).first();
+    await expect(folder).toBeVisible();
+    expect((await folder.boundingBox())?.height).toBe(40);
+    await folderDrawer.getByRole("button", { name: "Close folders" }).tap();
     await thread.tap();
     await expect(bar.getByRole("button")).toHaveText(defaultOrder);
     for (const button of await bar.getByRole("button").all()) {
@@ -34,6 +54,26 @@ test("phone reader actions can move between the top bar and More and survive rel
     await more.tap();
     await expect(menu.getByRole("button", { name: "Trash", exact: true })).toBeVisible();
     await expect(menu.getByRole("button", { name: /^(Reply|Reply all|Forward)$/ })).toHaveCount(0);
+
+    const filterAction = menu.getByRole("button", { name: "Filter emails like this", exact: true });
+    expect((await filterAction.boundingBox())?.height).toBe(40);
+    await filterAction.tap();
+    const filter = page.getByRole("dialog", { name: "Filter emails like this", exact: true });
+    await expect(filter.getByText("Team Welcome & Onboarding Guide", { exact: true })).toBeVisible();
+    await filter.getByLabel("What should happen to mail like this?").fill("Archive these messages");
+    await filter.getByRole("button", { name: "Generate Filter" }).tap();
+    const review = page.getByRole("dialog", { name: "Review Filter & Affected Emails" });
+    await expect(review.getByLabel("Rule Name")).toHaveValue(generatedRule.name);
+    const applyToExisting = review.getByRole("checkbox");
+    await expect(applyToExisting).not.toBeChecked();
+    const matchingEmail = review.getByText("Team Welcome & Onboarding Guide", { exact: true });
+    await expect(matchingEmail).toBeVisible();
+    expect((await applyToExisting.boundingBox())!.y).toBeLessThan((await matchingEmail.boundingBox())!.y);
+    expect(server.db.prepare("SELECT id FROM filter_rules WHERE name = ?").get(generatedRule.name)).toBeUndefined();
+    await review.getByRole("button", { name: "Create filter", exact: true }).tap();
+    await expect(review).toBeHidden();
+    expect(server.db.prepare("SELECT criteria_json, actions_json FROM filter_rules WHERE name = ?").get(generatedRule.name))
+      .toEqual({ criteria_json: JSON.stringify(generatedRule.criteria), actions_json: JSON.stringify(generatedRule.actions) });
 
     await page.goto("/#/settings/general");
     const sidebar = page.locator("details").filter({ has: page.locator("summary", { hasText: /^Sidebar$/ }) });

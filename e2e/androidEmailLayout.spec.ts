@@ -160,12 +160,36 @@ test('Fixed-width newsletters reflow at phone widths', async ({ page }) => {
   expect(layout.rightmostText).toBeLessThanOrEqual(layout.viewportWidth + 1);
 });
 
+test('Fixed-width newsletter spacer cells keep their authored gutters', async ({ page }) => {
+  server.reset();
+  const html = `<table width="640" style="table-layout:fixed"><tr><td style="padding:0 35px">
+    <table width="100%" style="table-layout:fixed"><tr>
+      <td width="20" style="width:20px">&nbsp;</td>
+      <td><h1>Hi there,</h1><p>Confirm your delivery.</p></td>
+      <td width="20" style="width:20px">&nbsp;</td>
+    </tr></table>
+  </td></tr></table>`;
+  server.db.prepare('UPDATE messages SET body_html = ? WHERE id = ?').run(html, 'm-welcome-1');
+  await page.addInitScript(getElectronBridgeScript(3334));
+  await page.goto('http://localhost:1420/#/mail/inbox');
+  await page.getByRole('button', { name: /Team Welcome & Onboarding Guide/ }).first().tap();
+
+  const heading = page.frameLocator('iframe[title="Email content"]').getByRole('heading', { name: 'Hi there,' });
+  await expect(heading).toBeVisible();
+  const [left, content, right] = await heading.evaluate((element) =>
+    [...element.closest('tr')!.cells].map((cell) => cell.getBoundingClientRect().width),
+  );
+  expect(left).toBe(20);
+  expect(right).toBe(20);
+  expect(content).toBeGreaterThan(180);
+});
+
 for (const action of ['Load images', 'Always load from sender'] as const) {
   test(`Remote email images load with "${action}"`, async ({ page }) => {
     server.reset();
     server.db.prepare('DELETE FROM image_allowlist WHERE account_id = ?').run('acc-test-1');
     server.db.prepare("UPDATE settings SET value = 'true' WHERE key = 'block_remote_images'").run();
-    const imageUrl = 'https://images.example.test/banner.png';
+    const imageUrl = 'https://images.example.test/resize,width=1920,height=3840/banner.png';
     server.db.prepare('UPDATE messages SET body_html = ? WHERE id = ?')
       .run(`<img src="${imageUrl}" alt="Newsletter banner">`, 'm-welcome-1');
     let imageRequests = 0;

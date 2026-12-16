@@ -323,8 +323,8 @@ export function ThreadView({ thread }: ThreadViewProps) {
   const messageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [expandedMessageId, setExpandedMessageId] = useState<string>();
   const [translations, setTranslations] = useState<Partial<Record<string, MessageTranslation>>>({});
-  const translationTarget = messages.find((msg) => msg.id === expandedMessageId) ?? messages[focusedMsgIdx] ?? lastMessage;
-  const translation = translationTarget && translations[translationTarget.id];
+  const selectedMessage = messages.find((msg) => msg.id === expandedMessageId) ?? messages[focusedMsgIdx] ?? lastMessage;
+  const translation = selectedMessage && translations[selectedMessage.id];
   const translationLabel = translation?.status === "translating" ? "Translating…"
     : translation?.visible ? "Show Original" : "Translate";
 
@@ -336,8 +336,8 @@ export function ThreadView({ thread }: ThreadViewProps) {
   }, []);
 
   const handleTranslate = async () => {
-    if (!translationTarget || translation?.status === "translating") return;
-    const { id, account_id, body_text, snippet } = translationTarget;
+    if (!selectedMessage || translation?.status === "translating") return;
+    const { id, account_id, body_text, snippet } = selectedMessage;
     if (translation?.status === "ready") {
       setTranslations((current) => ({ ...current, [id]: { ...translation, visible: !translation.visible } }));
       return;
@@ -486,7 +486,8 @@ export function ThreadView({ thread }: ThreadViewProps) {
           onReply={handleReply}
           onReplyAll={handleReplyAll}
           onForward={handleForward}
-          onTranslate={translationTarget ? handleTranslate : undefined}
+          filterMessage={selectedMessage}
+          onTranslate={selectedMessage ? handleTranslate : undefined}
           translationLabel={translationLabel}
           translating={translation?.status === "translating"}
           onPrint={handlePrint}

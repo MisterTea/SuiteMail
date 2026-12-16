@@ -13,6 +13,7 @@ interface ModalProps {
   zIndex?: string;
   /** Additional classes on the panel container */
   panelClassName?: string;
+  headerClassName?: string;
   /** Replace the default header entirely */
   renderHeader?: ReactNode;
 }
@@ -26,6 +27,7 @@ export function Modal({
   zIndex = "z-50",
   panelClassName,
   renderHeader,
+  headerClassName = "px-4 py-3",
 }: ModalProps) {
   const androidMobile = useNativePhone();
   const titleId = useId();
@@ -76,7 +78,7 @@ export function Modal({
           {renderHeader !== undefined ? (
             renderHeader
           ) : (
-            <div className="sticky top-0 z-10 bg-bg-primary px-4 py-3 border-b border-border-primary flex items-center justify-between">
+            <div className={`sticky top-0 z-10 bg-bg-primary border-b border-border-primary flex items-center justify-between ${headerClassName}`}>
               <h3 id={titleId} className="text-sm font-semibold text-text-primary">{title}</h3>
               <button
                 onClick={onClose}

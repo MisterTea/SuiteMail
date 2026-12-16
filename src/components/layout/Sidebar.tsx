@@ -652,7 +652,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
         {!android && <FeedbackButton />}
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-2">
+      <nav data-compact-menu className="flex-1 overflow-y-auto py-2">
         {displayedNavItems.map((item) => {
           const Icon = item.icon;
           const isInbox = item.id === "inbox";

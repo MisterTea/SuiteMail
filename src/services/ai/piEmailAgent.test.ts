@@ -1,8 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runPiEmailAgent, suggestFilterWithPiAgent } from "./piEmailAgent";
 
+import type { DbMessage } from "@/services/db/messages";
 import { getAffectedEmailsForFilter, type AffectedEmail } from "@/services/filters/filterEngine";
-vi.mock("@/services/filters/filterEngine", () => ({ getAffectedEmailsForFilter: vi.fn() }));
+vi.mock("@/services/filters/filterEngine", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/services/filters/filterEngine")>(),
+  getAffectedEmailsForFilter: vi.fn(),
+}));
+vi.mock("@/services/db/attachments", () => ({
+  getAttachmentsForMessage: vi.fn(async () => []),
+}));
 
 const mockAiCoreComplete = vi.fn();
 vi.mock("./providers/aicoreProvider", () => ({
@@ -341,6 +348,33 @@ describe("piEmailAgent", () => {
       expect(mockAiCoreComplete).toHaveBeenCalledTimes(3);
       expect(mockAiCoreComplete.mock.calls[2][0].userContent).toContain("workflow run completed");
       expect(mockCreateChatCompletion).not.toHaveBeenCalled();
+    });
+
+    it("uses the example email and rejects a rule that would miss it", async () => {
+      const exampleMessage = {
+        account_id: "acc-1",
+        id: "message-1",
+        from_address: "notifications@github.com",
+        subject: "workflow run completed",
+        body_text: "Automated CI completed successfully.",
+      } as DbMessage;
+      vi.mocked(getAffectedEmailsForFilter).mockResolvedValue([]);
+      propose({ ...filter, criteria: { ...filter.criteria, subject: "human comment" } });
+      propose();
+      propose();
+
+      const result = await suggestFilterWithPiAgent({
+        prompt: "Mark mail like this as read",
+        accountId: "acc-1",
+        exampleMessage,
+      });
+
+      expect(result.filter).toEqual(filter);
+      expect(result.toolCallsExecuted[0]?.output).toContain("does not match the example email");
+      const content = mockCreateChatCompletion.mock.calls[0][0].messages[1].content;
+      expect(content).toContain("Mark mail like this as read");
+      expect(content).toContain("Automated CI completed successfully.");
+      expect(executePiEmailTool).not.toHaveBeenCalled();
     });
 
     it.each(["openai", "ollama"])("uses the configured %s model to inspect and verify a filter", async (provider) => {

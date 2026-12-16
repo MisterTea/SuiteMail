@@ -29,6 +29,7 @@ import {
   applyFilterActionsToThreads,
   type AffectedEmail,
 } from "@/services/filters/filterEngine";
+import type { DbMessage } from "@/services/db/messages";
 import { insertFilter, type FilterCriteria, type FilterActions } from "@/services/db/filters";
 import { getLabelsForAccount, ensureLabelOrFolder, type DbLabel } from "@/services/db/labels";
 import { recordCrashBreadcrumb } from "@/services/diagnostics/diagnosticLogs";
@@ -43,6 +44,7 @@ export interface AiFilterSuggestModalProps {
   onClose: () => void;
   accountId?: string;
   initialPrompt?: string;
+  exampleMessage?: DbMessage;
   initialMode?: "ai" | "manual";
   onFilterAdded?: (filterId: string) => void;
 }
@@ -59,6 +61,7 @@ export function AiFilterSuggestModal({
   onClose,
   accountId: propAccountId,
   initialPrompt = "",
+  exampleMessage,
   initialMode = "ai",
   onFilterAdded,
 }: AiFilterSuggestModalProps) {
@@ -109,6 +112,11 @@ export function AiFilterSuggestModal({
       }
     }
   }, [isOpen, initialMode, initialPrompt, accountId]);
+
+  useEffect(() => () => {
+    requestVersion.current += 1;
+    abortControllerRef.current?.abort();
+  }, []);
 
   const handleCancelAi = useCallback(() => {
     requestVersion.current += 1;
@@ -189,6 +197,7 @@ export function AiFilterSuggestModal({
         recordCrashBreadcrumb("filter_agent", "start");
         const agentResult = await suggestFilterWithPiAgent({
           prompt: q,
+          exampleMessage,
           accountId,
           signal: controller.signal,
           onProgress: (message) => {
@@ -226,7 +235,7 @@ export function AiFilterSuggestModal({
         if (version === requestVersion.current) setLoading(false);
       }
     },
-    [accountId, loading],
+    [accountId, exampleMessage, loading],
   );
 
   // Handle Manual Filter Submission -> Transition to Same Accept/Reject Pane
@@ -369,7 +378,7 @@ export function AiFilterSuggestModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="filter-modal-title"
-      className={`fixed inset-0 z-[70] flex items-center justify-center ${androidMobile ? "p-0" : "p-4"}`}
+      className={`fixed inset-0 z-[70] flex items-center justify-center ${androidMobile && !exampleMessage ? "p-0" : "p-4"}`}
       style={androidMobile ? { top: "var(--mobile-viewport-top, 0px)", height: "var(--mobile-viewport-height, 100dvh)", bottom: "auto" } : undefined}
     >
       {/* Backdrop */}
@@ -379,7 +388,7 @@ export function AiFilterSuggestModal({
       />
 
       {/* Modal Dialog */}
-      <div className={`relative bg-bg-primary border border-border-primary glass-modal w-full overflow-hidden flex flex-col shadow-2xl ${androidMobile ? "h-full text-base [&_input:not([type=checkbox])]:min-h-12 [&_input]:text-base [&_select]:min-h-12 [&_select]:text-base [&_textarea]:text-base [&_button]:min-h-12 [&_label]:text-sm [&_label:has(input[type=checkbox])]:min-h-12 [&_label:has(input[type=checkbox])]:p-2 [&_.text-xs]:text-sm [&_p]:text-sm [&_span]:text-sm [&_.grid]:grid-cols-1" : "rounded-xl max-w-2xl max-h-[88vh]"}`}>
+      <div className={`relative bg-bg-primary border border-border-primary glass-modal w-full overflow-hidden flex flex-col shadow-2xl ${androidMobile && !exampleMessage ? "h-full text-base [&_input:not([type=checkbox])]:min-h-12 [&_input]:text-base [&_select]:min-h-12 [&_select]:text-base [&_textarea]:text-base [&_button]:min-h-12 [&_label]:text-sm [&_label:has(input[type=checkbox])]:min-h-12 [&_label:has(input[type=checkbox])]:p-2 [&_.text-xs]:text-sm [&_p]:text-sm [&_span]:text-sm [&_.grid]:grid-cols-1" : exampleMessage ? "rounded-xl max-w-lg max-h-[90%]" : "rounded-xl max-w-2xl max-h-[88vh]"}`}>
         {/* Header */}
         <div className={`flex items-center gap-2 px-5 py-3.5 border-b border-border-primary bg-bg-secondary shrink-0 ${androidMobile ? "flex-wrap" : ""}`}>
           <div className="w-7 h-7 rounded-lg bg-accent/15 flex items-center justify-center text-accent">
@@ -390,7 +399,7 @@ export function AiFilterSuggestModal({
               {suggestedFilter
                 ? "Review Filter & Affected Emails"
                 : mode === "ai"
-                  ? "AI Filter Assistant"
+                  ? (exampleMessage ? "Filter emails like this" : "AI Filter Assistant")
                   : "Create Filter Manually"}
             </h2>
             {(suggestedFilter || mode === "manual") && (
@@ -403,7 +412,7 @@ export function AiFilterSuggestModal({
           </div>
 
           {/* Mode Switcher Tabs (when not in accept/reject review pane) */}
-          {!suggestedFilter && (
+          {!suggestedFilter && !exampleMessage && (
             <div className={`flex items-center bg-bg-tertiary p-0.5 rounded-lg border border-border-secondary ${androidMobile ? "order-last w-full [&_button]:flex-1 [&_button]:justify-center" : "mr-2"}`}>
               <button
                 type="button"
@@ -470,8 +479,13 @@ export function AiFilterSuggestModal({
               <div className="space-y-4">
                 <div>
                   <label htmlFor="filter-field-1" className="block text-xs font-medium text-text-secondary mb-1.5">
-                    Describe what you want this filter to do in plain English:
+                    {exampleMessage
+                      ? "What should happen to mail like this?"
+                      : "Describe what you want this filter to do in plain English:"}
                   </label>
+                  {exampleMessage && (
+                    <p className="mb-2 truncate text-sm text-text-tertiary">{exampleMessage.subject || "(No subject)"}</p>
+                  )}
                   <textarea id="filter-field-1"
                     ref={inputRef}
                     autoFocus
@@ -484,13 +498,14 @@ export function AiFilterSuggestModal({
                         handleGenerateAi(prompt);
                       }
                     }}
-                    placeholder="e.g. Move all receipts into a new Receipts folder, star them, and mark as read..."
-                    className="w-full bg-bg-secondary text-sm text-text-primary placeholder:text-text-tertiary rounded-lg p-3 border border-border-primary focus:border-accent focus:ring-1 focus:ring-accent outline-none resize-none transition-colors"
+                    placeholder={exampleMessage
+                      ? "e.g. Archive messages like this and mark them as read"
+                      : "e.g. Move all receipts into a new Receipts folder, star them, and mark as read..."}
+                    className={`w-full bg-bg-secondary ${androidMobile ? "text-base" : "text-sm"} text-text-primary placeholder:text-text-tertiary rounded-lg p-3 border border-border-primary focus:border-accent focus:ring-1 focus:ring-accent outline-none resize-none transition-colors`}
                   />
                 </div>
 
-                {/* Sample prompts */}
-                <div>
+                {!exampleMessage && <div>
                   <div className="text-[0.6875rem] font-medium text-text-tertiary uppercase tracking-wider mb-2">
                     Try asking:
                   </div>
@@ -509,7 +524,7 @@ export function AiFilterSuggestModal({
                       </button>
                     ))}
                   </div>
-                </div>
+                </div>}
               </div>
             ) : (
               /* Manual Mode: Hand-crafted Filter Form */
@@ -780,6 +795,25 @@ export function AiFilterSuggestModal({
                   </span>
                 </div>
 
+                {/* Whole Inbox Checkbox */}
+                <div className="pt-2">
+                  <label className="flex items-center gap-3 min-h-12 p-3 text-sm font-medium text-text-primary cursor-pointer select-none rounded border border-border-primary">
+                    <input
+                      type="checkbox"
+                      aria-describedby="filter-scope-help"
+                      checked={applyToWholeInbox}
+                      onChange={(e) => setApplyToWholeInbox(e.target.checked)}
+                      className="rounded border-border-primary accent-accent"
+                    />
+                    <span>Also apply to matching existing emails
+                  <span id="filter-scope-help" className="block text-sm text-text-tertiary mt-1">
+                    {applyToWholeInbox
+                      ? `Will apply actions to all ${affectedEmails.length} matching emails in this account right now.`
+                      : "Will only filter future incoming emails without modifying existing emails in this account."}
+                  </span></span>
+                  </label>
+                </div>
+
                 {loading ? <p role="status">Calculating matching emails…</p> : !previewReady ? <p role="status">Matching emails could not be checked. Go back to edit and retry.</p> : affectedEmails.length > 0 ? (
                   <div className={`${androidMobile ? "" : "max-h-44 overflow-y-auto"} space-y-1.5 border border-border-primary rounded-lg p-2 bg-bg-secondary`}>
                     {affectedEmails.slice(0, 50).map((email) => (
@@ -832,24 +866,6 @@ export function AiFilterSuggestModal({
                 )}
 
                 {affectedEmails.length > 50 && <p>Showing 50 of {affectedEmails.length} matching emails. Applying includes all matches.</p>}
-                {/* Whole Inbox Checkbox */}
-                <div className="pt-2">
-                  <label className="flex items-center gap-3 min-h-12 p-3 text-sm font-medium text-text-primary cursor-pointer select-none rounded border border-border-primary">
-                    <input
-                      type="checkbox"
-                      aria-describedby="filter-scope-help"
-                      checked={applyToWholeInbox}
-                      onChange={(e) => setApplyToWholeInbox(e.target.checked)}
-                      className="rounded border-border-primary accent-accent"
-                    />
-                    <span>Also apply to matching existing emails
-                  <span id="filter-scope-help" className="block text-sm text-text-tertiary mt-1">
-                    {applyToWholeInbox
-                      ? `Will apply actions to all ${affectedEmails.length} matching emails in this account right now.`
-                      : "Will only filter future incoming emails without modifying existing emails in this account."}
-                  </span></span>
-                  </label>
-                </div>
               </div>
             </div>
           )}

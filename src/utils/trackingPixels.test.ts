@@ -47,6 +47,14 @@ describe("auditTrackingPixels", () => {
     expect(result.sanitizedHtml).toContain("<!-- blocked tracking pixel: Tracking Pixel -->");
   });
 
+  it("reads exact dimensions from attributes instead of CDN resize parameters", () => {
+    const html = `<img src="https://images.example.com/resize,width=1920,height=3840/banner.jpg" width="600" style="width:100px">
+      <img src="https://images.example.com/pixel.gif" width=1 style="height:1px !important">`;
+    const result = auditTrackingPixels(html);
+    expect(result.trackers.map((tracker) => tracker.url)).toEqual(["https://images.example.com/pixel.gif"]);
+    expect(result.sanitizedHtml).toContain("banner.jpg");
+  });
+
   it("returns hasTrackers=false for clean HTML", () => {
     const html = `
       <div>

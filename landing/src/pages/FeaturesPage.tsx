@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
-  Film,
   Keyboard,
   Play,
   Volume2,
@@ -62,10 +61,6 @@ export function FeaturesPage() {
       {/* Header */}
       <section className="border-b border-line subtle-grid">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pine-soft text-pine-ink text-xs font-semibold tracking-wide mb-5">
-            <Film className="w-3.5 h-3.5" />
-            {STORYBOARDS.length} NARRATED WALKTHROUGHS
-          </div>
           <h1 className="font-display text-4xl sm:text-6xl text-ink leading-[1.06] max-w-3xl">
             See <span className="italic text-pine">SuiteMail</span> in action
           </h1>
