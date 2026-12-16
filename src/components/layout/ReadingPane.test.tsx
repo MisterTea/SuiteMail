@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   selectedThreadId: null as string | null,
@@ -73,6 +73,7 @@ describe("ReadingPane deep links", () => {
     expect(await screen.findByTestId("thread-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("thread-view")).toBeNull();
     expect(mocks.getThreadById).toHaveBeenCalledWith("a1", "t1");
+    await waitFor(() => expect(mocks.ensureThreadAvailable).toHaveBeenCalledWith("a1", "t1"));
 
     mocks.getThreadById.mockResolvedValue({ ...row(1), latest_message_id: "m1" });
     await act(async () => { window.dispatchEvent(new Event("suitemail-sync-progress")); });
