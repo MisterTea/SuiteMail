@@ -31,6 +31,16 @@ archive_settings=(
   MARKETING_VERSION="$version"
   CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER"
 )
+provisioning_args=(-allowProvisioningUpdates)
+if [[ -n "${IOS_PROVISIONING_PROFILE_SPECIFIER:-}" ]]; then
+  : "${IOS_CODE_SIGN_IDENTITY:?Set IOS_CODE_SIGN_IDENTITY when using a provisioning profile}"
+  : "${IOS_EXPORT_OPTIONS_PLIST:?Set IOS_EXPORT_OPTIONS_PLIST with the manual export settings}"
+  archive_settings+=(
+    CODE_SIGN_STYLE=Manual
+    PROVISIONING_PROFILE_SPECIFIER="$IOS_PROVISIONING_PROFILE_SPECIFIER"
+  )
+  provisioning_args=()
+fi
 if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
   archive_settings+=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID")
 fi
@@ -50,7 +60,7 @@ xcodebuild \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$archive" \
-  -allowProvisioningUpdates \
+  ${provisioning_args[@]+"${provisioning_args[@]}"} \
   "${auth_args[@]}" \
   "${archive_settings[@]}" \
   archive
@@ -59,7 +69,7 @@ xcodebuild -exportArchive \
   -archivePath "$archive" \
   -exportPath "$output/export" \
   -exportOptionsPlist "${IOS_EXPORT_OPTIONS_PLIST:-ios/ExportOptions.plist}" \
-  -allowProvisioningUpdates \
+  ${provisioning_args[@]+"${provisioning_args[@]}"} \
   "${auth_args[@]}"
 
 ipas=("$output/export/"*.ipa)
