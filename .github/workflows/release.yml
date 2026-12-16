@@ -312,7 +312,6 @@ jobs:
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
           IOS_DISTRIBUTION_CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_BASE64 }}
           IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
-          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
           SUITEMAIL_GOOGLE_IOS_CLIENT_ID: ${{ secrets.SUITEMAIL_GOOGLE_IOS_CLIENT_ID }}
           SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME: ${{ secrets.SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME }}
         run: |
@@ -323,7 +322,6 @@ jobs:
           : "${ASC_PRIVATE_KEY_BASE64:?Set the ASC_PRIVATE_KEY_BASE64 secret}"
           : "${IOS_DISTRIBUTION_CERT_BASE64:?Set the IOS_DISTRIBUTION_CERT_BASE64 secret}"
           : "${IOS_DISTRIBUTION_CERT_PASSWORD:?Set the IOS_DISTRIBUTION_CERT_PASSWORD secret}"
-          : "${IOS_APP_STORE_PROFILE_BASE64:?Set the IOS_APP_STORE_PROFILE_BASE64 secret}"
           : "${SUITEMAIL_GOOGLE_IOS_CLIENT_ID:?Set the SUITEMAIL_GOOGLE_IOS_CLIENT_ID secret}"
           : "${SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME:?Set the SUITEMAIL_GOOGLE_IOS_REDIRECT_SCHEME secret}"
 
@@ -331,6 +329,7 @@ jobs:
           keychain_path="$work_dir/ios-signing.keychain-db"
           keychain_password="$(openssl rand -hex 24)"
           cert_path="$work_dir/ios-distribution.p12"
+          cert_pem="$work_dir/ios-distribution.pem"
           profile_path="$work_dir/app-store.mobileprovision"
           profile_plist="$work_dir/app-store.plist"
           installed_profile=""
@@ -363,13 +362,6 @@ jobs:
           umask 077
           printf '%s' "$IOS_DISTRIBUTION_CERT_BASE64" | base64 --decode > "$cert_path"
           printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$asc_key_path"
-          printf '%s' "$IOS_APP_STORE_PROFILE_BASE64" | base64 --decode > "$profile_path"
-          security cms -D -i "$profile_path" -o "$profile_plist"
-          profile_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")"
-          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          mkdir -p "$profile_dir"
-          installed_profile="$profile_dir/$profile_uuid.mobileprovision"
-          cp "$profile_path" "$installed_profile"
 
           security create-keychain -p "$keychain_password" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
@@ -383,6 +375,16 @@ jobs:
             -S apple-tool:,apple:,codesign: \
             -s -k "$keychain_password" "$keychain_path"
 
+          export ASC_KEY_PATH="$asc_key_path"
+          security find-certificate -c 'Apple Distribution' -p "$keychain_path" > "$cert_pem"
+          node scripts/ios-app-store-profile.mjs com.suitemail.app "$cert_pem" "$profile_path"
+          security cms -D -i "$profile_path" -o "$profile_plist"
+          profile_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")"
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          installed_profile="$profile_dir/$profile_uuid.mobileprovision"
+          cp "$profile_path" "$installed_profile"
+
           cp ios/ExportOptions.plist "$export_options_plist"
           /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_TEAM_ID" "$export_options_plist"
           /usr/libexec/PlistBuddy -c 'Set :signingStyle manual' "$export_options_plist"
@@ -391,7 +393,6 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.suitemail.app string $profile_uuid" "$export_options_plist"
 
           export IOS_BUILD_NUMBER="${IOS_BUILD_NUMBER:-$(date -u +%s)}"
-          export ASC_KEY_PATH="$asc_key_path"
           export IOS_EXPORT_OPTIONS_PLIST="$export_options_plist"
           export IOS_PROVISIONING_PROFILE_SPECIFIER="$profile_uuid"
           export IOS_CODE_SIGN_IDENTITY="Apple Distribution"
