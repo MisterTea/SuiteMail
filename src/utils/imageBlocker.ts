@@ -243,16 +243,3 @@ export function hasBlockedImages(html: string): boolean {
   }
   return false;
 }
-
-export const HTTP_IMAGE_SOURCE_ATTRIBUTE = "data-suitemail-http-image";
-
-/** Move original HTTP sources out of reach of the WebView's mixed-content handling. */
-export function deferHttpImageSources(html: string): string {
-  return html.replace(
-    /(<img\b(?:[^>"']|"[^"]*"|'[^']*')*?)\ssrc\s*=\s*(["'])([\s\S]*?)\2/gi,
-    (match, tag: string, quote: string, rawUrl: string) => {
-      if (!/^http:\/\//i.test(normalizeWhatwgUrl(rawUrl))) return match;
-      return `${tag} ${HTTP_IMAGE_SOURCE_ATTRIBUTE}=${quote}${rawUrl}${quote}`;
-    },
-  );
-}

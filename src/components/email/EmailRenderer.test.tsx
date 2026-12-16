@@ -3,13 +3,12 @@ import { Capacitor } from "@capacitor/core";
 import { EmailRenderer } from "./EmailRenderer";
 import type { DbAttachment } from "@/services/db/attachments";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
-import { platformInvoke, platformOpenUrl } from "@/platform";
+import { platformOpenUrl } from "@/platform";
 
 const themeState = vi.hoisted(() => ({ theme: "light" }));
 
 // Mock dependencies
 vi.mock("@/platform", () => ({
-  platformInvoke: vi.fn(),
   platformOpenUrl: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -155,50 +154,21 @@ describe("EmailRenderer", () => {
     expect(screen.getByRole("button", { name: "Load images" })).toBeInTheDocument();
   });
 
-  it.each(["android", "ios", "web"])("loads an allowed HTTP image directly through the native bridge on %s", async (platform) => {
+  it.each(["android", "ios", "web"])("preserves allowed remote image URLs on %s", (platform) => {
     vi.spyOn(Capacitor, "getPlatform").mockReturnValue(platform);
-    vi.stubGlobal("supermail", { invoke: platformInvoke });
-    const dataUrl = "data:image/png;base64,aW1hZ2U=";
-    vi.mocked(platformInvoke).mockResolvedValue(dataUrl);
     const { container } = render(<EmailRenderer blockImages html={`
-      <img alt="A > B" src="http://example.com/image.png?a=1&amp;b=2">
-      <img src="http://example.com/pixel.gif" alt="1 > 0" width="1">
-      <img src="https://example.com/banner.png">
+      <img alt="A > B" src="http://example.com/image.png?a=1&amp;b=2#part">
+      <img src="http://example.com/pixel.gif" width="1">
+      <img src="https://proxy.example.com/banner.png#https://example.com/banner.png">
     `} text={null} />);
-    const doc = container.querySelector("iframe")!.contentDocument!;
-    expect(doc.images).toHaveLength(2);
-    expect(doc.images[0]!.getAttribute("src")).toBe("");
-    fireEvent.error(doc.images[0]!);
-    expect(platformInvoke).not.toHaveBeenCalled();
+    const images = () => Array.from(container.querySelector("iframe")!.contentDocument!.images);
+    expect(images().map((image) => image.getAttribute("src"))).toEqual(["", ""]);
 
     fireEvent.click(screen.getByRole("button", { name: "Load images" }));
-    const image = doc.images[0]!;
-    expect(image.getAttribute("src")).toBeNull();
-    expect(doc.images[1]!.getAttribute("src")).toBe("https://example.com/banner.png");
-    expect(platformInvoke).toHaveBeenCalledExactlyOnceWith("fetch_http_email_image", {
-      url: "http://example.com/image.png?a=1&b=2",
-    });
-    await waitFor(() => expect(image.getAttribute("src")).toBe(dataUrl));
-    fireEvent.error(image);
-    expect(platformInvoke).toHaveBeenCalledTimes(1);
-  });
-
-  it("ignores a native image source attribute supplied by email HTML", () => {
-    vi.stubGlobal("supermail", { invoke: platformInvoke });
-    const { container } = render(<EmailRenderer
-      html='<img src="https://example.com/logo.png" data-suitemail-http-image="http://example.com/pixel.gif">'
-      text={null}
-    />);
-    const image = container.querySelector("iframe")!.contentDocument!.images[0]!;
-    fireEvent.error(image);
-    expect(platformInvoke).not.toHaveBeenCalled();
-  });
-
-  it("preserves HTTP sources when running without a native bridge", () => {
-    const { container } = render(<EmailRenderer html='<img src="http://example.com/image.png">' text={null} />);
-    const image = container.querySelector("iframe")!.contentDocument!.images[0]!;
-    expect(image.getAttribute("src")).toBe("http://example.com/image.png");
-    expect(platformInvoke).not.toHaveBeenCalled();
+    expect(images().map((image) => image.getAttribute("src"))).toEqual([
+      "http://example.com/image.png?a=1&b=2#part",
+      "https://proxy.example.com/banner.png#https://example.com/banner.png",
+    ]);
   });
 
   it("resolves cid: references by fetching inline attachment data", async () => {
@@ -209,7 +179,7 @@ describe("EmailRenderer", () => {
 
     const { container } = render(
       <EmailRenderer
-        html='<img src="cid:icon@example.com" />'
+        html={'<img src="cid:icon@example.com"><img src="https://example.com/banner.png#cid:icon@example.com">'}
         text={null}
         accountId="acc-1"
         messageId="msg-1"
@@ -221,7 +191,9 @@ describe("EmailRenderer", () => {
       expect(mockFetchAttachment).toHaveBeenCalledWith("msg-1", "gmail-att-1");
     });
 
-    expect(container.querySelector("iframe")).toBeTruthy();
+    const images = container.querySelector("iframe")!.contentDocument!.images;
+    expect(images[0]!.getAttribute("src")).toBe(`data:image/png;base64,${base64Data}`);
+    expect(images[1]!.getAttribute("src")).toBe("https://example.com/banner.png#cid:icon@example.com");
   });
 
   it("skips cid resolution when no inline attachments", () => {

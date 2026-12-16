@@ -105,7 +105,8 @@ export function getElectronBridgeScript(fakeServerPort = 3333): string {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ cmd: 'plugin:sql|execute', args: { query, values: params } })
             });
-            return await res.json();
+            const [rowsAffected, lastInsertId] = await res.json();
+            return { rowsAffected, lastInsertId };
           },
         },
         fs: {

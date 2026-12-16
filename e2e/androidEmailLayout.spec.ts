@@ -129,7 +129,7 @@ test('Fixed-width newsletters reflow at phone widths', async ({ page }) => {
         <h1 style="font-size:32px;margin:0">Community Weekly: SpaceX gets a permit for a 750 MW Texas gas plant</h1>
         <p>Plus data center deals in Odessa and Hunt County, and five Texas AI events.</p>
         <p>https://example.com/a-very-long-address-without-any-ordinary-spaces-to-wrap-onto-the-next-line</p>
-        <p>Script: `infra/pipelines/trossen_w26_from_w25br12_longthink_drgrpo_verylongname.sh`</p>
+        <p>Script: &#96;infra/pipelines/trossen_w26_from_w25br12_longthink_drgrpo_verylongname.sh&#96;</p>
       </div>
     </td></tr></table>
   </center>`;
@@ -159,6 +159,46 @@ test('Fixed-width newsletters reflow at phone widths', async ({ page }) => {
   expect(layout.lineCount).toBeGreaterThan(2);
   expect(layout.rightmostText).toBeLessThanOrEqual(layout.viewportWidth + 1);
 });
+
+for (const action of ['Load images', 'Always load from sender'] as const) {
+  test(`Remote email images load with "${action}"`, async ({ page }) => {
+    server.reset();
+    server.db.prepare('DELETE FROM image_allowlist WHERE account_id = ?').run('acc-test-1');
+    server.db.prepare("UPDATE settings SET value = 'true' WHERE key = 'block_remote_images'").run();
+    const imageUrl = 'https://images.example.test/banner.png';
+    server.db.prepare('UPDATE messages SET body_html = ? WHERE id = ?')
+      .run(`<img src="${imageUrl}" alt="Newsletter banner">`, 'm-welcome-1');
+    let imageRequests = 0;
+    await page.route(imageUrl, async (route) => {
+      imageRequests++;
+      await route.fulfill({
+        contentType: 'image/png',
+        body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ8sAAAAASUVORK5CYII=', 'base64'),
+      });
+    });
+    await page.addInitScript(getElectronBridgeScript(3334));
+    await page.goto('http://localhost:1420/#/mail/inbox');
+    await page.getByRole('button', { name: /Team Welcome & Onboarding Guide/ }).first().tap();
+
+    const image = page.frameLocator('iframe[title="Email content"]').getByAltText('Newsletter banner');
+    await expect(image).toHaveAttribute('src', '');
+    expect(imageRequests).toBe(0);
+
+    await page.getByRole('button', { name: action, exact: true }).tap();
+
+    if (action === 'Always load from sender') {
+      await expect.poll(() => server.db.prepare('SELECT sender_address FROM image_allowlist WHERE account_id = ?')
+        .get('acc-test-1')).toEqual({ sender_address: 'team@suitemail.app' });
+      await expect(page.getByRole('button', { name: 'Load images', exact: true })).toHaveCount(0);
+      await page.goto('http://localhost:1420/#/mail/inbox');
+      await page.reload();
+      await page.getByRole('button', { name: /Team Welcome & Onboarding Guide/ }).first().tap();
+      await expect(page.getByRole('button', { name: 'Load images', exact: true })).toHaveCount(0);
+    }
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
+    expect(imageRequests).toBeGreaterThan(0);
+  });
+}
 
 test('Narrow email table columns keep header words together', async ({ page }) => {
   server.reset();

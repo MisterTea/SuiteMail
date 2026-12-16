@@ -2,8 +2,8 @@ import { useNativePhone } from "@/hooks/useNativePhone";
 import { Capacitor } from "@capacitor/core";
 import { useRef, useCallback, useLayoutEffect, useMemo, useState, useEffect } from "react";
 import { ImageOff } from "lucide-react";
-import { platformInvoke, platformOpenUrl as openUrl } from "@/platform";
-import { stripRemoteImages, hasBlockedImages, deferHttpImageSources, HTTP_IMAGE_SOURCE_ATTRIBUTE } from "@/utils/imageBlocker";
+import { platformOpenUrl as openUrl } from "@/platform";
+import { stripRemoteImages, hasBlockedImages } from "@/utils/imageBlocker";
 import { auditTrackingPixels, type DetectedTracker } from "@/utils/trackingPixels";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
 import { recordDiagnosticLog } from "@/services/diagnostics/diagnosticLogs";
@@ -105,7 +105,6 @@ export function EmailRenderer({
   const disableDarkMode = useMemo(() => html ? emailDisablesDarkMode(html) : false, [html]);
 
   const shouldBlock = blockImages && !senderAllowlisted && !overrideShow;
-  const hasNativeImageLoader = typeof window.supermail?.invoke === "function";
 
   // Stabilize the inlineAttachments dependency so parent re-renders passing a fresh
   // `.filter(...)` array do not cancel in-flight cid: fetches.
@@ -189,24 +188,11 @@ export function EmailRenderer({
   const isPlainText = !sanitizedBody;
 
   const bodyHtml = useMemo(() => {
-    let body = sanitizedBody
-      ?? `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
-
     if (sanitizedBody) {
-      if (shouldBlock) body = stripRemoteImages(body);
-      else if (hasNativeImageLoader) body = deferHttpImageSources(body);
+      return shouldBlock ? stripRemoteImages(sanitizedBody) : sanitizedBody;
     }
-
-    // Replace cid: references with resolved data URIs
-    if (cidMap.size > 0) {
-      body = body.replace(
-        /\bcid:([^"'\s)]+)/gi,
-        (match, cidRef: string) => cidMap.get(cidRef) ?? match,
-      );
-    }
-
-    return body;
-  }, [sanitizedBody, text, shouldBlock, hasNativeImageLoader, cidMap]);
+    return `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
+  }, [sanitizedBody, text, shouldBlock]);
 
   const blocked = useMemo(() => {
     if (!shouldBlock || !sanitizedBody) return false;
@@ -224,12 +210,11 @@ export function EmailRenderer({
     if (!doc) return;
 
     doc.open();
-    let disposed = false;
     const reportedImages = new WeakSet<HTMLImageElement>();
     const reportImageError = (image: HTMLImageElement) => {
       if (reportedImages.has(image) || image.hasAttribute("data-blocked-src")) return;
       reportedImages.add(image);
-      const source = image.getAttribute(HTTP_IMAGE_SOURCE_ATTRIBUTE) || image.currentSrc || image.getAttribute("src");
+      const source = image.currentSrc || image.getAttribute("src");
       recordDiagnosticLog("warn", ["[email-image] Failed to load", describeImageSource(source)]);
     };
     const onImageError = (event: Event) => {
@@ -344,21 +329,12 @@ export function EmailRenderer({
 </html>`);
     doc.close();
     if (!isPlainText) {
-      const downloads = new Map<string, Promise<string>>();
       for (const image of doc.images) {
-        const source = image.getAttribute(HTTP_IMAGE_SOURCE_ATTRIBUTE);
-        if (source && hasNativeImageLoader && !shouldBlock && !image.hasAttribute("data-blocked-src")) {
-          let download = downloads.get(source);
-          if (!download) {
-            download = platformInvoke<string>("fetch_http_email_image", { url: source });
-            downloads.set(source, download);
-          }
-          void download.then((dataUrl) => {
-            if (!disposed && image.isConnected) image.src = dataUrl;
-          }, () => {
-            if (!disposed && image.isConnected) reportImageError(image);
-          });
-        } else if (!image.getAttribute("src")?.trim() && !image.getAttribute("srcset")?.trim()) {
+        const source = image.getAttribute("src")?.trim();
+        if (source && /^cid:/i.test(source)) {
+          const attachment = cidMap.get(source.slice(4));
+          if (attachment) image.src = attachment;
+        } else if (!source && !image.getAttribute("srcset")?.trim()) {
           reportImageError(image);
         }
       }
@@ -414,14 +390,13 @@ export function EmailRenderer({
     const stopSelectionScroll = ios ? scrollEmailSelection(iframe, doc) : undefined;
 
     return () => {
-      disposed = true;
       stopSelectionScroll?.();
       doc.removeEventListener("error", onImageError, true);
       doc.removeEventListener("click", handleClick, true);
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [bodyHtml, isDark, isPlainText, disableDarkMode, android, androidMobile, ios, shouldBlock, hasNativeImageLoader]);
+  }, [bodyHtml, cidMap, isDark, isPlainText, disableDarkMode, android, androidMobile, ios, shouldBlock]);
 
   const handleLoadImages = useCallback(() => {
     setOverrideShow(true);
@@ -463,6 +438,8 @@ export function EmailRenderer({
         </div>
       )}
       <iframe
+        // Rewriting the document retains its CSP. A new frame lets the image policy change.
+        key={shouldBlock ? "block-remote-images" : "allow-remote-images"}
         ref={iframeRef}
         // WebKit needs this sandbox flag to dispatch pointer events to the
         // parent's listeners. The frame's CSP blocks scripts in email content.
