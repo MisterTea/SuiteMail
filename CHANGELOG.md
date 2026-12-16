@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30 (2026-12-15)
+
+* Keep archived conversations out of the All Accounts Unread tab after sync. Archived conversations retain their unread status in All mail.
+
 ## 0.1.29 (2026-12-15)
 
 * Fix multi-provider sync, draft lifecycle, client-side filter, and search bugs across Gmail, Microsoft Graph, EWS, IMAP/SMTP, and Proton Bridge (including Exchange archive from Trash/Spam, offline undo queue cleanup, replied-thread undo routing, custom-folder move cleanup, resumed draft attachments/headers/send handling, and Unix timestamp normalization).
