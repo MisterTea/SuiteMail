@@ -780,6 +780,9 @@ export async function openNotification(context?: NotificationContext): Promise<v
   void showAndFocusMainWindow();
   const tappedAt = Date.now();
   const ready = isAppReady();
+  if (!ready && (context?.accountId || context?.threadId)) {
+    startupNotificationAccountId = context.accountId ?? useAccountStore.getState().activeAccountId ?? undefined;
+  }
   await whenAppReady();
   if (!context?.accountId && !context?.threadId) return;
   console.info(`[notifications] Opening notification thread=${context.threadId ?? "-"} account=${context.accountId ?? "-"} (app ${ready ? "already running" : `started up, waited ${Date.now() - tappedAt}ms`})`);
@@ -790,6 +793,11 @@ export async function openNotification(context?: NotificationContext): Promise<v
     // The account was removed since the notification was posted.
     navigateToLabel("inbox");
     return;
+  }
+  if (ready && targetAccountId) {
+    void import("../gmail/syncManager")
+      .then(({ syncMailboxForOpen }) => syncMailboxForOpen(targetAccountId))
+      .catch(() => {});
   }
   const inboxLabel = account?.provider === "ews" ? "focused" : "inbox";
   if (context.threadId) {
@@ -818,6 +826,12 @@ export async function openNotification(context?: NotificationContext): Promise<v
     if (context.accountId) setActiveAccount(context.accountId);
     navigateToLabel(inboxLabel);
   }
+}
+
+let startupNotificationAccountId: string | undefined;
+
+export function getStartupNotificationAccountId(): string | undefined {
+  return startupNotificationAccountId;
 }
 
 let flushingDigest = false;

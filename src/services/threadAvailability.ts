@@ -23,7 +23,7 @@ async function makeVisible(accountId: string, threadId: string): Promise<void> {
  *
  * - Already stored: filters it if the sync never did, then resolves "ready" without any network call.
  * - Gmail: threads.get for this one thread, stored through the normal pipeline (parsing, labels, categories, filters).
- * - Other providers: run a sync cycle and look again.
+ * - Other providers: prioritize this mailbox's sync and look again.
  *
  * Throws when the fetch fails (offline, auth, quota) so the caller can offer a retry.
  */
@@ -52,8 +52,8 @@ export async function ensureThreadAvailable(accountId: string, threadId: string)
       return "gone";
     }
   } else {
-    const { triggerSync } = await import("./gmail/syncManager");
-    await triggerSync([accountId]);
+    const { syncMailboxForOpen } = await import("./gmail/syncManager");
+    await syncMailboxForOpen(accountId);
   }
 
   const after = await getThreadForReading(accountId, threadId);

@@ -6,14 +6,14 @@ const mocks = vi.hoisted(() => ({
   getGmailClient: vi.fn(),
   storeThreadBodies: vi.fn(),
   filterStoredThread: vi.fn(),
-  triggerSync: vi.fn(),
+  syncMailboxForOpen: vi.fn(),
 }));
 
 vi.mock("./db/threads", () => ({ getThreadById: mocks.getThreadById }));
 vi.mock("./db/accounts", () => ({ getAccount: mocks.getAccount }));
 vi.mock("./gmail/tokenManager", () => ({ getGmailClient: mocks.getGmailClient }));
 vi.mock("./gmail/sync", () => ({ storeThreadBodies: mocks.storeThreadBodies, filterStoredThread: mocks.filterStoredThread }));
-vi.mock("./gmail/syncManager", () => ({ triggerSync: mocks.triggerSync }));
+vi.mock("./gmail/syncManager", () => ({ syncMailboxForOpen: mocks.syncMailboxForOpen }));
 
 import { ensureThreadAvailable } from "./threadAvailability";
 
@@ -31,7 +31,7 @@ describe("ensureThreadAvailable", () => {
     mocks.getThreadById.mockResolvedValue(visible);
     await expect(ensureThreadAvailable("a1", "t1")).resolves.toBe("ready");
     expect(mocks.getGmailClient).not.toHaveBeenCalled();
-    expect(mocks.triggerSync).not.toHaveBeenCalled();
+    expect(mocks.syncMailboxForOpen).not.toHaveBeenCalled();
   });
 
   it("filters a stored thread that never was, locally", async () => {
@@ -78,16 +78,16 @@ describe("ensureThreadAvailable", () => {
   it("runs a sync cycle for non-Gmail accounts and then looks again", async () => {
     mocks.getAccount.mockResolvedValue({ id: "a1", provider: "imap" });
     mocks.getThreadById.mockResolvedValueOnce(undefined).mockResolvedValueOnce(visible);
-    mocks.triggerSync.mockResolvedValue(undefined);
+    mocks.syncMailboxForOpen.mockResolvedValue(undefined);
     await expect(ensureThreadAvailable("a1", "t1")).resolves.toBe("ready");
-    expect(mocks.triggerSync).toHaveBeenCalledWith(["a1"]);
+    expect(mocks.syncMailboxForOpen).toHaveBeenCalledWith("a1");
     expect(mocks.storeThreadBodies).not.toHaveBeenCalled();
   });
 
   it("reports gone when a sync cycle still doesn't produce the thread", async () => {
     mocks.getAccount.mockResolvedValue({ id: "a1", provider: "imap" });
     mocks.getThreadById.mockResolvedValue(undefined);
-    mocks.triggerSync.mockResolvedValue(undefined);
+    mocks.syncMailboxForOpen.mockResolvedValue(undefined);
     await expect(ensureThreadAvailable("a1", "t1")).resolves.toBe("gone");
   });
 

@@ -72,6 +72,7 @@ import {
   resyncAccount,
   onSyncStatus,
   requestMailboxSync,
+  syncMailboxForOpen,
 } from "./syncManager";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
 import { getSetting, setSetting } from "../db/settings";
@@ -263,7 +264,71 @@ describe("syncManager", () => {
     });
   });
 
+  it("syncs the requested mailbox immediately in parallel without waiting for slow mailboxes", async () => {
+    mockGetAccount.mockImplementation(async (id) => makeGmailAccount(id, "100"));
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    const first = new Promise<false>((resolve) => { finishFirst = () => resolve(false); });
+    const second = new Promise<false>((resolve) => { finishSecond = () => resolve(false); });
+    mockDeltaSync.mockImplementation(async (_client, id) => {
+      if (id === "a1") return first;
+      if (id === "a2") return second;
+      return false;
+    });
+    const background = triggerSync(["a1", "a2"]);
+    try {
+      await vi.waitFor(() => expect(mockDeltaSync).toHaveBeenCalledTimes(2));
+      const requested = vi.fn();
+      const opening = syncMailboxForOpen("a3").then(requested);
+      // a3 starts and resolves while both a1 and a2 are still in flight
+      await vi.waitFor(() => expect(requested).toHaveBeenCalledOnce());
+      expect(mockDeltaSync.mock.calls.map(([, id]) => id)).toEqual(["a1", "a2", "a3"]);
+      await opening;
+    } finally {
+      finishFirst();
+      finishSecond();
+      await background;
+    }
+  });
+
+  it("caps concurrent heavy backfills while letting fresh mail deltas run in parallel", async () => {
+    mockGetAccount.mockImplementation(async (id) => makeGmailAccount(id, null));
+    let activeInitial = 0;
+    let maxActiveInitial = 0;
+    const resolvers: Array<() => void> = [];
+    mockInitialSync.mockImplementation(async () => {
+      activeInitial++;
+      maxActiveInitial = Math.max(maxActiveInitial, activeInitial);
+      await new Promise<void>((resolve) => resolvers.push(resolve));
+      activeInitial--;
+    });
+
+    const sync = triggerSync(["a1", "a2", "a3"]);
+    try {
+      // Fresh mail (syncInitialChanges) runs immediately for all 3 accounts in parallel
+      await vi.waitFor(() => expect(syncInitialChanges).toHaveBeenCalledTimes(3));
+      // Only 2 heavy initialSync backfills run concurrently
+      await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+      expect(maxActiveInitial).toBe(2);
+
+      // Releasing one slot allows the 3rd backfill to start
+      resolvers.shift()!();
+      await vi.waitFor(() => expect(mockInitialSync).toHaveBeenCalledTimes(3));
+      expect(maxActiveInitial).toBe(2);
+    } finally {
+      while (resolvers.length > 0) resolvers.shift()!();
+      await sync;
+    }
+  });
+
   describe("startBackgroundSync", () => {
+    it("syncs the cold-start notification mailbox first on the immediate pass", async () => {
+      mockGetAccount.mockImplementation(async (id) => makeGmailAccount(id, "100"));
+      startBackgroundSync(["a1", "a2"], false, "a2");
+      await vi.waitFor(() => expect(mockDeltaSync).toHaveBeenCalledTimes(2));
+      expect(mockDeltaSync.mock.calls.map(([, id]) => id)).toEqual(["a2", "a1"]);
+    });
+
     it("polls fresh mail every minute while historical backfill is incomplete", async()=>{
       vi.useFakeTimers();
       try {

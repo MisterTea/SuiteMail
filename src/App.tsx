@@ -50,7 +50,7 @@ import {
   startBundleChecker,
   stopBundleChecker,
 } from "./services/bundles/bundleManager";
-import { initNotifications } from "./services/notifications/notificationManager";
+import { getStartupNotificationAccountId, initNotifications } from "./services/notifications/notificationManager";
 import { markAppReady } from "./services/appReady";
 import {
   initGlobalShortcut,
@@ -401,7 +401,7 @@ export default function App() {
 
         // Start background sync for active accounts
         if (activeIds.length > 0) {
-          startBackgroundSync(activeIds);
+          startBackgroundSync(activeIds, false, getStartupNotificationAccountId());
         }
 
         // Start snooze, scheduled send, follow-up, bundle, and queue checkers
