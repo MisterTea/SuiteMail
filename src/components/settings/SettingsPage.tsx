@@ -120,6 +120,7 @@ import { TextField } from "@/components/ui/TextField";
 import appIcon from "@/assets/icon.png";
 import { getActiveProviderName, clearProviderClients, isAiAvailable } from "@/services/ai/providerManager";
 import { testConnection } from "@/services/ai/aiService";
+import { createOllamaProvider } from "@/services/ai/providers/ollamaProvider";
 import { getAvailableUpdate, checkForUpdateNow, installUpdate } from "@/services/updateManager";
 import { getBundleRules, setBundleRule } from "@/services/db/bundleRules";
 
@@ -1247,7 +1248,9 @@ export function SettingsPage() {
                               setAiTesting(true);
                               setAiTestResult(null);
                               try {
-                                const ok = await testConnection();
+                                const serverUrl = await resolveOllamaServerUrl(ollamaServerUrl);
+                                const provider = createOllamaProvider(serverUrl, ollamaModel.trim());
+                                const ok = await provider.testConnection();
                                 setAiTestResult(ok ? "success" : "fail");
                               } catch {
                                 setAiTestResult("fail");

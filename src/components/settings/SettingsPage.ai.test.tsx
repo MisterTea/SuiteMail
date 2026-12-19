@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   setBundleRule: vi.fn(async () => {}),
   getEmbeddingStats: vi.fn(async () => ({ totalMessages: 10, embeddedCount: 4 })),
   refreshWritingStyle: vi.fn(async () => null),
+  testOllamaConnection: vi.fn(async () => true),
+  createOllamaProvider: vi.fn(),
   addAppListener: vi.fn(async (_event: string, _listener: (state: { isActive: boolean }) => void) => ({ remove: vi.fn(async () => {}) })),
 }));
 
@@ -61,6 +63,10 @@ vi.mock("@/services/ai/androidHostAi", () => ({
   resolveOllamaServerUrl: vi.fn(async (url: string | null) => url ?? "http://localhost:11434"),
 }));
 
+vi.mock("@/services/ai/providers/ollamaProvider", () => ({
+  createOllamaProvider: mocks.createOllamaProvider,
+}));
+
 vi.mock("@/services/db/bundleRules", () => ({
   getBundleRules: mocks.getBundleRules,
   setBundleRule: mocks.setBundleRule,
@@ -96,6 +102,7 @@ describe("SettingsPage AI sections", () => {
     mocks.settings = {};
     mocks.platform = "web";
     vi.clearAllMocks();
+    mocks.createOllamaProvider.mockReturnValue({ testConnection: mocks.testOllamaConnection });
     useAccountStore.setState({
       accounts: [
         { id: "acc-1", email: "work@example.com", displayName: "Work", avatarUrl: null, isActive: true, provider: "gmail_api" },
@@ -129,6 +136,24 @@ describe("SettingsPage AI sections", () => {
     expect(screen.queryByText("Auto-Draft Replies")).not.toBeInTheDocument();
     expect(screen.queryByText("Bundling & Delivery Schedules")).not.toBeInTheDocument();
     expect(screen.queryByText("Vector Database & Semantic Search")).not.toBeInTheDocument();
+  });
+
+  it("tests the local server and model shown in the form before saving", async () => {
+    mocks.tab = "ai";
+    mocks.settings.ollama_server_url = "http://localhost:11434";
+    mocks.settings.ollama_model = "llama3.2";
+    render(<SettingsPage />);
+
+    const model = await screen.findByDisplayValue("llama3.2");
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:11434" } });
+    fireEvent.change(model, { target: { value: " qwen4:35b-a3b " } });
+    fireEvent.click(screen.getByRole("button", { name: "Test Connection" }));
+
+    expect(await screen.findByText("Connected!")).toBeInTheDocument();
+    expect(mocks.createOllamaProvider).toHaveBeenCalledWith("http://127.0.0.1:11434", "qwen4:35b-a3b");
+    expect(mocks.testOllamaConnection).toHaveBeenCalledOnce();
+    expect(mocks.settings.ollama_server_url).toBe("http://localhost:11434");
+    expect(mocks.settings.ollama_model).toBe("llama3.2");
   });
 
   it.each(["iOS", "macOS"])("tests Apple's on-device model with a sample email on %s", async (platform) => {
