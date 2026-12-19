@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.32 (2026-12-18)
+
+* Sync mailboxes in parallel per account (with bounded heavy backfill concurrency) and immediately prioritize the receiving mailbox when opening single-thread or grouped notifications.
+* Resolve Gmail label display names to canonical label IDs across live/queued actions, AI-suggested filters, and Gmail API retries, preventing `Invalid label` errors.
+* Add AI filter rule suggestions directly from the currently selected email.
+* Refine mobile message header alignment and remove global 48px min-height/min-width overrides on phone controls.
+
 ## 0.1.31 (2026-12-16)
 
 * Fix remote images staying blocked after choosing Load images or Always load from sender, including after restarting the app.
