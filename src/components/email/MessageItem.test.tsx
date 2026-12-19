@@ -158,6 +158,30 @@ describe("MessageItem", () => {
     expect(screen.getByText("Bob")).toBeInTheDocument();
   });
 
+  it("places meta row and recipients below the avatar/sender row so they use full width", () => {
+    const { container } = render(
+      <MessageItem
+        message={makeMessage({
+          to_addresses: "alice@example.com",
+          cc_addresses: "carol@example.com",
+        })}
+        isLast={true}
+        blockImages={false}
+      />,
+    );
+    const senderRow = container.querySelector("[data-message-sender-row]")!;
+    const metaRow = container.querySelector("[data-message-meta-row]")!;
+    const recipients = container.querySelector("[data-message-recipients]")!;
+
+    expect(senderRow).toBeInTheDocument();
+    expect(metaRow).toBeInTheDocument();
+    expect(recipients).toBeInTheDocument();
+    expect(senderRow.contains(metaRow)).toBe(false);
+    expect(senderRow.contains(recipients)).toBe(false);
+    expect(metaRow.parentElement).toBe(recipients.parentElement);
+    expect(metaRow.parentElement).toBe(senderRow.parentElement?.parentElement);
+  });
+
   it("applies red background when isSpam is true", () => {
     const { container } = render(
       <MessageItem message={makeMessage()} isLast={true} blockImages={false} isSpam={true} />,

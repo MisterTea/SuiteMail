@@ -5,6 +5,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { useToastStore } from "@/stores/toastStore";
 import { getAccount } from "@/services/db/accounts";
+import { resolveLabelIdForAccount } from "@/services/db/labels";
 import { categoryNameFromLabelId } from "@/services/microsoft/graphModel";
 import { GMAIL_PERMANENT_DELETE_UNAVAILABLE } from "@/services/email/types";
 import { getEmailProvider } from "@/services/email/providerFactory";
@@ -655,6 +656,24 @@ async function clearNotificationsForAction(
   }
 }
 
+async function resolveActionLabelIds(
+  accountId: string,
+  action: EmailAction,
+): Promise<EmailAction> {
+  if (action.type === "addLabel" || action.type === "removeLabel") {
+    const resolved = await resolveLabelIdForAccount(accountId, action.labelId);
+    return resolved !== action.labelId ? { ...action, labelId: resolved } : action;
+  }
+  if (action.type === "moveToFolder") {
+    const account = await Promise.resolve(getAccount(accountId)).catch(() => null);
+    if (account?.provider === "gmail_api") {
+      const resolved = await resolveLabelIdForAccount(accountId, action.folderPath);
+      return resolved !== action.folderPath ? { ...action, folderPath: resolved } : action;
+    }
+  }
+  return action;
+}
+
 export async function executeEmailAction(
   accountId: string,
   action: EmailAction,
@@ -753,6 +772,14 @@ export async function executeEmailAction(
     }
   }
 
+  if (
+    effectiveAction.type === "addLabel" ||
+    effectiveAction.type === "removeLabel" ||
+    effectiveAction.type === "moveToFolder"
+  ) {
+    effectiveAction = await resolveActionLabelIds(accountId, effectiveAction);
+  }
+
   const inboxRemovalThreadId = isPartialPermanentDelete ? null : getInboxRemovalThreadId(effectiveAction);
   if (inboxRemovalThreadId) {
     beginPendingInboxRemoval(accountId, inboxRemovalThreadId);
@@ -835,7 +862,10 @@ export async function executeQueuedAction(
   if (operationType === "permanentDelete" && (await getAccount(accountId))?.provider === "gmail_api") {
     throw new Error(GMAIL_PERMANENT_DELETE_UNAVAILABLE);
   }
-  const action = { ...params, type: operationType } as EmailAction;
+  const action = await resolveActionLabelIds(
+    accountId,
+    { ...params, type: operationType } as EmailAction,
+  );
   const inboxRemovalThreadId = getInboxRemovalThreadId(action);
   if (inboxRemovalThreadId) {
     beginPendingInboxRemoval(accountId, inboxRemovalThreadId);

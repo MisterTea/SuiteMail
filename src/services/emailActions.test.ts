@@ -534,6 +534,26 @@ describe("emailActions", () => {
       await executeEmailAction("acct-1", { type: "addLabel", threadId: "t1", labelId: "INBOX" });
       expect(isPendingInboxRemoval("acct-1", "t1")).toBe(false);
     });
+
+    it("resolves a label display name to its canonical label ID before calling provider.addLabel", async () => {
+      vi.mocked(getDb).mockResolvedValue({
+        execute: vi.fn(() => Promise.resolve()),
+        select: vi.fn((sql: string) =>
+          sql.includes("FROM labels")
+            ? Promise.resolve([{ id: "Label_42", account_id: "acct-1", name: "news", type: "user" }])
+            : Promise.resolve([]),
+        ),
+      } as never);
+
+      const result = await executeEmailAction("acct-1", {
+        type: "addLabel",
+        threadId: "t1",
+        labelId: "news",
+      });
+
+      expect(result.success).toBe(true);
+      expect(mockProvider.addLabel).toHaveBeenCalledWith("t1", "Label_42");
+    });
   });
 
   describe("notification clearing", () => {

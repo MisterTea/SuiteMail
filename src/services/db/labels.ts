@@ -118,9 +118,74 @@ export async function updateLabelSortOrder(
   );
 }
 
+const SYSTEM_OR_SYNTHETIC_LABEL_IDS = new Set([
+  "INBOX",
+  "SENT",
+  "TRASH",
+  "SPAM",
+  "DRAFT",
+  "STARRED",
+  "UNREAD",
+  "IMPORTANT",
+  "CHAT",
+  "SNOOZED",
+  "FOCUSED",
+  "archive",
+]);
+
+function isSystemOrSyntheticLabelId(value: string): boolean {
+  return (
+    !value ||
+    SYSTEM_OR_SYNTHETIC_LABEL_IDS.has(value) ||
+    value.startsWith("CATEGORY_") ||
+    value.startsWith("category:") ||
+    value.startsWith("imap_label:") ||
+    value.startsWith("folder-")
+  );
+}
+
+/**
+ * Resolve a label ID or display name to the account's canonical label ID.
+ * If `labelIdOrName` is already a system/synthetic ID or matches an existing label's ID,
+ * it is returned unchanged. If it matches an existing label's name (case-insensitive),
+ * that label's canonical ID is returned (e.g. "news" -> "Label_42").
+ */
+export async function resolveLabelIdForAccount(
+  accountId: string,
+  labelIdOrName: string,
+): Promise<string> {
+  if (isSystemOrSyntheticLabelId(labelIdOrName)) {
+    return labelIdOrName;
+  }
+
+  let existing: DbLabel[];
+  try {
+    existing = await getLabelsForAccount(accountId);
+  } catch {
+    return labelIdOrName;
+  }
+
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return labelIdOrName;
+  }
+
+  const byId = existing.find((l) => l.id === labelIdOrName);
+  if (byId) {
+    return byId.id;
+  }
+
+  const trimmedLower = labelIdOrName.trim().toLowerCase();
+  const byName = existing.find((l) => l.name.toLowerCase() === trimmedLower);
+  if (byName) {
+    return byName.id;
+  }
+
+  return labelIdOrName;
+}
+
 /**
  * Ensure a label or folder exists for the account.
- * Returns the existing ID if found (case-insensitive name match),
+ * Returns the existing ID if found (by ID or case-insensitive name match),
  * or creates a new label/folder and returns its ID.
  */
 export async function ensureLabelOrFolder(
@@ -133,6 +198,10 @@ export async function ensureLabelOrFolder(
   }
 
   const existing = await getLabelsForAccount(accountId);
+  const foundById = existing.find((l) => l.id === trimmed);
+  if (foundById) {
+    return foundById.id;
+  }
   const found = existing.find(
     (l) => l.name.toLowerCase() === trimmed.toLowerCase(),
   );

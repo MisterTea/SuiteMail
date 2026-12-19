@@ -511,4 +511,45 @@ describe("AiFilterSuggestModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("resolves an existing label name in actions.applyLabel to its canonical label ID when saving", async () => {
+    vi.mocked(suggestFilterWithPiAgent).mockResolvedValueOnce({
+      filter: {
+        name: "Work Updates",
+        criteria: { from: "boss@company.com" },
+        actions: { applyLabel: "work" },
+        explanation: "Label work updates.",
+      },
+      toolCallsExecuted: [],
+    });
+    vi.mocked(getAffectedEmailsForFilter).mockResolvedValueOnce([]);
+    vi.mocked(insertFilter).mockResolvedValueOnce("new-filter-work");
+
+    render(
+      <AiFilterSuggestModal
+        isOpen={true}
+        onClose={onClose}
+        onFilterAdded={onFilterAdded}
+      />,
+    );
+
+    const textarea = screen.getByPlaceholderText(/Move all receipts into a new Receipts folder/i);
+    fireEvent.change(textarea, { target: { value: "Label emails from boss as work" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Filter/i }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("Work Updates")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Add Filter \(Highest Priority\)/i }));
+
+    await waitFor(() => {
+      expect(insertFilter).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actions: { applyLabel: "lbl-work" },
+        }),
+      );
+    });
+    expect(ensureLabelOrFolder).not.toHaveBeenCalled();
+  });
+
 });

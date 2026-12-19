@@ -1,6 +1,6 @@
 import { GMAIL_PERMANENT_DELETE_UNAVAILABLE } from "./types";
 import type { EmailProvider, EmailFolder, SyncResult } from "./types";
-import type { GmailClient } from "../gmail/client";
+import { GmailApiError, type GmailClient } from "../gmail/client";
 import { parseGmailMessage, type ParsedMessage } from "../gmail/messageParser";
 
 /** Map Gmail system label IDs to IMAP special-use flags */
@@ -199,20 +199,58 @@ export class GmailApiProvider implements EmailProvider {
     );
   }
 
+  private async resolveRemoteLabelId(labelIdOrName: string): Promise<string | null> {
+    try {
+      const resp = await this.client.listLabels();
+      const target = labelIdOrName.trim().toLowerCase();
+      const match = resp.labels.find((l) => l.name.toLowerCase() === target);
+      return match && match.id !== labelIdOrName ? match.id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async modifySingleLabel(
+    threadId: string,
+    labelId: string,
+    mode: "add" | "remove",
+  ): Promise<void> {
+    try {
+      await this.client.modifyThread(
+        threadId,
+        mode === "add" ? [labelId] : undefined,
+        mode === "remove" ? [labelId] : undefined,
+      );
+    } catch (err) {
+      if (err instanceof GmailApiError && err.status === 400 && /Invalid label:/i.test(err.message)) {
+        const resolvedId = await this.resolveRemoteLabelId(labelId);
+        if (resolvedId) {
+          await this.client.modifyThread(
+            threadId,
+            mode === "add" ? [resolvedId] : undefined,
+            mode === "remove" ? [resolvedId] : undefined,
+          );
+          return;
+        }
+      }
+      throw err;
+    }
+  }
+
   async moveToFolder(
     threadId: string,
     _messageIds: string[],
     folderPath: string,
   ): Promise<void> {
-    await this.client.modifyThread(threadId, [folderPath], undefined);
+    await this.modifySingleLabel(threadId, folderPath, "add");
   }
 
   async addLabel(threadId: string, labelId: string): Promise<void> {
-    await this.client.modifyThread(threadId, [labelId], undefined);
+    await this.modifySingleLabel(threadId, labelId, "add");
   }
 
   async removeLabel(threadId: string, labelId: string): Promise<void> {
-    await this.client.modifyThread(threadId, undefined, [labelId]);
+    await this.modifySingleLabel(threadId, labelId, "remove");
   }
 
   async sendMessage(

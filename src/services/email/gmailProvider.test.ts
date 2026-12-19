@@ -1,5 +1,5 @@
 import { GmailApiProvider } from "./gmailProvider";
-import type { GmailClient } from "../gmail/client";
+import { GmailApiError, type GmailClient } from "../gmail/client";
 import { createMockGmailClient } from "@/test/mocks";
 
 describe("GmailApiProvider", () => {
@@ -467,6 +467,56 @@ describe("GmailApiProvider", () => {
         ["Label_1"],
         undefined,
       );
+    });
+
+    it("retries addLabel with remote label ID when Gmail returns Invalid label for a display name", async () => {
+      vi.mocked(mockClient.modifyThread)
+        .mockRejectedValueOnce(
+          new GmailApiError(
+            400,
+            JSON.stringify({ error: { code: 400, message: "Invalid label: news" } }),
+          ),
+        )
+        .mockResolvedValueOnce({
+          id: "thread-1",
+          historyId: "124",
+          messages: [],
+        });
+      vi.mocked(mockClient.listLabels).mockResolvedValueOnce({
+        labels: [
+          { id: "INBOX", name: "INBOX", type: "system" },
+          { id: "Label_42", name: "News", type: "user" },
+        ],
+      });
+
+      await provider.addLabel("thread-1", "news");
+
+      expect(mockClient.listLabels).toHaveBeenCalledTimes(1);
+      expect(mockClient.modifyThread).toHaveBeenNthCalledWith(
+        1,
+        "thread-1",
+        ["news"],
+        undefined,
+      );
+      expect(mockClient.modifyThread).toHaveBeenNthCalledWith(
+        2,
+        "thread-1",
+        ["Label_42"],
+        undefined,
+      );
+    });
+
+    it("rethrows Invalid label error when no matching remote label exists", async () => {
+      const apiError = new GmailApiError(
+        400,
+        JSON.stringify({ error: { code: 400, message: "Invalid label: ghost" } }),
+      );
+      vi.mocked(mockClient.modifyThread).mockRejectedValueOnce(apiError);
+      vi.mocked(mockClient.listLabels).mockResolvedValueOnce({
+        labels: [{ id: "Label_1", name: "Work", type: "user" }],
+      });
+
+      await expect(provider.addLabel("thread-1", "ghost")).rejects.toThrow(apiError);
     });
 
     it("removeLabel calls modifyThread with remove", async () => {

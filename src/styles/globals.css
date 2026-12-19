@@ -710,12 +710,7 @@ body {
 
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone {
-    --phone-control-height: 48px;
-    --phone-compact-menu-height: 40px;
     -webkit-tap-highlight-color: transparent;
-  }
-  .native-phone [data-compact-menu] {
-    --phone-control-height: var(--phone-compact-menu-height);
   }
   .native-phone [data-compact-menu] :is(button, [role="button"]) {
     padding-block: 0.25rem;
@@ -725,14 +720,7 @@ body {
   }
   .native-phone button,
   .native-phone [role="button"],
-  .native-phone [role="checkbox"],
-  .native-phone input:not([type="checkbox"]):not([type="radio"]),
-  .native-phone select {
-    min-height: var(--phone-control-height);
-  }
-  .native-phone button,
-  .native-phone [role="button"],
-  .native-phone [role="checkbox"] { min-width: 48px; touch-action: manipulation; }
+  .native-phone [role="checkbox"] { touch-action: manipulation; }
   .native-phone button[data-calendar-all-day] {
     min-height: 22px;
     min-width: 0;
@@ -827,7 +815,7 @@ body {
 }
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {
   .native-phone [role="dialog"] .modal-panel { width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; }
-  .native-phone [data-action-feedback] { --phone-control-height: 44px; width: max-content; max-width: calc(100vw - 24px); border-radius: 9999px; padding: 1px 14px; }
+  .native-phone [data-action-feedback] { width: max-content; max-width: calc(100vw - 24px); border-radius: 9999px; padding: 1px 14px; }
   .native-phone [data-action-feedback] .truncate { white-space: normal; overflow: visible; }
 }
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 599px) {

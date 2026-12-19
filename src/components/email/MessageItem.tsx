@@ -167,76 +167,76 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
         aria-expanded={expanded}
         className="w-full text-left px-3 sm:px-5 py-2 sm:py-3.5 min-h-[44px] sm:min-h-[52px] hover:bg-bg-hover/50 active:bg-bg-hover/70 transition-colors cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-accent/20 to-accent/10 text-accent font-bold text-sm flex items-center justify-center shrink-0 ring-1 ring-accent/25 shadow-xs mt-0.5 sm:mt-0">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-accent/20 to-accent/10 text-accent font-bold text-sm flex items-center justify-center shrink-0 ring-1 ring-accent/25 shadow-xs">
               {fromDisplay[0]?.toUpperCase()}
             </div>
-            <div className="min-w-0 flex-1">
-              <div data-message-sender-row className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 flex-1">
-                    <span
-                      {...getLongPressProps(message.from_address)}
-                      className="text-sm font-semibold text-text-primary tracking-tight break-words"
-                    >
-                      {fromDisplay}
-                    </span>
-                    {expanded && message.from_address && message.from_name && (
-                      <span
-                        data-message-address-inline
-                        {...getLongPressProps(message.from_address)}
-                        className="hidden sm:inline text-xs text-text-tertiary font-normal break-all"
-                      >
-                        &lt;{message.from_address}&gt;
-                      </span>
-                    )}
-                  </div>
-                  <ChevronDown
-                    size={16}
-                    className={`text-text-tertiary transition-transform duration-200 shrink-0 mt-0.5 ${expanded ? "rotate-180" : ""}`}
-                  />
-                </div>
-                {expanded && message.from_address && message.from_name && (
+            <div data-message-sender-row className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 flex-1">
                   <span
                     {...getLongPressProps(message.from_address)}
-                    className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all"
+                    className="text-sm font-semibold text-text-primary tracking-tight break-words"
                   >
-                    &lt;{message.from_address}&gt;
+                    {fromDisplay}
                   </span>
-                )}
-                <div data-message-meta-row className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <AuthBadge authResults={message.auth_results} />
-                  <TrackingPixelBadge trackers={detectedTrackers} />
-                  <span data-message-date className="text-[11px] sm:text-xs font-medium text-text-tertiary whitespace-nowrap px-2 sm:px-2.5 py-0.5 rounded-md bg-bg-tertiary/40 border border-border-secondary/40">
-                    {formatFullDate(message.date)}
-                  </span>
+                  {expanded && message.from_address && message.from_name && (
+                    <span
+                      data-message-address-inline
+                      {...getLongPressProps(message.from_address)}
+                      className="hidden sm:inline text-xs text-text-tertiary font-normal break-all"
+                    >
+                      &lt;{message.from_address}&gt;
+                    </span>
+                  )}
                 </div>
+                <ChevronDown
+                  size={16}
+                  className={`text-text-tertiary transition-transform duration-200 shrink-0 mt-0.5 ${expanded ? "rotate-180" : ""}`}
+                />
               </div>
-              {!expanded ? (
-                <span className="text-xs text-text-tertiary truncate block mt-0.5">
-                  {message.snippet}
+              {expanded && message.from_address && message.from_name && (
+                <span
+                  {...getLongPressProps(message.from_address)}
+                  className="sm:hidden mt-0.5 block text-xs text-text-tertiary font-normal break-all"
+                >
+                  &lt;{message.from_address}&gt;
                 </span>
-              ) : (
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-text-tertiary flex-wrap">
-                  {recipientRows.map(({ label, addresses }) => (
-                    <div key={label} className="flex items-center gap-1.5 flex-wrap max-w-full">
-                      <span className="text-text-tertiary/75 font-medium shrink-0">{label}</span>
-                      {addresses.map((addr, idx) => (
-                        <span
-                          key={`${label}-${idx}-${addr}`}
-                          {...getLongPressProps(addr)}
-                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-bg-tertiary/60 border border-border-secondary text-text-secondary text-[11px] font-mono max-w-full truncate"
-                        >
-                          {addr}
-                        </span>
-                      ))}
-                    </div>
-                  ))}
-                </div>
               )}
             </div>
           </div>
+
+          <div data-message-meta-row className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <AuthBadge authResults={message.auth_results} />
+            <TrackingPixelBadge trackers={detectedTrackers} />
+            <span data-message-date className="text-[11px] sm:text-xs font-medium text-text-tertiary whitespace-nowrap px-2 sm:px-2.5 py-0.5 rounded-md bg-bg-tertiary/40 border border-border-secondary/40">
+              {formatFullDate(message.date)}
+            </span>
+          </div>
+
+          {!expanded ? (
+            <span className="text-xs text-text-tertiary truncate block mt-1">
+              {message.snippet}
+            </span>
+          ) : recipientRows.length > 0 ? (
+            <div data-message-recipients className="mt-1.5 flex items-center gap-1.5 text-xs text-text-tertiary flex-wrap">
+              {recipientRows.map(({ label, addresses }) => (
+                <div key={label} className="flex items-center gap-1.5 flex-wrap max-w-full">
+                  <span className="text-text-tertiary/75 font-medium shrink-0">{label}</span>
+                  {addresses.map((addr, idx) => (
+                    <span
+                      key={`${label}-${idx}-${addr}`}
+                      {...getLongPressProps(addr)}
+                      className="inline-flex items-center px-2 py-0.5 rounded-md bg-bg-tertiary/60 border border-border-secondary text-text-secondary text-[11px] font-mono max-w-full truncate"
+                    >
+                      {addr}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       </button>
 

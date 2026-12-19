@@ -9,7 +9,12 @@ vi.mock("@/services/db/connection", async (importOriginal) => {
 });
 
 import { getDb } from "@/services/db/connection";
-import { updateLabelSortOrder, ensureLabelOrFolder, upsertLabel } from "./labels";
+import {
+  updateLabelSortOrder,
+  ensureLabelOrFolder,
+  resolveLabelIdForAccount,
+  upsertLabel,
+} from "./labels";
 import { createMockDb } from "@/test/mocks";
 
 const mockDb = createMockDb();
@@ -70,10 +75,49 @@ describe("labels service", () => {
       );
     });
 
+    it("returns existing label ID if passed an existing ID directly", async () => {
+      mockDb.select.mockResolvedValueOnce([
+        { id: "Label_42", name: "news", type: "user" },
+      ]);
+
+      const id = await ensureLabelOrFolder("acc-1", "Label_42");
+      expect(id).toBe("Label_42");
+      expect(mockDb.execute).not.toHaveBeenCalled();
+    });
+
     it("throws if folder name is empty", async () => {
       await expect(ensureLabelOrFolder("acc-1", "   ")).rejects.toThrow(
         "Folder name cannot be empty",
       );
+    });
+  });
+
+  describe("resolveLabelIdForAccount", () => {
+    it("resolves a display name to its canonical label ID case-insensitively", async () => {
+      mockDb.select.mockResolvedValueOnce([
+        { id: "Label_42", name: "News", type: "user" },
+      ]);
+
+      await expect(resolveLabelIdForAccount("acc-1", "news")).resolves.toBe("Label_42");
+    });
+
+    it("returns system label IDs without querying the database", async () => {
+      await expect(resolveLabelIdForAccount("acc-1", "INBOX")).resolves.toBe("INBOX");
+      expect(mockDb.select).not.toHaveBeenCalled();
+    });
+
+    it("preserves an existing label ID as-is", async () => {
+      mockDb.select.mockResolvedValueOnce([
+        { id: "Label_42", name: "News", type: "user" },
+      ]);
+
+      await expect(resolveLabelIdForAccount("acc-1", "Label_42")).resolves.toBe("Label_42");
+    });
+
+    it("falls back to the input when no matching label exists", async () => {
+      mockDb.select.mockResolvedValueOnce([]);
+
+      await expect(resolveLabelIdForAccount("acc-1", "news")).resolves.toBe("news");
     });
   });
 

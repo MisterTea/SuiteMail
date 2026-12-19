@@ -326,6 +326,20 @@ export function AiFilterSuggestModal({
           suggestedFilter.newFolder,
         );
         finalActions.applyLabel = createdFolderId;
+      } else if (finalActions.applyLabel) {
+        const target = finalActions.applyLabel.trim();
+        const existingLabels = await getLabelsForAccount(accountId);
+        const byId = existingLabels.find((l) => l.id === target);
+        if (byId) {
+          finalActions.applyLabel = byId.id;
+        } else {
+          const byName = existingLabels.find(
+            (l) => l.name.toLowerCase() === target.toLowerCase(),
+          );
+          finalActions.applyLabel = byName
+            ? byName.id
+            : await ensureLabelOrFolder(accountId, target);
+        }
       }
 
       // Insert filter with highest priority (lowest sort_order so it's evaluated first)
