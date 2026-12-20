@@ -83,7 +83,12 @@ vi.mock("../db/metadataHistory", () => ({
   markMetadataChangeReverted: vi.fn(async () => {}),
 }));
 
-import { syncSettingsForAccount, supportsSettingsSidecarSync } from "./settingsSidecarSync";
+import {
+  syncSettingsForAccount,
+  supportsSettingsSidecarSync,
+  uploadGeneralSettingsForAccount,
+  clearGeneralSettingsSyncCache,
+} from "./settingsSidecarSync";
 import { syncGmailSidecarMetadata, syncPendingDeepEmailInspectionMetadata } from "./metadataSidecarSync";
 
 function b64(text: string): string {
@@ -93,6 +98,7 @@ function b64(text: string): string {
 describe("Gmail API .settings sidecar sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearGeneralSettingsSyncCache();
     mocks.getAccount.mockResolvedValue({
       id: "gmail-1",
       email: "user@gmail.com",
@@ -242,5 +248,65 @@ describe("Gmail API .settings sidecar sync", () => {
     await syncPendingDeepEmailInspectionMetadata("gmail-1");
     expect(mocks.gmailClient.insertMessage).toHaveBeenCalledWith(expect.any(String), ["lbl-meta"]);
     expect(mocks.markLedgerEntriesSynced).toHaveBeenCalledWith(["ev-2"]);
+  });
+
+  it("skips uploading identical general settings snapshots after sync or prior upload", async () => {
+    mocks.gmailClient.listLabels.mockResolvedValue({
+      labels: [
+        { id: "lbl-root", name: ".settings" },
+        { id: "lbl-general", name: ".settings/general" },
+      ],
+    });
+    mocks.gmailClient.listMessages.mockImplementation(async ({ labelIds }: { labelIds?: string[] }) => {
+      if (labelIds?.[0] === "lbl-general") return { messages: [{ id: "m-gen-1", threadId: "t-g" }] };
+      return { messages: [] };
+    });
+    const generalPayload = JSON.stringify({
+      version: 1,
+      updatedAt: 1700000000000,
+      settings: { undo_send_delay_seconds: "5", block_remote_images: "true" },
+    });
+    mocks.gmailClient.getMessages.mockResolvedValue(new Map([
+      ["m-gen-1", {
+        id: "m-gen-1",
+        threadId: "t-g",
+        labelIds: ["lbl-general"],
+        snippet: "",
+        historyId: "1",
+        internalDate: "1700000000000",
+        payload: {
+          mimeType: "text/plain",
+          headers: [{ name: "Subject", value: "SuperMail-Settings: general" }],
+          body: { data: b64(generalPayload) },
+        },
+      }],
+    ]));
+    mocks.gmailClient.insertMessage.mockResolvedValue({ id: "m-gen-2" });
+    mocks.gmailClient.trashMessage.mockResolvedValue({});
+
+    // Pull remote general settings
+    await syncSettingsForAccount("gmail-1");
+
+    // Attempting to upload the exact same syncable settings (plus device-local keys) is skipped
+    await uploadGeneralSettingsForAccount("gmail-1", {
+      undo_send_delay_seconds: "5",
+      block_remote_images: "true",
+      theme: "dark", // device-local, ignored in canonical comparison
+    });
+    expect(mocks.gmailClient.insertMessage).not.toHaveBeenCalled();
+
+    // Changing a synced setting DOES upload once
+    await uploadGeneralSettingsForAccount("gmail-1", {
+      undo_send_delay_seconds: "10",
+      block_remote_images: "true",
+    });
+    expect(mocks.gmailClient.insertMessage).toHaveBeenCalledTimes(1);
+
+    // Repeating the same upload again is skipped
+    await uploadGeneralSettingsForAccount("gmail-1", {
+      undo_send_delay_seconds: "10",
+      block_remote_images: "true",
+    });
+    expect(mocks.gmailClient.insertMessage).toHaveBeenCalledTimes(1);
   });
 });

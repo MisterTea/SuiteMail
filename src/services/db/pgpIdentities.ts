@@ -17,7 +17,10 @@ export async function getAppPgpIdentity(id = "default"): Promise<PgpIdentity | n
   );
 }
 
-export async function upsertAppPgpIdentity(identity: PgpIdentity): Promise<void> {
+export async function upsertAppPgpIdentity(
+  identity: PgpIdentity,
+  options?: { skipNotify?: boolean },
+): Promise<void> {
   const db = await getDb();
   await db.execute(
     `INSERT INTO pgp_identities (id, email, armored_public_key, armored_private_key, fingerprint, created_at)
@@ -38,12 +41,13 @@ export async function upsertAppPgpIdentity(identity: PgpIdentity): Promise<void>
   );
 
   try {
-    await setSetting("pgp_public_key", identity.armored_public_key);
-    await setSetting("pgp_private_key", identity.armored_private_key);
-    await setSetting("pgp_armored_public_key", identity.armored_public_key);
-    await setSetting("pgp_armored_private_key", identity.armored_private_key);
-    await setSetting("pgp_fingerprint", identity.fingerprint);
-    await setSetting("pgp_email", identity.email);
+    const settingOpts = options?.skipNotify ? { skipNotify: true } : undefined;
+    await setSetting("pgp_public_key", identity.armored_public_key, settingOpts);
+    await setSetting("pgp_private_key", identity.armored_private_key, settingOpts);
+    await setSetting("pgp_armored_public_key", identity.armored_public_key, settingOpts);
+    await setSetting("pgp_armored_private_key", identity.armored_private_key, settingOpts);
+    await setSetting("pgp_fingerprint", identity.fingerprint, settingOpts);
+    await setSetting("pgp_email", identity.email, settingOpts);
   } catch (err) {
     console.warn("[pgpIdentities] Note on saving PGP keys to global settings:", err);
   }

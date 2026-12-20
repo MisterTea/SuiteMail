@@ -1136,6 +1136,16 @@ export const MIGRATIONS = [
         ON message_folder_copies(account_id, thread_id, imap_folder);
     `,
   },
+  {
+    version: 45,
+    description: "Track the last synchronized general settings baseline per account",
+    sql: `
+      CREATE TABLE IF NOT EXISTS general_settings_sync_state (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        settings_json TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 async function repairGmailSnippets(db: SqlDatabase): Promise<void> {

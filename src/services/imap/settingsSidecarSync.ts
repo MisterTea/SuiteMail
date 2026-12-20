@@ -89,6 +89,8 @@ export interface GeneralSettingsPayload {
   version: number;
   updatedAt: number;
   settings: Record<string, string>;
+  // Per-key monotonic revisions so concurrent snapshots from multiple devices merge cleanly.
+  revisions?: Record<string, number>;
 }
 
 export interface FilterRulePayload {
@@ -801,36 +803,70 @@ export async function uploadGeneralSettings(
   await uploadSettingsReplacement(config, fromEmail, "general", payload);
 }
 
-/**
- * Pull and apply general settings from .settings/general.
- */
-export async function syncGeneralSettings(
-  accountId: string,
-  config: ImapConfig,
-  restore = false,
-): Promise<Record<string, string> | null> {
-  return syncGeneralSettingsWithTransport(accountId, createImapSettingsTransport(config), restore);
+const PGP_SETTING_KEYS = new Set([
+  "pgp_public_key",
+  "pgp_private_key",
+  "pgp_armored_public_key",
+  "pgp_armored_private_key",
+  "pgp_fingerprint",
+  "pgp_email",
+]);
+
+type GeneralSettingEntry = { id: string; value: string };
+
+function settingsRecordToRuleMap(settings: Record<string, string>): RuleMap<GeneralSettingEntry> {
+  const map: RuleMap<GeneralSettingEntry> = new Map();
+  for (const key of Object.keys(settings).sort()) {
+    map.set(key, { id: key, value: settings[key]! });
+  }
+  return map;
 }
 
-async function syncGeneralSettingsWithTransport(
-  accountId: string,
-  transport: SettingsTransport,
-  restore = false,
-): Promise<Record<string, string> | null> {
-  const folderPath = await transport.findFolder(isGeneralSettingsFolder);
-  if (!folderPath) return null;
-
-  let fetched: { latest: SettingsMessage; oldIds: string[] } | null;
-  try {
-    fetched = await transport.fetchLatestMessage(folderPath);
-  } catch (err) {
-    if (restore) throw err;
-    return null;
+function ruleMapToSettingsRecord(rules: RuleMap<GeneralSettingEntry>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const key of [...rules.keys()].sort()) {
+    result[key] = rules.get(key)!.value;
   }
-  if (!fetched) return null;
+  return result;
+}
 
-  const { latest: msg, oldIds } = fetched;
+async function readGeneralSettingsBaseline(accountId: string): Promise<Record<string, string> | null> {
+  try {
+    const db = await getDb();
+    const [saved] = await db.select<{ settings_json: string }[]>(
+      "SELECT settings_json FROM general_settings_sync_state WHERE account_id = $1",
+      [accountId],
+    );
+    if (!saved?.settings_json) return null;
+    const parsed = JSON.parse(saved.settings_json);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return syncableSettings(parsed as Record<string, string>);
+    }
+  } catch {
+    // Tolerate environments where the table or DB is unavailable
+  }
+  return null;
+}
 
+async function writeGeneralSettingsBaseline(accountId: string, settings: Record<string, string>): Promise<void> {
+  const syncable = syncableSettings(settings);
+  const canonical = canonicalGeneralSettingsJson(syncable);
+  try {
+    const db = await getDb();
+    await db.execute(
+      `INSERT INTO general_settings_sync_state (account_id, settings_json) VALUES ($1, $2)
+       ON CONFLICT(account_id) DO UPDATE SET settings_json = excluded.settings_json`,
+      [accountId, canonical],
+    );
+  } catch {
+    // Tolerate environments where the table or DB is unavailable
+  }
+  lastSyncedGeneralSettings.set(accountId, canonical);
+}
+
+async function decodeGeneralSettingsSnapshot(
+  msg: SettingsMessage,
+): Promise<RuleSnapshot<GeneralSettingEntry>> {
   let rawText = extractSidecarBodyText(msg.bodyText, msg.bodyHtml);
   if (!rawText && msg.readAttachment) {
     try {
@@ -851,51 +887,200 @@ async function syncGeneralSettingsWithTransport(
       // ignore
     }
   }
-  if (!rawText && !restore) return null;
-  try {
-    const payload = JSON.parse(rawText) as GeneralSettingsPayload;
-    if (payload?.settings && typeof payload.settings === "object" && !Array.isArray(payload.settings) &&
-        Object.values(payload.settings).every((value) => typeof value === "string")) {
-      const settings = syncableSettings(payload.settings);
-      for (const [key, value] of Object.entries(settings)) {
-        await setSetting(key, value, { skipNotify: true });
-      }
+  if (!rawText) {
+    throw new Error("Empty IMAP general settings message");
+  }
+  const payload = JSON.parse(rawText) as GeneralSettingsPayload;
+  if (
+    !payload?.settings ||
+    typeof payload.settings !== "object" ||
+    Array.isArray(payload.settings) ||
+    !Object.values(payload.settings).every((value) => typeof value === "string")
+  ) {
+    throw new Error("Invalid IMAP general settings message");
+  }
+  validateRevisions(payload.revisions);
+  const settings = syncableSettings(payload.settings);
+  const revisions = payload.revisions
+    ? Object.fromEntries(
+        Object.entries(payload.revisions).filter(([key]) => !isDeviceSetting(key)),
+      )
+    : undefined;
+  return {
+    rules: Object.keys(settings)
+      .sort()
+      .map((id) => ({ id, value: settings[id]! })),
+    revisions,
+  };
+}
 
-      // If PGP keys were in the synced settings, ensure local pgp_identities is updated
-      if (
-        (payload.settings.pgp_public_key || payload.settings.pgp_armored_public_key) &&
-        (payload.settings.pgp_private_key || payload.settings.pgp_armored_private_key)
-      ) {
-        try {
-          const { syncPgpKeysFromSettings } = await import("../crypto/pgpService");
-          await syncPgpKeysFromSettings();
-        } catch (e) {
-          console.warn("[settingsSidecarSync] Note on syncing PGP keys from settings:", e);
-        }
-      }
-
-      if (restore) return settings;
-
-      // Clean up any old duplicate messages
-      if (oldIds.length > 0) {
-        try {
-          await transport.deleteMessages(folderPath, oldIds);
-        } catch {
-          // best effort
-        }
-      }
-
-      await transport.recordGeneralSynced?.(accountId, folderPath, msg.id);
-
-      return settings;
+async function syncPgpFromMergedSettings(settings: Record<string, string>): Promise<void> {
+  if (
+    (settings.pgp_public_key || settings.pgp_armored_public_key) &&
+    (settings.pgp_private_key || settings.pgp_armored_private_key)
+  ) {
+    try {
+      const { syncPgpKeysFromSettings } = await import("../crypto/pgpService");
+      await syncPgpKeysFromSettings();
+    } catch (e) {
+      console.warn("[settingsSidecarSync] Note on syncing PGP keys from settings:", e);
     }
-    if (restore) throw new Error("Invalid IMAP general settings message");
-  } catch (err) {
-    if (restore) throw err;
-    console.warn(`[settingsSidecarSync] Failed to parse general settings payload:`, err);
+  }
+}
+
+let generalSettingsSyncQueue = Promise.resolve();
+
+interface GeneralSettingsExchangeOptions {
+  email?: string;
+  fallbackUsername?: string;
+  restore?: boolean;
+  uploadIfMissing?: boolean;
+  overrideLocal?: Record<string, string>;
+}
+
+/**
+ * Pull and apply (or bidirectionally merge) general settings from .settings/general.
+ */
+export async function syncGeneralSettings(
+  accountId: string,
+  config: ImapConfig,
+  restore = false,
+): Promise<Record<string, string> | null> {
+  return syncGeneralSettingsWithTransport(accountId, createImapSettingsTransport(config), {
+    restore,
+    fallbackUsername: config.username,
+  });
+}
+
+async function syncGeneralSettingsWithTransport(
+  accountId: string,
+  transport: SettingsTransport,
+  options?: GeneralSettingsExchangeOptions,
+): Promise<Record<string, string> | null> {
+  const run = generalSettingsSyncQueue.then(() =>
+    exchangeGeneralSettings(accountId, transport, options),
+  );
+  generalSettingsSyncQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+async function exchangeGeneralSettings(
+  accountId: string,
+  transport: SettingsTransport,
+  options?: GeneralSettingsExchangeOptions,
+): Promise<Record<string, string> | null> {
+  const restore = Boolean(options?.restore);
+  const uploadIfMissing = Boolean(options?.uploadIfMissing);
+  const folderPath = await transport.findFolder(isGeneralSettingsFolder);
+  const saved = restore ? null : await readGeneralSettingsBaseline(accountId);
+  if (!folderPath && !uploadIfMissing && saved === null) return null;
+
+  const snapshots: RuleSnapshot<GeneralSettingEntry>[] = [];
+  const replacedIds: string[] = [];
+  let hadMessages = false;
+  if (folderPath) {
+    let messages: SettingsMessage[];
+    try {
+      messages = await transport.fetchAllMessages(folderPath);
+    } catch (err) {
+      if (restore) throw err;
+      return null;
+    }
+    hadMessages = messages.length > 0;
+    for (const msg of messages) {
+      try {
+        snapshots.push(await decodeGeneralSettingsSnapshot(msg));
+        replacedIds.push(msg.id);
+      } catch (err) {
+        if (restore) throw err;
+        console.warn(`[settingsSidecarSync] Failed to parse general settings payload:`, err);
+      }
+    }
   }
 
-  return null;
+  if (hadMessages && snapshots.length === 0) {
+    if (restore) throw new Error("Invalid IMAP general settings message");
+    return null;
+  }
+
+  const { rules, revisions } = mergeRuleSnapshots(snapshots);
+  if (restore) {
+    if (snapshots.length === 0) return null;
+    const mergedSettings = ruleMapToSettingsRecord(rules);
+    for (const [key, value] of Object.entries(mergedSettings)) {
+      await setSetting(key, value, { skipNotify: true });
+    }
+    await syncPgpFromMergedSettings(mergedSettings);
+    await writeGeneralSettingsBaseline(accountId, mergedSettings);
+    return mergedSettings;
+  }
+
+  const previous = settingsRecordToRuleMap(saved ?? {});
+  const localObj = syncableSettings(options?.overrideLocal ?? (await getAllSettings()));
+  const local = settingsRecordToRuleMap(localObj);
+  const remoteHasPgp = rules.has("pgp_public_key") || rules.has("pgp_armored_public_key");
+  const revision = 1 + Math.max(0, ...revisions.values());
+  let changed = false;
+
+  for (const key of new Set([...previous.keys(), ...local.keys()])) {
+    const localEntry = local.get(key);
+    // On a device's first sync, remote PGP keys win over locally auto-generated startup keys.
+    if (!previous.has(key) && PGP_SETTING_KEYS.has(key) && remoteHasPgp) continue;
+    // On a device's first sync (no baseline yet) during a passive pull, remote values win for
+    // keys that already exist on the server so an upgraded/new device does not clobber remote.
+    if (saved === null && !uploadIfMissing && snapshots.length > 0 && rules.has(key)) continue;
+    // A server tombstone wins over a key this device has never synced.
+    if (!previous.has(key) && revisions.has(key) && !rules.has(key)) continue;
+    if ((snapshots.length > 0 && sameRule(previous.get(key), localEntry)) || sameRule(rules.get(key), localEntry)) {
+      continue;
+    }
+    if (localEntry) rules.set(key, localEntry);
+    else rules.delete(key);
+    revisions.set(key, revision);
+    changed = true;
+  }
+
+  const mergedSettings = ruleMapToSettingsRecord(rules);
+  if (!changed && snapshots.length === 0) return null;
+
+  if (changed) {
+    const fromEmail = options?.email ?? (await getAccount(accountId))?.email ?? options?.fallbackUsername ?? "";
+    const destination = folderPath ?? (await transport.ensureFolder("general"));
+    const payload: GeneralSettingsPayload = {
+      version: 1,
+      updatedAt: Date.now(),
+      settings: mergedSettings,
+      revisions: Object.fromEntries(revisions),
+    };
+    await transport.replaceMessages(
+      destination,
+      base64UrlEncode(buildSettingsEmail(fromEmail, "general", payload)),
+      replacedIds,
+    );
+  }
+
+  if (!options?.overrideLocal) {
+    const currentLocal = syncableSettings(await getAllSettings());
+    let appliedPgp = false;
+    for (const [key, value] of Object.entries(mergedSettings)) {
+      // Preserve any local edit made while the remote exchange was in flight.
+      if (currentLocal[key] !== localObj[key]) continue;
+      if (currentLocal[key] !== value || PGP_SETTING_KEYS.has(key)) {
+        await setSetting(key, value, { skipNotify: true });
+        if (PGP_SETTING_KEYS.has(key)) appliedPgp = true;
+      }
+    }
+    if (appliedPgp) {
+      await syncPgpFromMergedSettings(mergedSettings);
+    }
+  }
+
+  if (folderPath && replacedIds.length > 0) {
+    await transport.recordGeneralSynced?.(accountId, folderPath, replacedIds[replacedIds.length - 1]!);
+  }
+  await writeGeneralSettingsBaseline(accountId, mergedSettings);
+
+  return mergedSettings;
 }
 
 async function readFilterSnapshot(
@@ -1270,8 +1455,26 @@ async function getSettingsTransport(account: DbAccount): Promise<SettingsTranspo
   return null;
 }
 
+const lastSyncedGeneralSettings = new Map<string, string>();
+
+function canonicalGeneralSettingsJson(settings: Record<string, string>): string {
+  const syncable = syncableSettings(settings);
+  const sorted: Record<string, string> = {};
+  for (const key of Object.keys(syncable).sort()) {
+    sorted[key] = syncable[key]!;
+  }
+  return JSON.stringify(sorted);
+}
+
+/** Clear cached general-settings sync state (used in tests or when an account is removed). */
+export function clearGeneralSettingsSyncCache(accountId?: string): void {
+  if (accountId) lastSyncedGeneralSettings.delete(accountId);
+  else lastSyncedGeneralSettings.clear();
+}
+
 /**
- * Upload general settings replacement for a specific account.
+ * Upload general settings replacement for a specific account, merging with any
+ * concurrent remote changes before replacing the messages we read.
  */
 export async function uploadGeneralSettingsForAccount(
   accountId: string,
@@ -1283,13 +1486,15 @@ export async function uploadGeneralSettingsForAccount(
     return;
   }
   const toUpload = settings || (await getAllSettings());
-  const folder = await transport.ensureFolder("general");
-  const payload: GeneralSettingsPayload = {
-    version: 1,
-    updatedAt: Date.now(),
-    settings: toUpload,
-  };
-  await transport.replaceMessages(folder, base64UrlEncode(buildSettingsEmail(account.email, "general", payload)));
+  const canonical = canonicalGeneralSettingsJson(toUpload);
+  if (lastSyncedGeneralSettings.get(accountId) === canonical) {
+    return;
+  }
+  await syncGeneralSettingsWithTransport(accountId, transport, {
+    email: account.email,
+    uploadIfMissing: true,
+    overrideLocal: settings,
+  });
 }
 
 /**
@@ -1314,7 +1519,9 @@ export async function syncSettingsForAccount(
   } catch (err) {
     console.warn("[settingsSidecarSync] Failed to sync trusted image senders:", err);
   }
-  const generalResult = await syncGeneralSettingsWithTransport(accountId, transport);
+  const generalResult = await syncGeneralSettingsWithTransport(accountId, transport, {
+    email: account.email,
+  });
   return {
     general: generalResult !== null,
     filters: filtersResult !== null,
@@ -1325,12 +1532,19 @@ export async function syncSettingsForAccount(
 export async function restoreSettingsForAccount(account: DbAccount): Promise<void> {
   const transport = await getSettingsTransport(account);
   if (!transport) return;
+  if (generalDebounceTimer) {
+    clearTimeout(generalDebounceTimer);
+    generalDebounceTimer = null;
+  }
   clearTimeout(filterDebounceTimers.get(account.id));
   filterDebounceTimers.delete(account.id);
   await syncFilterSettingsWithTransport(account.id, transport, { email: account.email, restore: true });
   await syncMailRulesWithTransport(account.id, transport, account.email, true);
   await syncImageAllowlistWithTransport(account.id, transport, account.email, true);
-  await syncGeneralSettingsWithTransport(account.id, transport, true);
+  await syncGeneralSettingsWithTransport(account.id, transport, {
+    email: account.email,
+    restore: true,
+  });
 }
 
 let listenersInitialized = false;

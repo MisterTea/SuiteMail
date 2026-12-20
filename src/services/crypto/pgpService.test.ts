@@ -108,6 +108,11 @@ describe("pgpService", () => {
 
     // Local DB now has the restored identity
     expect(mockDbIdentities["default"]).toBeDefined();
+    const { upsertAppPgpIdentity } = await import("../db/pgpIdentities");
+    expect(upsertAppPgpIdentity).toHaveBeenCalledWith(
+      expect.objectContaining({ fingerprint }),
+      { skipNotify: true },
+    );
   }, 15000);
 
   it("records contact public key with TOFU warning on first addition", async () => {

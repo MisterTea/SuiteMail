@@ -12,6 +12,7 @@ import {
   syncImageAllowlist,
   initSettingsSidecarAutoSync,
   uploadGeneralSettingsForAccount,
+  clearGeneralSettingsSyncCache,
   syncSettingsForAccount,
   isGeneralSettingsFolder,
   isFiltersSettingsFolder,
@@ -328,9 +329,19 @@ describe("settingsSidecarSync", () => {
       mockCommands.imapListFolders.mockResolvedValue([
         { path: ".settings/general", name: "general", raw_path: ".settings/general" },
       ]);
-      mockCommands.imapSearchAllUids.mockResolvedValue([1, 2]); // 2 is latest, 1 is duplicate/old
+      mockCommands.imapSearchAllUids.mockResolvedValue([1, 2]); // 2 is latest, 1 is older snapshot
       mockCommands.imapFetchMessages.mockResolvedValue({
         messages: [
+          {
+            uid: 1,
+            body_text: JSON.stringify({
+              version: 1,
+              updatedAt: 1714000000,
+              settings: {
+                undo_send_delay_seconds: "5",
+              },
+            }),
+          },
           {
             uid: 2,
             body_text: JSON.stringify({
@@ -361,12 +372,7 @@ describe("settingsSidecarSync", () => {
       expect(mockSettingsStore).toEqual({
         ...localSettings, undo_send_delay_seconds: "10",
       });
-      // Old UID 1 was deleted
-      expect(mockCommands.imapDeleteMessages).toHaveBeenCalledWith(
-        testConfig,
-        ".settings/general",
-        [1]
-      );
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
     });
 
     it("syncs filters from IMAP into local database", async () => {
@@ -904,6 +910,238 @@ describe("settingsSidecarSync", () => {
         block_remote_images: "true",
         undo_send_delay_seconds: "10",
       });
+    });
+  });
+
+  describe("general settings exchange across devices", () => {
+    const folder = ".settings/general";
+    const mailboxes = new Map<string, Map<number, string>>();
+    let nextUid = 1;
+
+    interface DeviceState {
+      settings: Record<string, string>;
+      baselines: Map<string, string>;
+    }
+    const devices = new Map<string, DeviceState>();
+    let activeDevice: DeviceState;
+
+    function getMailbox(host: string): Map<number, string> {
+      let box = mailboxes.get(host);
+      if (!box) {
+        box = new Map();
+        mailboxes.set(host, box);
+      }
+      return box;
+    }
+
+    function useDevice(name: string): DeviceState {
+      let state = devices.get(name);
+      if (!state) {
+        state = { settings: {}, baselines: new Map() };
+        devices.set(name, state);
+      }
+      activeDevice = state;
+      for (const key of Object.keys(mockSettingsStore)) delete mockSettingsStore[key];
+      Object.assign(mockSettingsStore, state.settings);
+      clearGeneralSettingsSyncCache();
+      return state;
+    }
+
+    function persistDeviceSettings(name: string) {
+      const state = devices.get(name)!;
+      state.settings = { ...mockSettingsStore };
+    }
+
+    beforeEach(() => {
+      mailboxes.clear();
+      devices.clear();
+      nextUid = 1;
+      clearGeneralSettingsSyncCache();
+
+      mockCommands.imapListFolders.mockResolvedValue([{ path: folder, raw_path: folder }]);
+      mockCommands.imapSearchAllUids.mockImplementation(async (config: ImapConfig) => [
+        ...getMailbox(config.host).keys(),
+      ]);
+      mockCommands.imapAppendMessage.mockImplementation(async (config: ImapConfig, _folder: string, raw: string) => {
+        getMailbox(config.host).set(nextUid++, Buffer.from(raw, "base64url").toString("utf8"));
+      });
+      mockCommands.imapDeleteMessages.mockImplementation(async (config: ImapConfig, _folder: string, uids: number[]) => {
+        const box = getMailbox(config.host);
+        for (const uid of uids) box.delete(uid);
+      });
+      mockCommands.imapFetchMessages.mockImplementation(async (config: ImapConfig, _folder: string, uids: number[]) => {
+        const box = getMailbox(config.host);
+        return {
+          messages: await Promise.all(
+            uids
+              .filter((uid) => box.has(uid))
+              .map(async (uid) => {
+                const decoded = await PostalMime.parse(box.get(uid)!);
+                return { uid, subject: decoded.subject, body_text: decoded.text, body_html: decoded.html };
+              }),
+          ),
+        };
+      });
+      mockCommands.imapGetFolderStatus.mockResolvedValue({ uidvalidity: 1, highest_modseq: 1 });
+      mockDb.select.mockImplementation(async (sql: string, params: string[]) => {
+        if (sql.includes("general_settings_sync_state")) {
+          const settings_json = activeDevice.baselines.get(params[0]!);
+          return settings_json === undefined ? [] : [{ settings_json }];
+        }
+        return [];
+      });
+      mockDb.execute.mockImplementation(async (sql: string, params: string[]) => {
+        if (sql.includes("general_settings_sync_state")) {
+          activeDevice.baselines.set(params[0]!, params[1]!);
+        }
+      });
+    });
+
+    it("merges concurrent edits to different general settings across two machines without clobbering", async () => {
+      const accountId = "shared-acc";
+      mockAccountsStore[accountId] = { id: accountId, email: testConfig.username, imap_host: testConfig.host };
+
+      // Initial seed on laptop
+      useDevice("laptop");
+      mockSettingsStore.undo_send_delay_seconds = "5";
+      mockSettingsStore.block_remote_images = "true";
+      await uploadGeneralSettingsForAccount(accountId);
+      persistDeviceSettings("laptop");
+
+      // Phone syncs initial state
+      useDevice("phone");
+      await syncGeneralSettings(accountId, testConfig);
+      persistDeviceSettings("phone");
+      expect(devices.get("phone")!.settings).toEqual({
+        undo_send_delay_seconds: "5",
+        block_remote_images: "true",
+      });
+
+      // Laptop edits undo_send_delay_seconds and uploads
+      useDevice("laptop");
+      mockSettingsStore.undo_send_delay_seconds = "10";
+      await uploadGeneralSettingsForAccount(accountId);
+      persistDeviceSettings("laptop");
+
+      // Before syncing laptop's change, phone edits block_remote_images and uploads
+      useDevice("phone");
+      mockSettingsStore.block_remote_images = "false";
+      await uploadGeneralSettingsForAccount(accountId);
+      persistDeviceSettings("phone");
+
+      // Phone should have BOTH changes (merged with laptop's remote edit)
+      expect(devices.get("phone")!.settings).toEqual({
+        undo_send_delay_seconds: "10",
+        block_remote_images: "false",
+      });
+
+      // Laptop syncs and converges to BOTH changes without re-uploading
+      useDevice("laptop");
+      mockCommands.imapAppendMessage.mockClear();
+      await syncGeneralSettings(accountId, testConfig);
+      persistDeviceSettings("laptop");
+      expect(devices.get("laptop")!.settings).toEqual({
+        undo_send_delay_seconds: "10",
+        block_remote_images: "false",
+      });
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
+    });
+
+    it("preserves and uploads an offline local edit instead of reverting it on next sync", async () => {
+      const accountId = "shared-acc";
+      mockAccountsStore[accountId] = { id: accountId, email: testConfig.username, imap_host: testConfig.host };
+
+      // Establish synced baseline
+      useDevice("laptop");
+      mockSettingsStore.default_reply_mode = "reply";
+      await uploadGeneralSettingsForAccount(accountId);
+      persistDeviceSettings("laptop");
+
+      // Edit locally while offline (upload fails)
+      mockSettingsStore.default_reply_mode = "reply_all";
+      mockCommands.imapAppendMessage.mockRejectedValueOnce(new Error("Offline"));
+      await expect(uploadGeneralSettingsForAccount(accountId)).rejects.toThrow("Offline");
+      persistDeviceSettings("laptop");
+
+      // Reconnect and run sync: offline edit must be published, not reverted to "reply"
+      const synced = await syncGeneralSettings(accountId, testConfig);
+      persistDeviceSettings("laptop");
+      expect(synced).toEqual({ default_reply_mode: "reply_all" });
+      expect(devices.get("laptop")!.settings.default_reply_mode).toBe("reply_all");
+
+      // Second machine receives the recovered offline edit
+      useDevice("phone");
+      const phoneSynced = await syncGeneralSettings(accountId, testConfig);
+      expect(phoneSynced).toEqual({ default_reply_mode: "reply_all" });
+    });
+
+    it("propagates a remote update across multiple accounts on one machine without flapping", async () => {
+      const sharedConfig: ImapConfig = { ...testConfig, host: "imap.shared.example" };
+      const secondConfig: ImapConfig = { ...testConfig, host: "imap.second.example" };
+      mockAccountsStore["acc-shared"] = { id: "acc-shared", email: "shared@example.com", imap_host: sharedConfig.host };
+      mockAccountsStore["acc-second"] = { id: "acc-second", email: "second@example.com", imap_host: secondConfig.host };
+
+      // Both accounts start with block_remote_images = "true" on laptop
+      useDevice("laptop");
+      mockSettingsStore.block_remote_images = "true";
+      await uploadGeneralSettingsForAccount("acc-shared");
+      await uploadGeneralSettingsForAccount("acc-second");
+      persistDeviceSettings("laptop");
+
+      // Phone syncs shared account, then updates block_remote_images = "false"
+      useDevice("phone");
+      await syncGeneralSettings("acc-shared", sharedConfig);
+      mockSettingsStore.block_remote_images = "false";
+      await uploadGeneralSettingsForAccount("acc-shared");
+      persistDeviceSettings("phone");
+
+      // Laptop syncs shared account, then second account: change propagates instead of flapping back
+      useDevice("laptop");
+      await syncGeneralSettings("acc-shared", sharedConfig);
+      expect(mockSettingsStore.block_remote_images).toBe("false");
+
+      await syncGeneralSettings("acc-second", secondConfig);
+      expect(mockSettingsStore.block_remote_images).toBe("false");
+      persistDeviceSettings("laptop");
+
+      // Subsequent syncs of both accounts are completely idle (no uploads, no flapping)
+      mockCommands.imapAppendMessage.mockClear();
+      await syncGeneralSettings("acc-shared", sharedConfig);
+      await syncGeneralSettings("acc-second", secondConfig);
+      expect(mockSettingsStore.block_remote_images).toBe("false");
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
+    });
+
+    it("lets remote PGP keys win over locally generated startup keys on a fresh second machine", async () => {
+      const accountId = "shared-acc";
+      mockAccountsStore[accountId] = { id: accountId, email: testConfig.username, imap_host: testConfig.host };
+
+      // Laptop uploads its PGP identity
+      useDevice("laptop");
+      mockSettingsStore.pgp_public_key = "PUB-LAPTOP";
+      mockSettingsStore.pgp_private_key = "PRIV-LAPTOP";
+      mockSettingsStore.pgp_fingerprint = "FP-LAPTOP";
+      await uploadGeneralSettingsForAccount(accountId);
+      persistDeviceSettings("laptop");
+
+      // Fresh phone generated its own startup PGP keypair before first sync
+      useDevice("phone");
+      mockSettingsStore.pgp_public_key = "PUB-PHONE-STARTUP";
+      mockSettingsStore.pgp_private_key = "PRIV-PHONE-STARTUP";
+      mockSettingsStore.pgp_fingerprint = "FP-PHONE-STARTUP";
+
+      mockCommands.imapAppendMessage.mockClear();
+      const synced = await syncGeneralSettings(accountId, testConfig);
+      persistDeviceSettings("phone");
+
+      // Phone must adopt laptop's PGP keys and NOT overwrite the server
+      expect(synced).toEqual({
+        pgp_public_key: "PUB-LAPTOP",
+        pgp_private_key: "PRIV-LAPTOP",
+        pgp_fingerprint: "FP-LAPTOP",
+      });
+      expect(devices.get("phone")!.settings.pgp_fingerprint).toBe("FP-LAPTOP");
+      expect(mockCommands.imapAppendMessage).not.toHaveBeenCalled();
     });
   });
 });

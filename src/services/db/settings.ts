@@ -32,11 +32,18 @@ export async function setSetting(
   options?: { skipNotify?: boolean },
 ): Promise<void> {
   const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = $2",
-    [key, value],
+  const existing = await db.select<{ value: string }[]>(
+    "SELECT value FROM settings WHERE key = $1",
+    [key],
   );
-  if (!options?.skipNotify) {
+  const unchanged = Array.isArray(existing) && existing.length > 0 && existing[0]?.value === value;
+  if (!unchanged) {
+    await db.execute(
+      "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = $2",
+      [key, value],
+    );
+  }
+  if (!options?.skipNotify && !unchanged) {
     for (const listener of settingChangeListeners) {
       try {
         listener({ key, value });

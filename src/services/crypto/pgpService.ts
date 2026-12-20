@@ -22,14 +22,18 @@ export const PGP_SETTING_EMAIL = "pgp_email";
 /**
  * Save the application's PGP keypair into the global settings.
  */
-export async function syncPgpKeysToSettings(identity: PgpIdentity): Promise<void> {
+export async function syncPgpKeysToSettings(
+  identity: PgpIdentity,
+  options?: { skipNotify?: boolean },
+): Promise<void> {
   try {
-    await setSetting(PGP_SETTING_PUBLIC_KEY, identity.armored_public_key);
-    await setSetting(PGP_SETTING_PRIVATE_KEY, identity.armored_private_key);
-    await setSetting(PGP_SETTING_ARMORED_PUBLIC_KEY, identity.armored_public_key);
-    await setSetting(PGP_SETTING_ARMORED_PRIVATE_KEY, identity.armored_private_key);
-    await setSetting(PGP_SETTING_FINGERPRINT, identity.fingerprint);
-    await setSetting(PGP_SETTING_EMAIL, identity.email);
+    const settingOpts = options?.skipNotify ? { skipNotify: true } : undefined;
+    await setSetting(PGP_SETTING_PUBLIC_KEY, identity.armored_public_key, settingOpts);
+    await setSetting(PGP_SETTING_PRIVATE_KEY, identity.armored_private_key, settingOpts);
+    await setSetting(PGP_SETTING_ARMORED_PUBLIC_KEY, identity.armored_public_key, settingOpts);
+    await setSetting(PGP_SETTING_ARMORED_PRIVATE_KEY, identity.armored_private_key, settingOpts);
+    await setSetting(PGP_SETTING_FINGERPRINT, identity.fingerprint, settingOpts);
+    await setSetting(PGP_SETTING_EMAIL, identity.email, settingOpts);
   } catch (err) {
     console.warn("[pgpService] Note on saving PGP keys to global settings:", err);
   }
@@ -82,7 +86,8 @@ export async function syncPgpKeysFromSettings(): Promise<PgpIdentity | null> {
       armored_private_key: privateKey,
       fingerprint,
     };
-    await upsertAppPgpIdentity(identity);
+    // These keys were just read from global settings; avoid re-notifying settings sync listeners.
+    await upsertAppPgpIdentity(identity, { skipNotify: true });
     return identity;
   } catch (err) {
     console.warn("[pgpService] Note on restoring PGP keys from settings:", err);
