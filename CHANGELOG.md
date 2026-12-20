@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.33 (2026-12-20)
+
+* Prevent general settings sync loops and multi-device clobbering by breaking the PGP settings re-upload feedback loop and upgrading `.settings/general` sync to per-key monotonic revisions with a persisted per-account baseline.
+* Normalize `applyLabel: "Archive"` to the archive action in AI-suggested filters and Gmail filter execution, preventing `400 Invalid label: Archive` errors from the Gmail API.
+* Validate Ollama connection tests in AI Settings using the current unsaved form values instead of previously saved settings.
+
 ## 0.1.32 (2026-12-18)
 
 * Sync mailboxes in parallel per account (with bounded heavy backfill concurrency) and immediately prioritize the receiving mailbox when opening single-thread or grouped notifications.
