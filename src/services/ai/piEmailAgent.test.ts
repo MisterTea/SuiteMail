@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { runPiEmailAgent, suggestFilterWithPiAgent } from "./piEmailAgent";
+import { extractFilterFromContent, runPiEmailAgent, suggestFilterWithPiAgent } from "./piEmailAgent";
 
 import type { DbMessage } from "@/services/db/messages";
 import { getAffectedEmailsForFilter, type AffectedEmail } from "@/services/filters/filterEngine";
@@ -433,6 +433,27 @@ describe("piEmailAgent", () => {
         "unsupported criteria notBody",
       );
       expect(getAffectedEmailsForFilter).toHaveBeenCalledTimes(2);
+    });
+
+    it("normalizes applyLabel: 'Archive' to archive: true in extracted filters", () => {
+      const parsed = extractFilterFromContent(
+        JSON.stringify({
+          name: "Archive Windows Insider Emails",
+          criteria: { from: "windowsinsider" },
+          actions: { applyLabel: "Archive", archive: true, markRead: true },
+        }),
+      );
+      expect(parsed?.actions).toEqual({ archive: true, markRead: true });
+      expect(parsed?.newFolder).toBeUndefined();
+
+      const archiveOnly = extractFilterFromContent(
+        JSON.stringify({
+          name: "Archive Newsletters",
+          criteria: { from: "news@example.com" },
+          actions: { applyLabel: "Archive" },
+        }),
+      );
+      expect(archiveOnly?.actions).toEqual({ archive: true });
     });
   });
 });

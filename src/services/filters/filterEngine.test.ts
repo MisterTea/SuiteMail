@@ -544,4 +544,68 @@ describe("downloadEmail", () => {
     );
     expect(await isEmailFiltered("acc-1", "thread-new-download")).toBe(true);
   });
+
+  it("treats applyLabel: 'Archive' as archiveThread on Gmail instead of calling addThreadLabel", async () => {
+    mockGetAccount.mockResolvedValueOnce({ id: "acc-gmail", provider: "gmail_api" });
+    mockFilters.mockResolvedValueOnce([
+      {
+        id: "f-archive",
+        account_id: "acc-gmail",
+        name: "Archive Windows Insider Emails",
+        is_enabled: 1,
+        criteria_json: JSON.stringify({ from: "insider@microsoft.com" }),
+        actions_json: JSON.stringify({ applyLabel: "Archive", archive: true, markRead: true }),
+      },
+    ]);
+
+    const msg = createMockParsedMessage({
+      threadId: "thread-gmail-1",
+      fromAddress: "insider@microsoft.com",
+    });
+
+    await applyFiltersToMessages("acc-gmail", [msg]);
+
+    expect(mockEmailActions.addThreadLabel).not.toHaveBeenCalled();
+    expect(mockEmailActions.archiveThread).toHaveBeenCalledWith(
+      "acc-gmail",
+      "thread-gmail-1",
+      [],
+      { silent: true },
+    );
+    expect(mockEmailActions.markThreadRead).toHaveBeenCalledWith(
+      "acc-gmail",
+      "thread-gmail-1",
+      [],
+      true,
+    );
+  });
+
+  it("still archives a Gmail thread when a filter only specifies applyLabel: 'Archive'", async () => {
+    mockGetAccount.mockResolvedValueOnce({ id: "acc-gmail", provider: "gmail_api" });
+    mockFilters.mockResolvedValueOnce([
+      {
+        id: "f-archive-only",
+        account_id: "acc-gmail",
+        name: "Archive only via applyLabel",
+        is_enabled: 1,
+        criteria_json: JSON.stringify({ from: "news@example.com" }),
+        actions_json: JSON.stringify({ applyLabel: "Archive" }),
+      },
+    ]);
+
+    const msg = createMockParsedMessage({
+      threadId: "thread-gmail-2",
+      fromAddress: "news@example.com",
+    });
+
+    await applyFiltersToMessages("acc-gmail", [msg]);
+
+    expect(mockEmailActions.addThreadLabel).not.toHaveBeenCalled();
+    expect(mockEmailActions.archiveThread).toHaveBeenCalledWith(
+      "acc-gmail",
+      "thread-gmail-2",
+      [],
+      { silent: true },
+    );
+  });
 });

@@ -286,7 +286,7 @@ export const PI_EMAIL_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
             type: "object",
             description: "Actions to take on matching emails.",
             properties: {
-              applyLabel: { type: "string", description: "Label name or label ID to apply." },
+              applyLabel: { type: "string", description: "Label name or label ID to apply. Do not use 'Archive' here; use archive: true instead." },
               archive: { type: "boolean", description: "Archive message (remove from INBOX)." },
               star: { type: "boolean", description: "Star the message." },
               markRead: { type: "boolean", description: "Mark message as read." },

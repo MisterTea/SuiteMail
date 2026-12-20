@@ -110,7 +110,14 @@ async function executeFilterResultOnThread(
   const addLabels = [...new Set(result.addLabelIds)];
   const removeLabels = [...new Set(result.removeLabelIds)];
   const isExchange = provider === "msgraph" || provider === "ews";
-  const customAddLabels = addLabels.filter((l) => l !== "TRASH" && l !== "STARRED");
+  const isGmail = provider === "gmail_api" || provider === "gmail";
+  const isGmailArchivePseudoLabel = (labelId: string) =>
+    isGmail && labelId.trim().toLowerCase() === "archive";
+  const hasGmailArchivePseudoLabel = addLabels.some(isGmailArchivePseudoLabel);
+  const effectiveArchive = result.archive || hasGmailArchivePseudoLabel;
+  const customAddLabels = addLabels.filter(
+    (l) => l !== "TRASH" && l !== "STARRED" && !isGmailArchivePseudoLabel(l),
+  );
 
   if (result.trash) {
     for (const labelId of customAddLabels) {
@@ -127,11 +134,11 @@ async function executeFilterResultOnThread(
         movedToExchangeFolder = true;
       }
     }
-    if (result.archive && !(isExchange && movedToExchangeFolder)) {
+    if (effectiveArchive && !(isExchange && movedToExchangeFolder)) {
       await archiveThread(accountId, threadId, [], { silent: true });
     }
     for (const labelId of removeLabels) {
-      if (labelId === "INBOX" && (result.archive || (isExchange && movedToExchangeFolder))) {
+      if (labelId === "INBOX" && (effectiveArchive || (isExchange && movedToExchangeFolder))) {
         continue;
       }
       await removeThreadLabel(accountId, threadId, labelId);
