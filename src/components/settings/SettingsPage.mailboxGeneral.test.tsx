@@ -577,7 +577,7 @@ describe("Mailbox General and Accounts settings reorganization", () => {
     act(() => useAccountStore.setState({ activeAccountId: "acc-2" }));
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Undo send delay" })).toHaveValue("10"));
     expect(screen.getByRole("combobox", { name: "Default reply action" })).toHaveValue("reply");
-    expect(screen.getByRole("combobox", { name: "Mark as read" })).toHaveValue("instant");
+    expect(screen.getByRole("combobox", { name: "Mark as read" })).toHaveValue("2s");
     expect(screen.getByRole("switch", { name: "Send and archive" })).not.toBeChecked();
   });
 

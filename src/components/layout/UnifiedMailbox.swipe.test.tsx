@@ -196,4 +196,26 @@ describe("UnifiedMailbox swipe gestures", () => {
 
     expect(mocks.navigateToThread).toHaveBeenCalledWith(JSON.stringify(["acct-1", "t1"]));
   });
+
+  it("archives an email on desktop click-and-drag left past threshold and removes it from the list", async () => {
+    render(<UnifiedMailbox />);
+
+    const rowButton = await screen.findByRole("button", { name: /Work email/ });
+    fireEvent.mouseDown(rowButton, { button: 0, clientX: 220, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 100, clientY: 100 });
+
+    expect(screen.getByText("Archive")).toBeInTheDocument();
+
+    fireEvent.mouseUp(window);
+    fireEvent.click(rowButton, { detail: 1 });
+    fireEvent.transitionEnd(rowButton, { propertyName: "transform" });
+
+    await waitFor(() => {
+      expect(mocks.archiveThread).toHaveBeenCalledWith("acct-1", "t1", []);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /Work email/ })).not.toBeInTheDocument();
+    });
+    expect(mocks.navigateToThread).not.toHaveBeenCalled();
+  });
 });

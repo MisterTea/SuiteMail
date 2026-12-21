@@ -1146,6 +1146,13 @@ export const MIGRATIONS = [
       );
     `,
   },
+  {
+    version: 46,
+    description: "Default auto-draft replies to off",
+    sql: `
+      INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_auto_draft_enabled', 'false');
+    `,
+  },
 ];
 
 async function repairGmailSnippets(db: SqlDatabase): Promise<void> {

@@ -145,7 +145,10 @@ export function ThreadView({ thread }: ThreadViewProps) {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const preserveUnread = (event: Event) => {
-      if ((event as CustomEvent).detail === thread.id) explicitlyUnread = true;
+      if ((event as CustomEvent).detail === thread.id) {
+        explicitlyUnread = true;
+        clearTimeout(timer);
+      }
     };
     window.addEventListener("suitemail-explicit-unread", preserveUnread);
     const markRead = () => {
@@ -155,10 +158,10 @@ export function ThreadView({ thread }: ThreadViewProps) {
       });
     };
 
-    void getMailboxComposingSetting(activeAccountId, "mark_as_read_behavior").catch(() => "instant").then((behavior) => {
-      if (cancelled || behavior === "manual") return;
-      if (behavior === "2s") timer = setTimeout(markRead, 2000);
-      else markRead();
+    void getMailboxComposingSetting(activeAccountId, "mark_as_read_behavior").catch(() => "2s").then((behavior) => {
+      if (cancelled || explicitlyUnread || behavior === "manual") return;
+      if (behavior === "instant") markRead();
+      else timer = setTimeout(markRead, 2000);
     });
     return () => {
       cancelled = true;

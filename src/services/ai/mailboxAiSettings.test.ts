@@ -49,11 +49,11 @@ describe("mailboxAiSettings", () => {
     expect(await getMailboxAiSetting("ai_auto_summarize")).toBe("false");
   });
 
-  it("defaults boolean settings to true when unset", async () => {
+  it("defaults boolean settings to true when unset, except auto-draft which defaults to false", async () => {
     expect(await getMailboxAiBoolean("ai_enabled", "acc-1")).toBe(true);
     expect(await getMailboxAiBoolean("ai_auto_categorize", "acc-1")).toBe(true);
     expect(await getMailboxAiBoolean("ai_auto_summarize", "acc-1")).toBe(true);
-    expect(await getMailboxAiBoolean("ai_auto_draft_enabled", "acc-1")).toBe(true);
+    expect(await getMailboxAiBoolean("ai_auto_draft_enabled", "acc-1")).toBe(false);
     expect(await getMailboxAiBoolean("ai_writing_style_enabled", "acc-1")).toBe(true);
   });
 
@@ -75,7 +75,7 @@ describe("mailboxAiSettings", () => {
     expect(loaded.aiEnabled).toBe(true);
     expect(loaded.aiAutoCategorize).toBe(false);
     expect(loaded.aiAutoSummarize).toBe(true);
-    expect(loaded.aiAutoDraftEnabled).toBe(true);
+    expect(loaded.aiAutoDraftEnabled).toBe(false);
     expect(loaded.aiWritingStyleEnabled).toBe(true);
     expect([...loaded.autoArchiveCategories]).toEqual(["Newsletters", "Updates"]);
   });

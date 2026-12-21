@@ -277,4 +277,83 @@ describe("ThreadCard", () => {
     });
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  it("archives the thread on desktop click-and-drag left past threshold without opening it", async () => {
+    render(<ThreadCard thread={makeThread()} isSelected={false} onClick={onClick} />);
+    const card = screen.getByRole("button", { name: /Unread email from Alice/ });
+
+    fireEvent.mouseDown(card, { button: 0, clientX: 240, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 120, clientY: 100 });
+    expect(screen.getByText("Archive")).toBeInTheDocument();
+    expect(card).toHaveStyle({ transform: "translateX(-120px)" });
+
+    fireEvent.mouseUp(window);
+    expect(card).toHaveStyle({ transform: "translateX(-100%)" });
+
+    fireEvent.click(card, { detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+
+    fireEvent.transitionEnd(card, { propertyName: "transform" });
+    await waitFor(() => {
+      expect(mockArchiveThread).toHaveBeenCalledWith("a1", "t1", []);
+    });
+  });
+
+  it("stars the thread on desktop click-and-drag right past threshold", async () => {
+    render(<ThreadCard thread={makeThread()} isSelected={false} onClick={onClick} />);
+    const card = screen.getByRole("button", { name: /Unread email from Alice/ });
+
+    fireEvent.mouseDown(card, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 220, clientY: 100 });
+    expect(screen.getByText("Star")).toBeInTheDocument();
+
+    fireEvent.mouseUp(window);
+    fireEvent.click(card, { detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+
+    fireEvent.transitionEnd(card, { propertyName: "transform" });
+    await waitFor(() => {
+      expect(mockStarThread).toHaveBeenCalledWith("a1", "t1", [], true);
+    });
+  });
+
+  it("snaps back and suppresses click when a desktop horizontal drag is released before threshold, then allows a normal click", () => {
+    render(<ThreadCard thread={makeThread()} isSelected={false} onClick={onClick} />);
+    const card = screen.getByRole("button", { name: /Unread email from Alice/ });
+
+    fireEvent.mouseDown(card, { button: 0, clientX: 200, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 150, clientY: 100 }); // -50px: past deadzone, below 75px threshold
+    expect(screen.getByText("Archive")).toBeInTheDocument();
+
+    fireEvent.mouseUp(window);
+    expect(card.style.transform).toBe("");
+    expect(mockArchiveThread).not.toHaveBeenCalled();
+
+    // Synthetic click right after releasing cancelled drag must not open the thread
+    fireEvent.click(card, { detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+
+    // A normal subsequent click opens the thread
+    fireEvent.mouseDown(card, { button: 0, clientX: 200, clientY: 100 });
+    fireEvent.mouseUp(window);
+    fireEvent.click(card, { detail: 1 });
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores right-click and shift-click mouse drags", () => {
+    render(<ThreadCard thread={makeThread()} isSelected={false} onClick={onClick} />);
+    const card = screen.getByRole("button", { name: /Unread email from Alice/ });
+
+    fireEvent.mouseDown(card, { button: 2, clientX: 240, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 100, clientY: 100 });
+    fireEvent.mouseUp(window);
+    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+    expect(mockArchiveThread).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(card, { button: 0, shiftKey: true, clientX: 240, clientY: 100 });
+    fireEvent.mouseMove(window, { clientX: 100, clientY: 100 });
+    fireEvent.mouseUp(window);
+    expect(screen.queryByText("Archive")).not.toBeInTheDocument();
+    expect(mockArchiveThread).not.toHaveBeenCalled();
+  });
 });

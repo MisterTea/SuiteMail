@@ -92,11 +92,11 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
   const loadAutoDraft = useCallback(async (draftMode: AutoDraftMode) => {
     if (!editor) return;
     autoDraftAbortRef.current = false;
-    setAutoDraftLoading(true);
     try {
       const enabled = await isAutoDraftEnabled(accountId);
       if (!enabled || autoDraftAbortRef.current) return;
 
+      setAutoDraftLoading(true);
       const draft = await generateAutoDraft(thread.id, accountId, messages, draftMode);
       if (autoDraftAbortRef.current || !draft) return;
 

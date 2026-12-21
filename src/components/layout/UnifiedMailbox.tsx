@@ -92,8 +92,8 @@ function UnifiedThreadRow({
         aria-pressed={isSelected}
         {...swipe.handlers}
         style={swipe.swipeStyle}
-        className={`block w-full text-left p-3 select-none [-webkit-touch-callout:none] ${
-          isSwiping ? "bg-bg-primary" : isSelected ? "bg-accent/10" : "hover:bg-bg-hover"
+        className={`relative block w-full text-left p-3 select-none [-webkit-touch-callout:none] ${
+          isSwiping ? "bg-bg-primary cursor-grabbing" : isSelected ? "bg-accent/10" : "hover:bg-bg-hover"
         }`}
         onClick={(e) => {
           if (swipe.shouldSuppressClick(e)) return;

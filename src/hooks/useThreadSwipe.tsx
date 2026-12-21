@@ -49,9 +49,13 @@ export function useThreadSwipe({
   const touchStartYRef = useRef<number | null>(null);
   const touchStartXRef = useRef<number | null>(null);
   const swipeAxisRef = useRef<"horizontal" | null>(null);
+  const lastTouchEndRef = useRef(0);
+  const cleanupMouseListenersRef = useRef<(() => void) | null>(null);
   const pendingSwipe = useRef<{ run: () => Promise<void>; timeout: ReturnType<typeof setTimeout> } | null>(null);
 
   useEffect(() => () => {
+    cleanupMouseListenersRef.current?.();
+    cleanupMouseListenersRef.current = null;
     if (pendingSwipe.current) {
       clearTimeout(pendingSwipe.current.timeout);
       pendingSwipe.current = null;
@@ -73,7 +77,12 @@ export function useThreadSwipe({
   };
 
   const cancelSwipeForContextMenu = () => {
+    cleanupMouseListenersRef.current?.();
+    cleanupMouseListenersRef.current = null;
     if (touchStartXRef.current !== null) {
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      swipeAxisRef.current = null;
       consumedContextMenu.current = true;
       resetSwipe();
     }
@@ -91,6 +100,64 @@ export function useThreadSwipe({
       return true;
     }
     return false;
+  };
+
+  const applySwipeMove = (currentX: number, currentY: number, maxOffset: number): "horizontal" | "pending" | "cancelled" => {
+    if (touchStartXRef.current === null) return "cancelled";
+    const diff = currentX - touchStartXRef.current;
+    const absX = Math.abs(diff);
+    const absY = touchStartYRef.current !== null ? Math.abs(currentY - touchStartYRef.current) : 0;
+
+    if (swipeAxisRef.current === null) {
+      if (absY > VERTICAL_SCROLL_CANCEL_PX && absX <= absY * HORIZONTAL_SWIPE_RATIO) {
+        touchStartXRef.current = null;
+        touchStartYRef.current = null;
+        resetSwipe();
+        return "cancelled";
+      }
+      if (absX < SWIPE_DEADZONE_PX || absX <= absY * HORIZONTAL_SWIPE_RATIO) {
+        return "pending";
+      }
+      swipeAxisRef.current = "horizontal";
+    }
+
+    const minOffset = canSwipeToExit ? (maxOffset > 0 ? -maxOffset : -Infinity) : 0;
+    const upperOffset = maxOffset > 0 ? maxOffset : Infinity;
+    const offset = Math.max(minOffset, Math.min(upperOffset, diff));
+    touchOffsetRef.current = offset;
+    setTouchOffset(offset);
+    return "horizontal";
+  };
+
+  const completeSwipeGesture = (suppressClickOnCancel: boolean) => {
+    if (touchStartXRef.current === null) return;
+    const wasHorizontal = swipeAxisRef.current === "horizontal";
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    swipeAxisRef.current = null;
+
+    const finalOffset = touchOffsetRef.current;
+    if (consumedContextMenu.current || Math.abs(finalOffset) <= swipeThreshold) {
+      if (suppressClickOnCancel && wasHorizontal) {
+        consumedSwipe.current = true;
+      }
+      resetSwipe();
+      return;
+    }
+
+    const direction: SwipeDirection = finalOffset < 0 ? "exit" : "star";
+    consumedSwipe.current = true;
+    setSwipeCompletion(direction);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      void performSwipeAction(direction);
+      return;
+    }
+
+    pendingSwipe.current = {
+      run: () => performSwipeAction(direction),
+      // The transition can be skipped if the browser never paints the drag offset.
+      timeout: setTimeout(finishSwipe, SWIPE_TRANSITION_MS + 50),
+    };
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -117,29 +184,62 @@ export function useThreadSwipe({
     }
     const currentX = e.touches[0]?.clientX ?? 0;
     const currentY = e.touches[0]?.clientY ?? 0;
-    const diff = currentX - touchStartXRef.current;
-    const absX = Math.abs(diff);
-    const absY = touchStartYRef.current !== null ? Math.abs(currentY - touchStartYRef.current) : 0;
+    applySwipeMove(currentX, currentY, e.currentTarget.clientWidth);
+  };
 
-    if (swipeAxisRef.current === null) {
-      if (absY > VERTICAL_SCROLL_CANCEL_PX && absX <= absY * HORIZONTAL_SWIPE_RATIO) {
-        touchStartXRef.current = null;
-        touchStartYRef.current = null;
-        resetSwipe();
-        return;
-      }
-      if (absX < SWIPE_DEADZONE_PX || absX <= absY * HORIZONTAL_SWIPE_RATIO) {
-        return;
-      }
-      swipeAxisRef.current = "horizontal";
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (disabled || swipeCompletion || pendingSwipe.current) return;
+    if (Date.now() - lastTouchEndRef.current < 500) return;
+    if ((e.target as HTMLElement).closest('[role="checkbox"], [role="button"], a, input, textarea, select')) {
+      return;
     }
 
+    cleanupMouseListenersRef.current?.();
+    consumedSwipe.current = false;
+    consumedContextMenu.current = false;
+    touchStartXRef.current = e.clientX;
+    touchStartYRef.current = e.clientY;
+    swipeAxisRef.current = null;
+
     const maxOffset = e.currentTarget.clientWidth;
-    const minOffset = canSwipeToExit ? (maxOffset > 0 ? -maxOffset : -Infinity) : 0;
-    const upperOffset = maxOffset > 0 ? maxOffset : Infinity;
-    const offset = Math.max(minOffset, Math.min(upperOffset, diff));
-    touchOffsetRef.current = offset;
-    setTouchOffset(offset);
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onWindowMouseMove);
+      window.removeEventListener("mouseup", onWindowMouseUp);
+      window.removeEventListener("blur", onWindowBlur);
+      if (cleanupMouseListenersRef.current === cleanup) {
+        cleanupMouseListenersRef.current = null;
+      }
+    };
+
+    const onWindowMouseMove = (ev: MouseEvent) => {
+      const result = applySwipeMove(ev.clientX, ev.clientY, maxOffset);
+      if (result === "cancelled") {
+        cleanup();
+      } else if (result === "horizontal") {
+        ev.preventDefault();
+      }
+    };
+
+    const onWindowMouseUp = () => {
+      cleanup();
+      completeSwipeGesture(true);
+    };
+
+    const onWindowBlur = () => {
+      cleanup();
+      if (touchStartXRef.current === null) return;
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      swipeAxisRef.current = null;
+      resetSwipe();
+    };
+
+    cleanupMouseListenersRef.current = cleanup;
+    window.addEventListener("mousemove", onWindowMouseMove);
+    window.addEventListener("mouseup", onWindowMouseUp);
+    window.addEventListener("blur", onWindowBlur);
   };
 
   const performSwipeAction = async (direction: SwipeDirection) => {
@@ -193,33 +293,12 @@ export function useThreadSwipe({
   };
 
   const handleTouchEnd = () => {
-    if (touchStartXRef.current === null) return;
-    touchStartXRef.current = null;
-    touchStartYRef.current = null;
-    swipeAxisRef.current = null;
-
-    const finalOffset = touchOffsetRef.current;
-    if (consumedContextMenu.current || Math.abs(finalOffset) <= swipeThreshold) {
-      resetSwipe();
-      return;
-    }
-
-    const direction: SwipeDirection = finalOffset < 0 ? "exit" : "star";
-    consumedSwipe.current = true;
-    setSwipeCompletion(direction);
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      void performSwipeAction(direction);
-      return;
-    }
-
-    pendingSwipe.current = {
-      run: () => performSwipeAction(direction),
-      // The transition can be skipped if the browser never paints the drag offset.
-      timeout: setTimeout(finishSwipe, SWIPE_TRANSITION_MS + 50),
-    };
+    lastTouchEndRef.current = Date.now();
+    completeSwipeGesture(false);
   };
 
   const handleTouchCancel = () => {
+    lastTouchEndRef.current = Date.now();
     if (touchStartXRef.current === null) return;
     touchStartXRef.current = null;
     touchStartYRef.current = null;
@@ -260,6 +339,7 @@ export function useThreadSwipe({
     containerClassName,
     swipeStyle,
     handlers: {
+      onMouseDown: handleMouseDown,
       onTouchStart: handleTouchStart,
       onTouchMove: handleTouchMove,
       onTouchEnd: handleTouchEnd,

@@ -10,7 +10,7 @@ export const COMPOSING_DEFAULTS = {
   undo_send_delay_seconds: "5",
   send_and_archive: "false",
   default_reply_mode: "reply",
-  mark_as_read_behavior: "instant",
+  mark_as_read_behavior: "2s",
   send_check_attachment: "true",
   send_check_external: "false",
   send_check_reply_all: "true",

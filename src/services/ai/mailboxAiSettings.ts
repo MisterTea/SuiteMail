@@ -55,11 +55,21 @@ export async function setMailboxAiSetting(
   await setSetting(mailboxAiSettingKey(key, accountId), value);
 }
 
+const MAILBOX_AI_BOOLEAN_DEFAULTS: Record<MailboxAiBooleanKey, boolean> = {
+  ai_enabled: true,
+  ai_auto_categorize: true,
+  ai_auto_summarize: true,
+  ai_mediapipe_summaries: true,
+  ai_auto_draft_enabled: false,
+  ai_writing_style_enabled: true,
+};
+
 export async function getMailboxAiBoolean(
   key: MailboxAiBooleanKey,
   accountId?: string | null,
 ): Promise<boolean> {
   const value = await getMailboxAiSetting(key, accountId);
+  if (value === null) return MAILBOX_AI_BOOLEAN_DEFAULTS[key];
   return value !== "false";
 }
 

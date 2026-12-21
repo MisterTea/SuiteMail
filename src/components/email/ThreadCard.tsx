@@ -62,6 +62,7 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
   const activeLabel = useActiveLabel();
   const swipe = useThreadSwipe({ thread, activeLabel, disabled: hasMultiSelect });
   const { androidMobile, isDraft } = swipe;
+  const isSwiping = swipe.touchOffset !== 0 || swipe.swipeCompletion !== null;
   const emailDensity = useUIStore((s) => s.emailDensity);
   const searchQuery = useThreadStore((s) => s.searchQuery);
   const isSpam = thread.labelIds.includes("SPAM");
@@ -108,9 +109,10 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
     sourceLabel: activeLabel,
   }), [hasMultiSelect, isMultiSelected, thread.id, activeLabel]);
 
+  const canDragToLabel = !androidMobile && hasMultiSelect && isMultiSelected;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `thread-${thread.id}`,
-    disabled: androidMobile,
+    disabled: !canDragToLabel,
     data: dragData,
   });
 
@@ -244,8 +246,8 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
 
       <button
         ref={setNodeRef}
-        {...(androidMobile ? {} : attributes)}
-        {...(androidMobile ? {} : listeners)}
+        {...(canDragToLabel ? attributes : {})}
+        {...(canDragToLabel ? listeners : {})}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
         {...swipe.handlers}
@@ -254,23 +256,27 @@ export const ThreadCard = memo(function ThreadCard({ thread, summarize, isSelect
         aria-describedby={summary ? previewId : undefined}
         aria-selected={isSelected || isMultiSelected}
         data-selected={isSelected ? "true" : "false"}
-        className={`w-full text-left select-none [-webkit-touch-callout:none] group hover-lift press-scale border-l-2 transition-colors ${
+        className={`relative w-full text-left select-none [-webkit-touch-callout:none] group border-l-2 transition-colors ${
+          isSwiping ? "cursor-grabbing" : "hover-lift press-scale"
+        } ${
           isMultiSelected || !thread.isRead || thread.isPinned ? "border-l-accent" : "border-l-transparent"
         } ${
           emailDensity === "compact" ? "px-3 py-1.5" : emailDensity === "spacious" ? "px-4 py-3 sm:py-4" : "px-3 sm:px-4 py-2 sm:py-3"
         } ${
-          isDragging
-            ? "opacity-50"
-            : isMultiSelected
-              ? "bg-accent/10 dark:bg-accent/15"
-              : isSelected
-                ? "bg-bg-selected ring-2 ring-inset ring-accent"
-                : thread.isPinned
-                  ? "bg-accent/[0.03] hover:bg-accent/[0.06] dark:bg-accent/[0.05] dark:hover:bg-accent/[0.08]"
-                  : !thread.isRead
-                    ? "bg-bg-primary/95 dark:bg-bg-primary/40 bg-gradient-to-r from-accent/[0.06] via-accent/[0.02] to-transparent hover:bg-bg-hover shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
-                    : "bg-transparent hover:bg-bg-hover/70"
-        } ${isSpam ? "bg-red-500/8 dark:bg-red-500/10" : ""}`}
+          isSwiping
+            ? "bg-bg-primary"
+            : isDragging
+              ? "opacity-50"
+              : isMultiSelected
+                ? "bg-accent/10 dark:bg-accent/15"
+                : isSelected
+                  ? "bg-bg-selected ring-2 ring-inset ring-accent"
+                  : thread.isPinned
+                    ? "bg-accent/[0.03] hover:bg-accent/[0.06] dark:bg-accent/[0.05] dark:hover:bg-accent/[0.08]"
+                    : !thread.isRead
+                      ? "bg-bg-primary/95 dark:bg-bg-primary/40 bg-gradient-to-r from-accent/[0.06] via-accent/[0.02] to-transparent hover:bg-bg-hover shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+                      : "bg-transparent hover:bg-bg-hover/70"
+        } ${!isSwiping && isSpam ? "bg-red-500/8 dark:bg-red-500/10" : ""}`}
       >
       <div className="flex items-start gap-3">
         {/* Avatar / Select Checkbox Handle */}

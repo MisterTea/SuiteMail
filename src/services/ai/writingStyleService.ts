@@ -151,9 +151,9 @@ export async function regenerateAutoDraft(
  * Check if auto-draft is available (AI configured + setting enabled).
  */
 export async function isAutoDraftEnabled(accountId?: string | null): Promise<boolean> {
-  if (!(await isAiAvailable(accountId))) return false;
   const enabled = await getMailboxAiBoolean("ai_auto_draft_enabled", accountId);
   if (!enabled) return false;
+  if (!(await isAiAvailable(accountId))) return false;
 
   try {
     const provider = await getActiveProvider();

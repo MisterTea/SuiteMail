@@ -177,6 +177,12 @@ describe("writingStyleService", () => {
   });
 
   describe("isAutoDraftEnabled", () => {
+    it("returns false when setting is unset", async () => {
+      vi.mocked(getSetting).mockResolvedValue(null);
+      const result = await isAutoDraftEnabled();
+      expect(result).toBe(false);
+    });
+
     it("returns false when setting is disabled", async () => {
       vi.mocked(getSetting).mockResolvedValue("false");
       const result = await isAutoDraftEnabled();
@@ -184,6 +190,7 @@ describe("writingStyleService", () => {
     });
 
     it("returns true when AI is configured and enabled", async () => {
+      vi.mocked(getSetting).mockResolvedValue("true");
       const result = await isAutoDraftEnabled();
       expect(result).toBe(true);
     });
