@@ -53,6 +53,8 @@
     "logs:ios-sim": "bash scripts/ios-logs.sh sim"
   },
   "dependencies": {
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {

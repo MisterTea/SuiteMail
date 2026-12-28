@@ -44,4 +44,30 @@ contextBridge.exposeInMainWorld('supermail', {
     ipcRenderer.on(channel, subscription);
     return () => ipcRenderer.removeListener(channel, subscription);
   },
+
+  mcp: {
+    getStatus: () => ipcRenderer.invoke('mcp:status'),
+    setEnabled: (enabled) => ipcRenderer.invoke('mcp:set-enabled', enabled),
+    rotateToken: () => ipcRenderer.invoke('mcp:rotate-token'),
+    notifyToolsChanged: () => ipcRenderer.send('mcp:tools-changed'),
+    onRequest: (callback) => {
+      const listener = (_event, req) => {
+        if (!req || typeof req !== 'object' || typeof req.id !== 'string') return;
+        callback(req);
+      };
+      ipcRenderer.on('mcp:renderer-request', listener);
+      return () => ipcRenderer.removeListener('mcp:renderer-request', listener);
+    },
+    sendResponse: (response) => {
+      ipcRenderer.send('mcp:renderer-response', response);
+    },
+    onStatusChanged: (callback) => {
+      const listener = (_event, status) => {
+        if (!status || typeof status !== 'object') return;
+        callback(status);
+      };
+      ipcRenderer.on('mcp:status-changed', listener);
+      return () => ipcRenderer.removeListener('mcp:status-changed', listener);
+    },
+  },
 });

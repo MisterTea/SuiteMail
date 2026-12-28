@@ -51,6 +51,37 @@ export interface RenderPdfPagesOptions {
   maxWidth?: number;
 }
 
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  url: string | null;
+  port: number | null;
+  token: string;
+  cliPath: string;
+  connectedSessions: number;
+  error?: string;
+}
+
+export interface McpRendererRequest {
+  id: string;
+  method: "list_tools" | "call_tool" | "read_state";
+  params?: Record<string, unknown>;
+}
+
+export type McpRendererResponse =
+  | { id: string; ok: true; result: unknown }
+  | { id: string; ok: false; error: string };
+
+export interface PlatformMcpBridge {
+  getStatus(): Promise<McpStatus>;
+  setEnabled(enabled: boolean): Promise<McpStatus>;
+  rotateToken(): Promise<McpStatus>;
+  notifyToolsChanged(): void;
+  onRequest(callback: (request: McpRendererRequest) => void): () => void;
+  sendResponse(response: McpRendererResponse): void;
+  onStatusChanged(callback: (status: McpStatus) => void): () => void;
+}
+
 export interface PlatformBridge {
   presentFile?: (filename: string, bytes: Uint8Array, preview: boolean) => Promise<void>;
   renderPdfPages?: (bytes: Uint8Array, options?: RenderPdfPagesOptions) => Promise<RenderPdfPagesResult>;
@@ -61,6 +92,7 @@ export interface PlatformBridge {
   fs?: PlatformFs;
   dialog?: PlatformDialog;
   window?: PlatformWindow;
+  mcp?: PlatformMcpBridge;
   isElectron?: boolean;
   supportsAppleIntelligence?: boolean;
   on?: (channel: string, callback: (...args: unknown[]) => void) => () => void;

@@ -20,6 +20,7 @@ import { SandboxAccountSettings } from "./SandboxAccountSettings";
 import { AiCoreSettings } from "./AiCoreSettings";
 import { MediaPipeSettings } from "./MediaPipeSettings";
 import { AppleIntelligenceSettings } from "./AppleIntelligenceSettings";
+import { McpServerSettings } from "./McpServerSettings";
 import { AndroidBackgroundSyncSettings } from "./AndroidBackgroundSyncSettings";
 import { MobileGmailPushSettings } from "./MobileGmailPushSettings";
 import { exportDiagnosticLogs, isVerboseLogcatEnabled, setVerboseLogcatEnabled } from "@/services/diagnostics/diagnosticLogs";
@@ -1197,6 +1198,12 @@ export function SettingsPage() {
                       </p>
                     )}
                   </Section>
+
+                  {typeof window !== "undefined" && window.supermail?.mcp && (
+                    <Section title="External AI Agents (MCP)">
+                      <McpServerSettings />
+                    </Section>
+                  )}
 
                   {aiProvider === "apple" ? (
                     <Section title="Apple Intelligence">

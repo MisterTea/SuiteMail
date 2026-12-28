@@ -11,6 +11,7 @@ import { CommandPalette } from "./components/search/CommandPalette";
 import { ShortcutsHelp } from "./components/search/ShortcutsHelp";
 import { AskInbox } from "./components/search/AskInbox";
 import { AgentConsentPopover } from "./components/ai/AgentConsentPopover";
+import { initSuiteMailMcpBridge } from "./services/ai/mcpBridge";
 import { AiCoreStartup } from "./components/ai/AiCoreStartup";
 import { OutgoingSyncPopover } from "./components/sync/OutgoingSyncPopover";
 import { StartupTelemetryPopover } from "./components/settings/StartupTelemetryPopover";
@@ -158,6 +159,9 @@ export default function App() {
 
   // Register global keyboard shortcuts
   useKeyboardShortcuts();
+
+  // Connect Desktop MCP server bridge (no-op outside Electron)
+  useEffect(() => initSuiteMailMcpBridge(), []);
 
   // Network status detection
   useEffect(() => {
