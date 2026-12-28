@@ -11,6 +11,8 @@ interface Arrival {
   snippet: string | null;
   date: number | null;
   category: string | null;
+  list_unsubscribe?: string | null;
+  list_unsubscribe_post?: string | null;
 }
 
 /** Gmail reports arrivals through history. Other providers use newly inserted inbox messages. */
@@ -28,7 +30,8 @@ export async function notifyNewlySyncedMail(accountId: string, previousSync: num
   let fresh: Arrival[] = [];
   await withTransaction(async (db) => {
     fresh = await db.select<Arrival[]>(
-      `SELECT m.thread_id, m.from_name, m.from_address, m.subject, m.snippet, m.date, category.category
+      `SELECT m.thread_id, m.from_name, m.from_address, m.subject, m.snippet, m.date, category.category,
+              m.list_unsubscribe, m.list_unsubscribe_post
        FROM new_mail_notifications arrival
        JOIN messages m ON m.account_id = arrival.account_id AND m.id = arrival.message_id
        JOIN threads t ON t.account_id = m.account_id AND t.id = m.thread_id
@@ -55,15 +58,29 @@ export async function notifyNewlySyncedMail(accountId: string, previousSync: num
   for (const message of fresh) {
     const address = message.from_address ?? undefined;
     if (shouldNotifyForMessage(smart, categories, vipSenders, message.category, address)) {
-      queueNewEmailNotification(
-        message.from_name ?? address ?? "New mail",
-        message.subject ?? "",
-        message.thread_id,
-        accountId,
-        address,
-        message.snippet ?? "",
-        message.date ?? undefined,
-      );
+      if (message.list_unsubscribe) {
+        queueNewEmailNotification(
+          message.from_name ?? address ?? "New mail",
+          message.subject ?? "",
+          message.thread_id,
+          accountId,
+          address,
+          message.snippet ?? "",
+          message.date ?? undefined,
+          undefined,
+          { listUnsubscribe: message.list_unsubscribe, listUnsubscribePost: message.list_unsubscribe_post },
+        );
+      } else {
+        queueNewEmailNotification(
+          message.from_name ?? address ?? "New mail",
+          message.subject ?? "",
+          message.thread_id,
+          accountId,
+          address,
+          message.snippet ?? "",
+          message.date ?? undefined,
+        );
+      }
     }
   }
 }

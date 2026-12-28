@@ -71,10 +71,12 @@ public class MailNotificationsTest {
         int archiveIcon = MailNotifications.actionIconRes("archive");
         int markReadIcon = MailNotifications.actionIconRes("mark_read");
         int replyIcon = MailNotifications.actionIconRes("reply");
+        int unsubscribeIcon = MailNotifications.actionIconRes("unsubscribe");
         assertNotEquals(0, archiveIcon);
         assertNotEquals(0, markReadIcon);
         assertNotEquals(0, replyIcon);
-        assertEquals(3, new HashSet<>(Arrays.asList(archiveIcon, markReadIcon, replyIcon)).size());
+        assertNotEquals(0, unsubscribeIcon);
+        assertEquals(4, new HashSet<>(Arrays.asList(archiveIcon, markReadIcon, replyIcon, unsubscribeIcon)).size());
         assertEquals(0, MailNotifications.actionIconRes("unknown"));
         assertEquals(0, MailNotifications.actionIconRes(null));
     }
@@ -89,6 +91,10 @@ public class MailNotificationsTest {
         assertEquals("notification_toast_replied", MailNotifications.toastMessageName("reply", "success"));
         assertEquals("notification_toast_reply_queued", MailNotifications.toastMessageName("reply", "queued"));
         assertEquals("notification_toast_reply_failed", MailNotifications.toastMessageName("reply", "failed"));
+        assertEquals("notification_toast_unsubscribed", MailNotifications.toastMessageName("unsubscribe", "success"));
+        assertEquals("notification_toast_unsubscribe_queued", MailNotifications.toastMessageName("unsubscribe", "queued"));
+        assertEquals("notification_toast_unsubscribe_failed", MailNotifications.toastMessageName("unsubscribe", "failed"));
+        assertEquals("unsubscribe", MailNotifications.mapIntentAction(MailNotifications.ACTION_UNSUBSCRIBE));
         assertNull(MailNotifications.toastMessageName("unknown", "success"));
         assertNull(MailNotifications.toastMessageName("archive", "nope"));
         assertNull(MailNotifications.toastMessageName(null, "success"));

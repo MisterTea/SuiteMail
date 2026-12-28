@@ -23,6 +23,17 @@ final class MailSummarizer {
         "(?i)^(?:you (?:are receiving|received) this (?:email|message) because\\b"
             + "|(?:manage|change|update) (?:your )?(?:email |notification )?preferences\\b"
             + "|unsubscribe\\b|(?:view|read) (?:this|the email|in browser)\\b).*");
+    private static final Pattern REPLY_PREFIX = Pattern.compile("(?i)^(?:re:\\s*)+");
+    private static final Pattern ONLY_GREETING = Pattern.compile(
+        "(?i)^(?:hi|hello|hey|dear|greetings|howdy|good\\s+(?:morning|afternoon|evening|day))(?:,?\\s+[\\p{L}'.&-]+){0,4}\\s*[!,.]?$");
+    private static final Pattern LINE_GREETING = Pattern.compile(
+        "(?i)^(?:hi|hello|hey|dear|greetings|howdy|good\\s+(?:morning|afternoon|evening|day))\\b[^\\r\\n]{0,60}[!,.:]?\\s*(?:\\R)+");
+    private static final Pattern INLINE_GREETING = Pattern.compile(
+        "(?i)^(?:hi|hello|hey|dear|greetings|howdy|good\\s+(?:morning|afternoon|evening|day))\\b[^.!?\\r\\n]{0,40}[,!]\\s+");
+    private static final Pattern VOCATIVE_GREETING = Pattern.compile(
+        "^(?!(?:Yes|No|Sure|Ok|Okay|Thanks|Thank|Sorry|Please|Note|FYI|Update|Reminder|Warning|Important|"
+            + "However|Unfortunately|Actually|Also|Just|Well|Great|Awesome|Perfect|Sounds|Agreed|Confirmed|Done|Attached)\\b)"
+            + "[A-Z][\\p{L}'.-]*(?:\\s+(?:(?:and|&)\\s+)?[A-Z][\\p{L}'.-]*){0,3}\\s*[,!]\\s*(?:\\R)+");
     private static final ThreadPoolExecutor inference = new ThreadPoolExecutor(
         0, 1, 15, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
 
@@ -46,7 +57,51 @@ final class MailSummarizer {
         return new Summary(MailNotificationPreview.summarize(subject, content), false);
     }
 
+    static String stripReplyPrefix(String subject) {
+        if (subject == null) return "";
+        String trimmed = subject.trim();
+        String stripped = REPLY_PREFIX.matcher(trimmed).replaceFirst("").trim();
+        return stripped.isEmpty() ? trimmed : stripped;
+    }
+
+    static String stripLeadingGreeting(String text) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (trimmed.isEmpty() || ONLY_GREETING.matcher(trimmed).matches()) return trimmed;
+        String stripped;
+        if (LINE_GREETING.matcher(trimmed).find()) {
+            stripped = LINE_GREETING.matcher(trimmed).replaceFirst("");
+        } else if (INLINE_GREETING.matcher(trimmed).find()) {
+            stripped = INLINE_GREETING.matcher(trimmed).replaceFirst("");
+        } else {
+            stripped = VOCATIVE_GREETING.matcher(trimmed).replaceFirst("");
+        }
+        stripped = stripped.trim();
+        return stripped.isEmpty() ? trimmed : stripped;
+    }
+
+    static String formatSingleMessageForModel(String sender, String body) {
+        String cleaned = cleanBody(body);
+        if (cleaned.isEmpty()) return "";
+        String withoutGreeting = stripLeadingGreeting(cleaned);
+        String from = sender == null ? "" : sender.trim();
+        if (from.isEmpty() || "New mail".equalsIgnoreCase(from)) {
+            from = "Unknown";
+        }
+        return "From: " + from + "\n" + withoutGreeting;
+    }
+
+    static String buildModelInput(String subject, String content) {
+        String trimmedSubject = subject == null ? "" : subject.trim();
+        if (trimmedSubject.isEmpty()) return content;
+        if (content.startsWith("From: ")) {
+            return "Subject: " + trimmedSubject + "\n\n" + content;
+        }
+        return trimmedSubject + "\n\n" + content;
+    }
+
     static String cleanBody(String body) {
+        if (body == null) return "";
         StringBuilder content = new StringBuilder();
         boolean blankPending = false;
         String[] lines = MailNotificationPreview.limitPrefix(body, MAX_BODY_CHARS).split("\\R");
@@ -79,7 +134,7 @@ final class MailSummarizer {
                     .setMode(TextSummarizerOptions.Mode.TLDR)
                     .build();
                 try (TextSummarizer summarizer = TextSummarizer.createFromOptions(context, options)) {
-                    String input = subject.trim().isEmpty() ? content : subject + "\n\n" + content;
+                    String input = buildModelInput(subject, content);
                     String summary = summarizer.summarize(input).getSummary();
                     return summary == null ? "" : summary.replaceAll("\\s+", " ").trim();
                 }

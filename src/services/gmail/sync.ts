@@ -920,6 +920,9 @@ export async function deltaSync(
                   parsed.snippet,
                   parsed.date,
                   parsed.id,
+                  ...(parsed.listUnsubscribe
+                    ? [{ listUnsubscribe: parsed.listUnsubscribe, listUnsubscribePost: parsed.listUnsubscribePost }]
+                    : []),
                 );
               }
             }

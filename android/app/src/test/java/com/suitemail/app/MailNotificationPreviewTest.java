@@ -96,4 +96,45 @@ public class MailNotificationPreviewTest {
         String body = MailNotificationPreview.gmailBody(payload);
         assertTrue("Expected extracted body to contain flight confirmation, got: " + body, body.contains("Flight confirmed."));
     }
+
+    @Test
+    public void formatsSingleMessageWithSenderAndStripsRecipientGreetings() {
+        String body = "Hi Patrick and Jason,\n\n"
+            + "In Episode 190, how would you test for a lost friendship?\n\n"
+            + "On Mon, Dec 28, 2026 Alice wrote:\n> Earlier quote";
+
+        String modelBody = MailSummarizer.formatSingleMessageForModel("press@rahewitt.com", body);
+        assertEquals(
+            "From: press@rahewitt.com\nIn Episode 190, how would you test for a lost friendship?",
+            modelBody
+        );
+        assertEquals(
+            "Subject: Episode 190 question: how would you test for a lost friendship?\n\n"
+                + "From: press@rahewitt.com\nIn Episode 190, how would you test for a lost friendship?",
+            MailSummarizer.buildModelInput(
+                MailSummarizer.stripReplyPrefix("Re: Episode 190 question: how would you test for a lost friendship?"),
+                modelBody
+            )
+        );
+    }
+
+    @Test
+    public void stripsBareVocativeGreetingsWithoutDroppingNormalOpeners() {
+        assertEquals(
+            "How would you test for a lost friendship?",
+            MailSummarizer.stripLeadingGreeting("Patrick and Jason,\n\nHow would you test for a lost friendship?")
+        );
+        assertEquals(
+            "I'll be free by 10:30.",
+            MailSummarizer.stripLeadingGreeting("Hey Jason, I'll be free by 10:30.")
+        );
+        assertEquals(
+            "Yes,\nI can make it tomorrow.",
+            MailSummarizer.stripLeadingGreeting("Yes,\nI can make it tomorrow.")
+        );
+        assertEquals(
+            "Hello, team!",
+            MailSummarizer.stripLeadingGreeting("Hello, team!")
+        );
+    }
 }

@@ -7,6 +7,7 @@ enum MailNotificationAction: String, Codable {
     case archive
     case markRead = "mark_read"
     case reply
+    case unsubscribe
 }
 
 enum MailActionOutcome: String {
@@ -21,6 +22,8 @@ struct PendingNotificationAction: Codable, Equatable {
     var messageId: String? = nil
     var fromAddress: String?
     var subject: String?
+    var listUnsubscribe: String? = nil
+    var listUnsubscribePost: String? = nil
     var replyText: String?
     /// Identifier of the notification the action was tapped on.
     var notificationId: String
@@ -34,10 +37,105 @@ struct PendingNotificationAction: Codable, Equatable {
 
 enum NotificationActionRules {
     static let categoryIdentifier = "NEW_MAIL"
+    static let unsubscribeCategoryIdentifier = "NEW_MAIL_UNSUBSCRIBE"
     /// Pending actions older than this are dropped without running.
     static let maxPendingAge: TimeInterval = 7 * 24 * 60 * 60
     static let nativeDeadline: TimeInterval = 25
     static let feedbackLifetime: TimeInterval = 5
+
+    static func isMailCategory(_ category: String) -> Bool {
+        category == categoryIdentifier || category == unsubscribeCategoryIdentifier
+    }
+
+    struct UnsubscribeTarget: Equatable {
+        var httpUrl: String?
+        var mailtoAddress: String?
+        var hasOneClick: Bool
+
+        var hasActionableTarget: Bool {
+            (httpUrl.map(NotificationActionRules.isSafeUnsubscribeUrl) ?? false) || mailtoAddress != nil
+        }
+
+        var canRunOneClickPost: Bool {
+            hasOneClick && (httpUrl.map(NotificationActionRules.isSafeUnsubscribeUrl) ?? false)
+        }
+    }
+
+    static func parseUnsubscribe(listUnsubscribe: String?, listUnsubscribePost: String?) -> UnsubscribeTarget {
+        guard let raw = listUnsubscribe?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return UnsubscribeTarget(httpUrl: nil, mailtoAddress: nil, hasOneClick: false)
+        }
+        let httpUrl = firstCapture(in: raw, pattern: #"<(https?://[^>]+)>"#)
+        let mailtoAddress = firstCapture(in: raw, pattern: #"<mailto:([^>]+)>"#)
+        let hasOneClick = listUnsubscribePost?.lowercased().contains("list-unsubscribe=one-click") ?? false
+        return UnsubscribeTarget(httpUrl: httpUrl, mailtoAddress: mailtoAddress, hasOneClick: hasOneClick)
+    }
+
+    private static func firstCapture(in text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        let value = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    static func isSafeUnsubscribeUrl(_ rawUrl: String) -> Bool {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              var host = url.host?.lowercased(), !host.isEmpty else { return false }
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        if host == "localhost" || host.hasSuffix(".localhost") || host == "0.0.0.0" || host == "::" || host == "::1" {
+            return false
+        }
+        let ipv4Parts = host.split(separator: ".")
+        if ipv4Parts.count == 4, ipv4Parts.allSatisfy({ Int($0) != nil }) {
+            let a = Int(ipv4Parts[0]) ?? -1
+            let b = Int(ipv4Parts[1]) ?? -1
+            if a == 0 || a == 10 || a == 127
+                || (a == 169 && b == 254)
+                || (a == 172 && b >= 16 && b <= 31)
+                || (a == 192 && b == 168)
+                || (a == 100 && b >= 64 && b <= 127) {
+                return false
+            }
+        }
+        if host.contains(":") {
+            if host.hasPrefix("fc") || host.hasPrefix("fd")
+                || host.hasPrefix("fe8") || host.hasPrefix("fe9")
+                || host.hasPrefix("fea") || host.hasPrefix("feb")
+                || host.hasPrefix("::ffff:") {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func parseMailtoUnsubscribe(_ mailtoAddress: String) -> (to: String, subject: String)? {
+        let trimmed = mailtoAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let to = headerValue(String(parts[0]))
+        guard !to.isEmpty, !to.contains(","), to.contains("@") else { return nil }
+        var subject = "unsubscribe"
+        if parts.count > 1 {
+            let query = String(parts[1])
+            for param in query.split(separator: "&") {
+                let kv = param.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                if kv.count == 2, kv[0].caseInsensitiveCompare("subject") == .orderedSame {
+                    let rawSubject = String(kv[1]).replacingOccurrences(of: "+", with: " ")
+                    let decoded = rawSubject.removingPercentEncoding ?? rawSubject
+                    let clean = headerValue(decoded)
+                    if !clean.isEmpty { subject = clean }
+                    break
+                }
+            }
+        }
+        return (to, subject)
+    }
 
     /// Same three-state wording as Android.
     static func feedbackTitle(_ action: MailNotificationAction, _ outcome: MailActionOutcome) -> String {
@@ -51,6 +149,9 @@ enum NotificationActionRules {
         case (.reply, .success): return "Reply sent"
         case (.reply, .queued): return "Will send reply when online"
         case (.reply, .failed): return "Couldn't send reply"
+        case (.unsubscribe, .success): return "Unsubscribed"
+        case (.unsubscribe, .queued): return "Will unsubscribe when online"
+        case (.unsubscribe, .failed): return "Couldn't unsubscribe"
         }
     }
 
@@ -92,7 +193,7 @@ enum NotificationActionRules {
         switch action {
         case .archive: return ["INBOX"]
         case .markRead: return ["UNREAD"]
-        case .reply: return nil
+        case .reply, .unsubscribe: return nil
         }
     }
 
@@ -301,17 +402,17 @@ enum NotificationActionRules {
     static func openContext(from userInfo: [AnyHashable: Any]) -> [String: String]? {
         let extra = userInfo["cap_extra"] as? [String: Any] ?? userInfo as? [String: Any] ?? [:]
         var context: [String: String] = [:]
-        for key in ["accountId", "threadId", "messageId", "fromAddress", "subject"] {
+        for key in ["accountId", "threadId", "messageId", "fromAddress", "subject", "listUnsubscribe", "listUnsubscribePost"] {
             if let value = extra[key] as? String, !value.isEmpty { context[key] = value }
         }
         guard context["accountId"] != nil || context["threadId"] != nil else { return nil }
         return context
     }
 
-    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, messageId: String?, fromAddress: String?, subject: String?)? {
+    static func context(from userInfo: [AnyHashable: Any]) -> (accountId: String, threadId: String, messageId: String?, fromAddress: String?, subject: String?, listUnsubscribe: String?, listUnsubscribePost: String?)? {
         guard let extra = openContext(from: userInfo),
               let accountId = extra["accountId"], let threadId = extra["threadId"] else { return nil }
-        return (accountId, threadId, extra["messageId"], extra["fromAddress"], extra["subject"])
+        return (accountId, threadId, extra["messageId"], extra["fromAddress"], extra["subject"], extra["listUnsubscribe"], extra["listUnsubscribePost"])
     }
 
     static func matchesThreadNotification(

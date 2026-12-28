@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   getAllAccounts: vi.fn(),
   iosInvoke: vi.fn(),
   showToast: vi.fn(),
+  executeUnsubscribe: vi.fn(),
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -61,6 +62,13 @@ vi.mock("../emailActions", () => ({
   markThreadRead: mocks.markThreadRead,
   sendEmail: mocks.sendEmail,
 }));
+vi.mock("../unsubscribe/unsubscribeManager", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../unsubscribe/unsubscribeManager")>();
+  return {
+    ...actual,
+    executeUnsubscribe: mocks.executeUnsubscribe,
+  };
+});
 vi.mock("@/platform/ios", () => ({
   iosNative: {
     addListener: (...args: unknown[]) => mocks.addMailNotificationListener(...args),
@@ -302,6 +310,35 @@ describe("Android notification actions and AI quick replies", () => {
     expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "mark_read", outcome: "failed" });
     expect(mocks.markThreadRead).toHaveBeenCalledTimes(1);
   });
+
+  it("executes unsubscribe action and archives after one-click success", async () => {
+    mocks.executeUnsubscribe.mockResolvedValue({ method: "http_post", success: true });
+    const { handleMailNotificationAction } = await import("./notificationManager");
+    await handleMailNotificationAction({
+      id: "unsub-1",
+      action: "unsubscribe",
+      context: {
+        accountId: "account-1",
+        threadId: "thread-1",
+        fromAddress: "news@example.com",
+        subject: "Weekly digest",
+        listUnsubscribe: "<https://news.example.com/unsub>",
+        listUnsubscribePost: "List-Unsubscribe=One-Click",
+      },
+    });
+
+    expect(mocks.executeUnsubscribe).toHaveBeenCalledWith(
+      "account-1",
+      "thread-1",
+      "news@example.com",
+      null,
+      "<https://news.example.com/unsub>",
+      "List-Unsubscribe=One-Click",
+    );
+    expect(mocks.archiveThread).toHaveBeenCalledWith("account-1", "thread-1", ["msg-1"]);
+    expect(mocks.showNotificationActionToast).toHaveBeenCalledWith({ action: "unsubscribe", outcome: "success" });
+    expect(mocks.acknowledgeNotificationAction).toHaveBeenCalledWith({ id: "unsub-1", outcome: "success" });
+  });
 });
 
 describe("iOS notification actions (shared handler)", () => {
@@ -310,6 +347,34 @@ describe("iOS notification actions (shared handler)", () => {
   });
 
   const context = { accountId: "account-1", threadId: "thread-1", fromAddress: "brian@example.com", subject: "Happy Thanksgiving" };
+
+  it("attaches NEW_MAIL_UNSUBSCRIBE on iOS when the email has an actionable List-Unsubscribe header", async () => {
+    vi.useFakeTimers();
+    const { queueNewEmailNotification } = await import("./notificationManager");
+    queueNewEmailNotification(
+      "Newsletter",
+      "Weekly digest",
+      "thread-unsub",
+      "account-1",
+      "news@example.com",
+      "Top stories",
+      1704067200000,
+      undefined,
+      { listUnsubscribe: "<https://news.example.com/unsub>", listUnsubscribePost: "List-Unsubscribe=One-Click" },
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.dynamicImportSettled();
+
+    expect(mocks.schedule).toHaveBeenCalledOnce();
+    expect(mocks.schedule.mock.calls[0]?.[0].notifications[0]).toMatchObject({
+      actionTypeId: "NEW_MAIL_UNSUBSCRIBE",
+      extra: expect.objectContaining({
+        threadId: "thread-unsub",
+        listUnsubscribe: "<https://news.example.com/unsub>",
+        listUnsubscribePost: "List-Unsubscribe=One-Click",
+      }),
+    });
+  });
 
   it("attaches the native NEW_MAIL category to iOS mail notifications with a thread", async () => {
     vi.useFakeTimers();

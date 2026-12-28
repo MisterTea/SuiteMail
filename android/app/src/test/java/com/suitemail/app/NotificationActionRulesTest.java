@@ -186,4 +186,35 @@ public class NotificationActionRulesTest {
             dir.delete();
         }
     }
+
+    @Test public void parsesUnsubscribeHeadersAndValidatesHttpsUrls() {
+        NotificationActionRules.UnsubscribeTarget oneClick = NotificationActionRules.parseUnsubscribe(
+            "<https://news.example.com/unsub?id=42>, <mailto:unsub@example.com?subject=Leave%20list>",
+            "List-Unsubscribe=One-Click"
+        );
+        assertTrue(oneClick.hasActionableTarget());
+        assertTrue(oneClick.canRunOneClickPost());
+        assertFalse(oneClick.requiresBrowserOnly());
+        assertEquals("https://news.example.com/unsub?id=42", oneClick.httpUrl);
+        assertEquals("unsub@example.com?subject=Leave%20list", oneClick.mailtoAddress);
+
+        String[] mailto = NotificationActionRules.parseMailtoUnsubscribe(oneClick.mailtoAddress);
+        assertNotNull(mailto);
+        assertEquals("unsub@example.com", mailto[0]);
+        assertEquals("Leave list", mailto[1]);
+
+        NotificationActionRules.UnsubscribeTarget browserOnly = NotificationActionRules.parseUnsubscribe(
+            "<https://news.example.com/preferences>",
+            ""
+        );
+        assertTrue(browserOnly.hasActionableTarget());
+        assertFalse(browserOnly.canRunOneClickPost());
+        assertTrue(browserOnly.requiresBrowserOnly());
+
+        assertFalse(NotificationActionRules.isSafeUnsubscribeUrl("http://news.example.com/unsub"));
+        assertFalse(NotificationActionRules.isSafeUnsubscribeUrl("https://127.0.0.1/unsub"));
+        assertFalse(NotificationActionRules.isSafeUnsubscribeUrl("https://localhost/unsub"));
+        assertFalse(NotificationActionRules.isSafeUnsubscribeUrl("https://192.168.1.5/unsub"));
+        assertTrue(NotificationActionRules.isSafeUnsubscribeUrl("https://news.example.com/unsub"));
+    }
 }

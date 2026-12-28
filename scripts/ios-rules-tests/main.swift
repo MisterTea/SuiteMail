@@ -38,6 +38,20 @@ check(R.feedbackTitle(.markRead, .failed) == "Couldn't mark as read", "read fail
 check(R.feedbackTitle(.reply, .success) == "Reply sent", "reply success")
 check(R.feedbackTitle(.reply, .queued) == "Will send reply when online", "reply queued")
 check(R.feedbackTitle(.reply, .failed) == "Couldn't send reply", "reply failed")
+check(R.feedbackTitle(.unsubscribe, .success) == "Unsubscribed", "unsubscribe success")
+check(R.feedbackTitle(.unsubscribe, .queued) == "Will unsubscribe when online", "unsubscribe queued")
+check(R.feedbackTitle(.unsubscribe, .failed) == "Couldn't unsubscribe", "unsubscribe failed")
+check(R.isMailCategory(R.categoryIdentifier), "NEW_MAIL is a mail category")
+check(R.isMailCategory(R.unsubscribeCategoryIdentifier), "NEW_MAIL_UNSUBSCRIBE is a mail category")
+let unsub = R.parseUnsubscribe(
+    listUnsubscribe: "<https://news.example.com/unsub>, <mailto:unsub@example.com?subject=Leave%20list>",
+    listUnsubscribePost: "List-Unsubscribe=One-Click"
+)
+check(unsub.hasActionableTarget && unsub.canRunOneClickPost, "one-click unsubscribe target")
+check(R.parseMailtoUnsubscribe(unsub.mailtoAddress ?? "")?.subject == "Leave list", "mailto subject decoded")
+check(!R.isSafeUnsubscribeUrl("http://news.example.com/unsub"), "blocks plaintext http")
+check(!R.isSafeUnsubscribeUrl("https://127.0.0.1/unsub"), "blocks loopback")
+check(R.isSafeUnsubscribeUrl("https://news.example.com/unsub"), "allows public https")
 
 // HTTP outcomes. A send is never retried when Gmail may have accepted it.
 check(R.outcome(forStatus: 200, isSend: false) == .success, "200")

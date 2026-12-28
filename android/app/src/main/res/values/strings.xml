@@ -9,6 +9,7 @@
     <string name="notification_action_mark_read">Mark as read</string>
     <string name="notification_action_reply">Reply</string>
     <string name="notification_action_reply_hint">Write a reply…</string>
+    <string name="notification_action_unsubscribe">Unsubscribe</string>
     <string name="notification_toast_archived">Archived</string>
     <string name="notification_toast_archive_queued">Will archive when online</string>
     <string name="notification_toast_archive_failed">Couldn\'t archive</string>
@@ -18,4 +19,7 @@
     <string name="notification_toast_replied">Reply sent</string>
     <string name="notification_toast_reply_queued">Will send reply when online</string>
     <string name="notification_toast_reply_failed">Couldn\'t send reply</string>
+    <string name="notification_toast_unsubscribed">Unsubscribed</string>
+    <string name="notification_toast_unsubscribe_queued">Will unsubscribe when online</string>
+    <string name="notification_toast_unsubscribe_failed">Couldn\'t unsubscribe</string>
 </resources>

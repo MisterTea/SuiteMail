@@ -1,5 +1,6 @@
 package com.suitemail.app;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Base64;
@@ -7,6 +8,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -40,6 +43,115 @@ final class NotificationActionRules {
             this.inReplyTo = inReplyTo;
             this.references = references;
         }
+    }
+
+    static final class UnsubscribeTarget {
+        final String httpUrl;
+        final String mailtoAddress;
+        final boolean hasOneClick;
+
+        UnsubscribeTarget(String httpUrl, String mailtoAddress, boolean hasOneClick) {
+            this.httpUrl = httpUrl;
+            this.mailtoAddress = mailtoAddress;
+            this.hasOneClick = hasOneClick;
+        }
+
+        boolean hasActionableTarget() {
+            return (httpUrl != null && isSafeUnsubscribeUrl(httpUrl)) || mailtoAddress != null;
+        }
+
+        boolean canRunOneClickPost() {
+            return hasOneClick && httpUrl != null && isSafeUnsubscribeUrl(httpUrl);
+        }
+
+        boolean requiresBrowserOnly() {
+            return !canRunOneClickPost() && mailtoAddress == null && httpUrl != null && isSafeUnsubscribeUrl(httpUrl);
+        }
+    }
+
+    private static final Pattern UNSUB_HTTP_PATTERN = Pattern.compile("<(https?://[^>]+)>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern UNSUB_MAILTO_PATTERN = Pattern.compile("<mailto:([^>]+)>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IPV4_PATTERN = Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
+
+    static UnsubscribeTarget parseUnsubscribe(String listUnsubscribe, String listUnsubscribePost) {
+        if (listUnsubscribe == null || listUnsubscribe.trim().isEmpty()) {
+            return new UnsubscribeTarget(null, null, false);
+        }
+        Matcher httpMatcher = UNSUB_HTTP_PATTERN.matcher(listUnsubscribe);
+        String httpUrl = httpMatcher.find() ? httpMatcher.group(1).trim() : null;
+        Matcher mailtoMatcher = UNSUB_MAILTO_PATTERN.matcher(listUnsubscribe);
+        String mailtoAddress = mailtoMatcher.find() ? mailtoMatcher.group(1).trim() : null;
+        if (mailtoAddress != null && mailtoAddress.isEmpty()) mailtoAddress = null;
+        boolean hasOneClick = listUnsubscribePost != null
+            && listUnsubscribePost.toLowerCase(Locale.US).contains("list-unsubscribe=one-click");
+        return new UnsubscribeTarget(httpUrl, mailtoAddress, hasOneClick);
+    }
+
+    /**
+     * Validate an unsubscribe URL against RFC 8058 §3.1 and SSRF protections:
+     * HTTPS only and no loopback, link-local, or private RFC 1918 / ULA addresses.
+     */
+    static boolean isSafeUnsubscribeUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        URI uri;
+        try {
+            uri = URI.create(rawUrl.trim());
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) return false;
+        host = host.replaceAll("^\\[|\\]$", "").toLowerCase(Locale.US);
+        if (host.equals("localhost") || host.endsWith(".localhost")
+                || host.equals("0.0.0.0") || host.equals("::") || host.equals("::1")) {
+            return false;
+        }
+        Matcher ipv4 = IPV4_PATTERN.matcher(host);
+        if (ipv4.matches()) {
+            int a = Integer.parseInt(ipv4.group(1));
+            int b = Integer.parseInt(ipv4.group(2));
+            if (a == 0 || a == 10 || a == 127
+                    || (a == 169 && b == 254)
+                    || (a == 172 && b >= 16 && b <= 31)
+                    || (a == 192 && b == 168)
+                    || (a == 100 && b >= 64 && b <= 127)) {
+                return false;
+            }
+        }
+        if (host.contains(":")) {
+            if (host.startsWith("fc") || host.startsWith("fd")
+                    || host.startsWith("fe8") || host.startsWith("fe9")
+                    || host.startsWith("fea") || host.startsWith("feb")
+                    || host.startsWith("::ffff:")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static String[] parseMailtoUnsubscribe(String mailtoAddress) {
+        if (mailtoAddress == null || mailtoAddress.trim().isEmpty()) return null;
+        int q = mailtoAddress.indexOf('?');
+        String to = (q >= 0 ? mailtoAddress.substring(0, q) : mailtoAddress).trim();
+        to = sanitizeHeaderValue(to);
+        if (to.isEmpty() || to.contains(",") || !to.contains("@")) return null;
+        String subject = "unsubscribe";
+        if (q >= 0 && q + 1 < mailtoAddress.length()) {
+            String query = mailtoAddress.substring(q + 1);
+            for (String param : query.split("&")) {
+                int eq = param.indexOf('=');
+                if (eq > 0 && "subject".equalsIgnoreCase(param.substring(0, eq))) {
+                    try {
+                        String decoded = java.net.URLDecoder.decode(param.substring(eq + 1), StandardCharsets.UTF_8.name());
+                        String clean = sanitizeHeaderValue(decoded);
+                        if (!clean.isEmpty()) subject = clean;
+                    } catch (Exception ignored) {}
+                    break;
+                }
+            }
+        }
+        return new String[]{to, subject};
     }
 
     private NotificationActionRules() {}

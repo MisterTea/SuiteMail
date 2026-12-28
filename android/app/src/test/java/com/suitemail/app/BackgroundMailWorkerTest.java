@@ -118,6 +118,24 @@ public class BackgroundMailWorkerTest {
         assertEquals("Hello, team!", note.preview(null, BackgroundMailWorker.SummaryMode.HEURISTIC));
     }
 
+    @Test public void resolvesSenderForSummaryFromNameOrAddress() {
+        BackgroundMailWorker.NotifiableMessage named = new BackgroundMailWorker.NotifiableMessage(
+            "m1", "t1", "Brian Baraty", "brian@example.com", "Hi", "snippet", 0L, () -> "");
+        assertEquals("Brian Baraty", named.senderForSummary());
+
+        BackgroundMailWorker.NotifiableMessage bareAddress = new BackgroundMailWorker.NotifiableMessage(
+            "m2", "t2", "press@rahewitt.com", "press@rahewitt.com", "Hi", "snippet", 0L, () -> "");
+        assertEquals("press@rahewitt.com", bareAddress.senderForSummary());
+
+        BackgroundMailWorker.NotifiableMessage fallback = new BackgroundMailWorker.NotifiableMessage(
+            "m3", "t3", "New mail", "sender@example.com", "Hi", "snippet", 0L, () -> "");
+        assertEquals("sender@example.com", fallback.senderForSummary());
+
+        BackgroundMailWorker.NotifiableMessage unknown = new BackgroundMailWorker.NotifiableMessage(
+            "m4", "t4", "New mail", "", "Hi", "snippet", 0L, () -> "");
+        assertEquals("Unknown", unknown.senderForSummary());
+    }
+
     @Test public void encryptsAndDecryptsCredentialsWithAesGcm() throws Exception {
         byte[] key = new byte[32];
         for (int i = 0; i < key.length; i++) key[i] = (byte) (i + 1);

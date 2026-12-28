@@ -189,6 +189,9 @@ public class NotificationActionWorker extends Worker {
         }
 
         String provider = AppDatabase.string(account, "provider");
+        if ("unsubscribe".equals(action)) {
+            return executeUnsubscribeAction(account, provider, ctx, deviceKey);
+        }
         if ("gmail_api".equals(provider)) {
             return executeGmailAction(account, item, ctx);
         }
@@ -199,6 +202,145 @@ public class NotificationActionWorker extends Worker {
             return executeMicrosoftAction(account, provider, item, ctx, deviceKey);
         }
         return ExecutionStatus.DEFERRED_TO_JS;
+    }
+
+    private ExecutionStatus executeUnsubscribeAction(JSONObject account, String provider, JSONObject ctx, byte[] deviceKey) {
+        String accountId = AppDatabase.string(account, "id");
+        String email = AppDatabase.string(account, "email");
+        String threadId = ctx.optString("threadId", "").trim();
+        String listUnsubscribe = ctx.optString("listUnsubscribe", "").trim();
+        String listUnsubscribePost = ctx.optString("listUnsubscribePost", "").trim();
+        String fromAddress = ctx.optString("fromAddress", "").trim();
+        String fromName = "";
+
+        if (listUnsubscribe.isEmpty() || fromAddress.isEmpty()) {
+            try {
+                JSONArray rows = AppDatabase.select(
+                    context,
+                    "SELECT list_unsubscribe, list_unsubscribe_post, from_address, from_name FROM messages "
+                        + "WHERE account_id = $1 AND thread_id = $2 AND list_unsubscribe IS NOT NULL "
+                        + "ORDER BY date DESC LIMIT 1",
+                    accountId, threadId
+                );
+                if (rows.length() > 0) {
+                    JSONObject row = rows.getJSONObject(0);
+                    if (listUnsubscribe.isEmpty()) listUnsubscribe = AppDatabase.string(row, "list_unsubscribe");
+                    if (listUnsubscribePost.isEmpty()) listUnsubscribePost = AppDatabase.string(row, "list_unsubscribe_post");
+                    if (fromAddress.isEmpty()) fromAddress = AppDatabase.string(row, "from_address");
+                    fromName = AppDatabase.string(row, "from_name");
+                }
+            } catch (Exception ignored) {}
+        }
+
+        NotificationActionRules.UnsubscribeTarget target =
+            NotificationActionRules.parseUnsubscribe(listUnsubscribe, listUnsubscribePost);
+        if (!target.hasActionableTarget()) return ExecutionStatus.FAILED;
+
+        boolean transientHttpFailure = false;
+        if (target.canRunOneClickPost()) {
+            try {
+                HttpURLConnection conn = (HttpURLConnection) new URL(target.httpUrl).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(10_000);
+                conn.setReadTimeout(10_000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                byte[] payload = "List-Unsubscribe=One-Click".getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(payload.length);
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(payload);
+                }
+                int status = conn.getResponseCode();
+                conn.disconnect();
+                if (status >= 200 && status < 300) {
+                    recordUnsubscribeSuccess(accountId, threadId, fromAddress, fromName, "http_post", target.httpUrl);
+                    bestEffortArchiveAfterUnsubscribe(account, provider, ctx, deviceKey);
+                    return ExecutionStatus.SUCCESS;
+                }
+                if (status == 429 || status == 408 || (status >= 500 && status < 600)) {
+                    transientHttpFailure = true;
+                }
+            } catch (IOException io) {
+                transientHttpFailure = true;
+            }
+        }
+
+        if (target.mailtoAddress != null) {
+            String[] mailto = NotificationActionRules.parseMailtoUnsubscribe(target.mailtoAddress);
+            if (mailto != null && "gmail_api".equals(provider) && email != null && !email.isEmpty()) {
+                try {
+                    String domain = email.contains("@") ? email.substring(email.indexOf('@') + 1) : "suitemail.local";
+                    NotificationActionRules.ReplyTarget sendTarget =
+                        new NotificationActionRules.ReplyTarget(mailto[0], mailto[1], null, null);
+                    String mime = NotificationActionRules.buildReplyMime(
+                        email, sendTarget, "unsubscribe", null, domain, System.currentTimeMillis(), UUID.randomUUID().toString()
+                    );
+                    JSONObject body = new JSONObject().put("raw", NotificationActionRules.base64Url(mime));
+                    HttpResponse sendResp = gmailRequest(email, "/messages/send", "POST", body.toString());
+                    if (sendResp.status >= 200 && sendResp.status < 300) {
+                        recordUnsubscribeSuccess(accountId, threadId, fromAddress, fromName, "mailto", target.mailtoAddress);
+                        bestEffortArchiveAfterUnsubscribe(account, provider, ctx, deviceKey);
+                        return ExecutionStatus.SUCCESS;
+                    }
+                    return ExecutionStatus.FAILED;
+                } catch (TransientAuthException transientErr) {
+                    return ExecutionStatus.RETRY;
+                } catch (Exception ignored) {
+                    return ExecutionStatus.FAILED;
+                }
+            }
+            if (mailto != null) {
+                return ExecutionStatus.DEFERRED_TO_JS;
+            }
+        }
+
+        return transientHttpFailure ? ExecutionStatus.RETRY : ExecutionStatus.FAILED;
+    }
+
+    private void recordUnsubscribeSuccess(
+        String accountId,
+        String threadId,
+        String fromAddress,
+        String fromName,
+        String method,
+        String url
+    ) {
+        if (fromAddress == null || fromAddress.isEmpty()) return;
+        try {
+            long nowSec = System.currentTimeMillis() / 1000L;
+            AppDatabase.transaction(
+                context,
+                new Object[]{
+                    "INSERT INTO unsubscribe_actions (id, account_id, thread_id, from_address, from_name, method, unsubscribe_url, status, unsubscribed_at) "
+                        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
+                        + "ON CONFLICT(account_id, from_address) DO UPDATE SET "
+                        + "status = $8, unsubscribed_at = $9, method = $6, thread_id = $3",
+                    UUID.randomUUID().toString(),
+                    accountId,
+                    threadId,
+                    fromAddress.trim().toLowerCase(Locale.US),
+                    (fromName == null || fromName.isEmpty()) ? null : fromName,
+                    method,
+                    url,
+                    "unsubscribed",
+                    nowSec
+                }
+            );
+        } catch (Exception ignored) {}
+    }
+
+    private void bestEffortArchiveAfterUnsubscribe(JSONObject account, String provider, JSONObject ctx, byte[] deviceKey) {
+        try {
+            JSONObject archiveItem = new JSONObject().put("action", "archive");
+            if ("gmail_api".equals(provider)) {
+                executeGmailAction(account, archiveItem, ctx);
+            } else if ("imap".equals(provider)) {
+                executeImapAction(account, archiveItem, ctx, deviceKey);
+            } else if ("msgraph".equals(provider) || "ews".equals(provider)) {
+                executeMicrosoftAction(account, provider, archiveItem, ctx, deviceKey);
+            }
+        } catch (Exception ignored) {}
     }
 
     private ExecutionStatus executeGmailAction(JSONObject account, JSONObject item, JSONObject ctx) {

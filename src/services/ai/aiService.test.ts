@@ -74,7 +74,7 @@ describe("Android email summaries", () => {
       expect(platformInvoke).toHaveBeenLastCalledWith("summarize_mail", {
         subject: "Visit the lab?",
         body: "Hey Jason, I'll be free by 10:30.\n\nThanks, William.",
-        modelBody: "From: William Baxter\nHey Jason, I'll be free by 10:30.\n\nFrom: Jason\nThanks, William.",
+        modelBody: "From: William Baxter\nI'll be free by 10:30.\n\nFrom: Jason\nThanks, William.",
         useModel: true,
         preview: false,
       });
@@ -136,12 +136,51 @@ describe("Android email summaries", () => {
         ].join("\n\n"),
         modelBody: [
           "From: David Collins",
-          "Hello Jason ,",
-          "",
           "Just wanted to bring my previous email back to the top of your inbox. Would you be open to a brief discussion this week or next?",
           "",
           "Just wanted to follow up. Want to hear more?",
         ].join("\n"),
+        useModel: true,
+        preview: true,
+      });
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("strips recipient greetings including bare vocatives before sending to Android model", async () => {
+    const platform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    try {
+      vi.mocked(getMailboxAiBoolean).mockResolvedValue(true);
+      vi.mocked(platformInvoke).mockResolvedValue({
+        text: "press@rahewitt.com asks how to test for a lost friendship.",
+        generated: true,
+      });
+      const listenerQuestion = [
+        {
+          subject: "Episode 190 question: how would you test for a lost friendship?",
+          from_name: null,
+          from_address: "press@rahewitt.com",
+          body_text: "Patrick and Jason,\n\nHow would you test for a lost friendship?",
+        },
+      ] as DbMessage[];
+
+      vi.mocked(getMessagesForThread).mockResolvedValue(listenerQuestion);
+      await summarizeInboxThread(
+        {
+          accountId: "mailbox",
+          id: "ep190",
+          subject: "Episode 190 question: how would you test for a lost friendship?",
+          lastMessageAt: 1,
+          messageCount: 1,
+        },
+        new AbortController().signal,
+      );
+
+      expect(platformInvoke).toHaveBeenLastCalledWith("summarize_mail", {
+        subject: "Episode 190 question: how would you test for a lost friendship?",
+        body: "Patrick and Jason,\n\nHow would you test for a lost friendship?",
+        modelBody: "From: press@rahewitt.com\nHow would you test for a lost friendship?",
         useModel: true,
         preview: true,
       });

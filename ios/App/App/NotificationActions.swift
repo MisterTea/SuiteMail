@@ -111,10 +111,15 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let reply = UNTextInputNotificationAction(identifier: MailNotificationAction.reply.rawValue, title: "Reply",
                                                   options: [], icon: UNNotificationActionIcon(systemImageName: "arrowshape.turn.up.left"),
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Write a reply…")
+        let unsubscribe = UNNotificationAction(identifier: MailNotificationAction.unsubscribe.rawValue, title: "Unsubscribe",
+                                               options: [], icon: UNNotificationActionIcon(systemImageName: "envelope.badge.minus"))
         let category = UNNotificationCategory(identifier: NotificationActionRules.categoryIdentifier,
                                               actions: [reply, archive, markRead], intentIdentifiers: [],
                                               options: [.hiddenPreviewsShowTitle])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        let unsubscribeCategory = UNNotificationCategory(identifier: NotificationActionRules.unsubscribeCategoryIdentifier,
+                                                         actions: [unsubscribe, archive, markRead], intentIdentifiers: [],
+                                                         options: [.hiddenPreviewsShowTitle])
+        UNUserNotificationCenter.current().setNotificationCategories([category, unsubscribeCategory])
     }
 
     /// Called at launch, before the web view exists, so background action launches are never dropped.
@@ -183,7 +188,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         guard let action = MailNotificationAction(rawValue: response.actionIdentifier),
-              content.categoryIdentifier == NotificationActionRules.categoryIdentifier else {
+              NotificationActionRules.isMailCategory(content.categoryIdentifier) else {
             if let router {
                 router.userNotificationCenter(UNUserNotificationCenter.current(), didReceive: response, withCompletionHandler: done)
             } else {
@@ -218,6 +223,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         let item = PendingNotificationAction(
             id: UUID().uuidString, action: action, accountId: context.accountId, threadId: context.threadId,
             messageId: context.messageId, fromAddress: context.fromAddress, subject: context.subject,
+            listUnsubscribe: context.listUnsubscribe, listUnsubscribePost: context.listUnsubscribePost,
             replyText: text?.isEmpty == false ? text : nil, notificationId: request.identifier,
             title: content.title, subtitle: content.subtitle.isEmpty ? nil : content.subtitle,
             body: content.body, created: Date(), inFlightUntil: nil)
@@ -312,6 +318,8 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         if let messageId = item.messageId { context["messageId"] = messageId }
         if let from = item.fromAddress { context["fromAddress"] = from }
         if let subject = item.subject { context["subject"] = subject }
+        if let listUnsubscribe = item.listUnsubscribe { context["listUnsubscribe"] = listUnsubscribe }
+        if let listUnsubscribePost = item.listUnsubscribePost { context["listUnsubscribePost"] = listUnsubscribePost }
         var payload: [String: Any] = ["id": item.id, "action": item.action.rawValue, "context": context]
         if let text = item.replyText { payload["replyText"] = text }
         return payload
@@ -385,10 +393,19 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
         var extra: [String: String] = ["accountId": item.accountId, "threadId": item.threadId]
         if let from = item.fromAddress { extra["fromAddress"] = from }
         if let subject = item.subject { extra["subject"] = subject }
+        if let listUnsubscribe = item.listUnsubscribe { extra["listUnsubscribe"] = listUnsubscribe }
+        if let listUnsubscribePost = item.listUnsubscribePost { extra["listUnsubscribePost"] = listUnsubscribePost }
         var info: [String: Any] = ["suitemail_feedback": outcome.rawValue, "cap_extra": extra]
         for (key, value) in extra { info[key] = value }
         content.userInfo = info
-        if keepActions { content.categoryIdentifier = NotificationActionRules.categoryIdentifier }
+        if keepActions {
+            let canUnsubscribe = NotificationActionRules.parseUnsubscribe(
+                listUnsubscribe: item.listUnsubscribe, listUnsubscribePost: item.listUnsubscribePost
+            ).hasActionableTarget
+            content.categoryIdentifier = canUnsubscribe
+                ? NotificationActionRules.unsubscribeCategoryIdentifier
+                : NotificationActionRules.categoryIdentifier
+        }
         let request = UNNotificationRequest(identifier: item.notificationId, content: content, trigger: nil)
         do {
             try await UNUserNotificationCenter.current().add(request)
@@ -458,6 +475,10 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
             provider = foundProvider
         } catch { return .queued }
 
+        if item.action == .unsubscribe {
+            return await executeUnsubscribe(item, account: account, provider: provider, email: email)
+        }
+
         switch provider {
         case "gmail_api":
             return await executeGmail(item, email: email)
@@ -467,6 +488,127 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
             return await executeMicrosoft(item, account: account, provider: provider, email: email)
         default:
             return .queued
+        }
+    }
+
+    private func executeUnsubscribe(_ item: PendingNotificationAction, account: [String: Any], provider: String, email: String) async -> MailActionOutcome {
+        var listUnsubscribe = item.listUnsubscribe ?? ""
+        var listUnsubscribePost = item.listUnsubscribePost
+        var fromAddress = item.fromAddress ?? ""
+        var fromName: String? = nil
+
+        if listUnsubscribe.isEmpty || fromAddress.isEmpty {
+            if let rows = try? await Self.select(
+                """
+                SELECT list_unsubscribe, list_unsubscribe_post, from_address, from_name FROM messages
+                WHERE account_id = $1 AND thread_id = $2 AND list_unsubscribe IS NOT NULL
+                ORDER BY date DESC LIMIT 1
+                """,
+                [item.accountId, item.threadId]
+            ), let row = rows.first {
+                if listUnsubscribe.isEmpty { listUnsubscribe = row["list_unsubscribe"] as? String ?? "" }
+                if listUnsubscribePost == nil { listUnsubscribePost = row["list_unsubscribe_post"] as? String }
+                if fromAddress.isEmpty { fromAddress = row["from_address"] as? String ?? "" }
+                fromName = row["from_name"] as? String
+            }
+        }
+
+        let target = NotificationActionRules.parseUnsubscribe(listUnsubscribe: listUnsubscribe, listUnsubscribePost: listUnsubscribePost)
+        guard target.hasActionableTarget else { return .failed }
+
+        var transientFailure = false
+        if target.canRunOneClickPost, let rawUrl = target.httpUrl, let url = URL(string: rawUrl) {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 10
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data("List-Unsubscribe=One-Click".utf8)
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse {
+                    if (200..<300).contains(http.statusCode) {
+                        await recordUnsubscribeSuccess(item: item, fromAddress: fromAddress, fromName: fromName, method: "http_post", url: rawUrl)
+                        await bestEffortArchiveAfterUnsubscribe(item, account: account, provider: provider, email: email)
+                        return .success
+                    }
+                    if http.statusCode == 429 || http.statusCode == 408 || (500..<600).contains(http.statusCode) {
+                        transientFailure = true
+                    }
+                }
+            } catch {
+                transientFailure = true
+            }
+        }
+
+        if let mailtoRaw = target.mailtoAddress, let mailto = NotificationActionRules.parseMailtoUnsubscribe(mailtoRaw) {
+            if provider == "gmail_api" {
+                do {
+                    let domain = email.split(separator: "@").last.map(String.init) ?? "suitemail.local"
+                    let sendTarget = NotificationActionRules.ReplyTarget(recipient: mailto.to, subject: mailto.subject, inReplyTo: nil, references: nil)
+                    let mime = NotificationActionRules.replyMIME(
+                        from: email, target: sendTarget, text: "unsubscribe", signatureHTML: nil, messageIdDomain: domain
+                    )
+                    let sent = try await gmail(email, "/messages/send", method: "POST", json: ["raw": NotificationActionRules.base64URL(mime)])
+                    if (200..<300).contains(sent.status) {
+                        await recordUnsubscribeSuccess(item: item, fromAddress: fromAddress, fromName: fromName, method: "mailto", url: mailtoRaw)
+                        await bestEffortArchiveAfterUnsubscribe(item, account: account, provider: provider, email: email)
+                        return .success
+                    }
+                    return .failed
+                } catch {
+                    return NotificationActionRules.outcome(forError: error, isSend: true)
+                }
+            }
+            return .queued
+        }
+
+        if target.httpUrl != nil {
+            return .queued
+        }
+        return transientFailure ? .queued : .failed
+    }
+
+    private func recordUnsubscribeSuccess(item: PendingNotificationAction, fromAddress: String, fromName: String?, method: String, url: String) async {
+        let normalized = fromAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        let now = Int64(Date().timeIntervalSince1970)
+        let params: [Any] = [
+            UUID().uuidString,
+            item.accountId,
+            item.threadId,
+            normalized,
+            fromName ?? NSNull(),
+            method,
+            url,
+            "unsubscribed",
+            now,
+        ]
+        let query = """
+            INSERT INTO unsubscribe_actions (id, account_id, thread_id, from_address, from_name, method, unsubscribe_url, status, unsubscribed_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT(account_id, from_address) DO UPDATE SET
+              status = $8, unsubscribed_at = $9, method = $6, thread_id = $3
+            """
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            MailCore.database.async {
+                _ = try? MailCore.call("db_execute", ["query": query, "params": params])
+                continuation.resume()
+            }
+        }
+    }
+
+    private func bestEffortArchiveAfterUnsubscribe(_ item: PendingNotificationAction, account: [String: Any], provider: String, email: String) async {
+        var archiveItem = item
+        archiveItem.action = .archive
+        switch provider {
+        case "gmail_api":
+            _ = await executeGmail(archiveItem, email: email)
+        case "imap":
+            _ = await executeImap(archiveItem, account: account, email: email)
+        case "msgraph", "ews":
+            _ = await executeMicrosoft(archiveItem, account: account, provider: provider, email: email)
+        default:
+            break
         }
     }
 
@@ -572,6 +714,9 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
                 }
                 await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
                 return .success
+
+            case .unsubscribe:
+                return .queued
             }
         } catch {
             return classifyCoreError(error, isSend: item.action == .reply)
@@ -620,6 +765,9 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
                 }
                 await applyLocalDbSuccess(accountId: item.accountId, threadId: item.threadId, action: .markRead)
                 return .success
+
+            case .unsubscribe:
+                return .queued
             }
         } catch {
             return classifyCoreError(error, isSend: item.action == .reply)
@@ -737,7 +885,7 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate {
                     ))
                 }
                 _ = try await BackgroundMail.committed(statements)
-            case .reply:
+            case .reply, .unsubscribe:
                 break
             }
         } catch {

@@ -26,12 +26,13 @@ import { buildRawEmail } from "../../utils/emailBuilder";
 import { upsertContact } from "../db/contacts";
 import { isAppReady, whenAppReady } from "../appReady";
 import { rememberThreadHint } from "./openHints";
+import { executeUnsubscribe, isSafeUnsubscribeUrl, parseUnsubscribeHeaders } from "../unsubscribe/unsubscribeManager";
 
 let nextNotificationId = Date.now() % 1_000_000_000;
 const SUMMARY_TIMEOUT_MS = 20_000;
 const SMART_REPLIES_TIMEOUT_MS = 5_000;
 
-export type MailNotificationActionType = "archive" | "mark_read" | "reply";
+export type MailNotificationActionType = "archive" | "mark_read" | "reply" | "unsubscribe";
 export type NotificationActionToastOutcome = "success" | "queued" | "failed";
 
 export interface MailNotificationActionEvent {
@@ -46,8 +47,15 @@ export type AndroidNotificationActionType = MailNotificationActionType;
 /** @deprecated Use MailNotificationActionEvent. */
 export type AndroidNotificationActionEvent = MailNotificationActionEvent;
 
-/** iOS: category registered natively (NotificationActions.swift) that carries Archive / Mark as read / Reply. */
+/** iOS: categories registered natively (NotificationActions.swift) carrying Archive / Mark as read / Reply (or Unsubscribe). */
 export const IOS_MAIL_NOTIFICATION_CATEGORY = "NEW_MAIL";
+export const IOS_MAIL_NOTIFICATION_UNSUBSCRIBE_CATEGORY = "NEW_MAIL_UNSUBSCRIBE";
+
+function hasActionableUnsubscribe(context?: NotificationContext): boolean {
+  if (!context?.listUnsubscribe) return false;
+  const parsed = parseUnsubscribeHeaders(context.listUnsubscribe, context.listUnsubscribePost ?? null);
+  return Boolean((parsed.httpUrl && isSafeUnsubscribeUrl(parsed.httpUrl)) || parsed.mailtoAddress);
+}
 
 /**
  * The native side of mail notification actions. Android implements it in SuiteMailPlugin.java ("SuiteMail"),
@@ -240,7 +248,10 @@ async function notifyPlatform(
     if (platform === "android" || platform === "ios") {
       if ((await LocalNotifications.checkPermissions()).display !== "granted") return;
       const preview = snippet === undefined ? "" : await getNotificationPreview(snippet, context);
-      const smartReplies = platform === "android" && snippet !== undefined ? await getNotificationSmartReplies(context) : [];
+      const canUnsubscribe = hasActionableUnsubscribe(context);
+      const smartReplies = platform === "android" && snippet !== undefined && !canUnsubscribe
+        ? await getNotificationSmartReplies(context)
+        : [];
       if (!(await areMailboxNotificationsEnabled(accountId))) return;
       const formattedBody = preview ? `${body} — ${preview}` : body;
       const largeBody = preview ? `${body}\n${preview}` : undefined;
@@ -269,7 +280,9 @@ async function notifyPlatform(
           body: formattedBody,
           ...(largeBody ? { largeBody } : {}),
           ...(platform === "android" ? { smallIcon: "ic_launcher_foreground", isExactNotification: false } : {}),
-          ...(platform === "ios" && context?.threadId && context.accountId ? { actionTypeId: IOS_MAIL_NOTIFICATION_CATEGORY } : {}),
+          ...(platform === "ios" && context?.threadId && context.accountId
+            ? { actionTypeId: canUnsubscribe ? IOS_MAIL_NOTIFICATION_UNSUBSCRIBE_CATEGORY : IOS_MAIL_NOTIFICATION_CATEGORY }
+            : {}),
           ...(platform === "ios" && mailboxGroup ? { threadIdentifier: mailboxGroup } : {}),
           group: mailboxGroup,
           extra: context ?? {},
@@ -304,6 +317,8 @@ interface NotificationContext {
   accountId?: string;
   fromAddress?: string;
   subject?: string;
+  listUnsubscribe?: string;
+  listUnsubscribePost?: string;
 }
 
 let lastNotificationContext: NotificationContext | null = null;
@@ -673,6 +688,7 @@ export function queueNewEmailNotification(
   snippet = "",
   timestamp?: number | string | Date,
   gmailMessageId?: string,
+  unsubscribe?: { listUnsubscribe?: string | null; listUnsubscribePost?: string | null },
 ): void {
   // Serialize preference checks + batch updates per account so concurrent
   // sync arrivals cannot each open their own batch.
@@ -701,7 +717,16 @@ export function queueNewEmailNotification(
         if (android && !(await android.claimGmailArrival({ accountId, messageId: gmailMessageId })).claimed) return;
       }
 
-      const ctx = { threadId, accountId, fromAddress, subject };
+      const listUnsubscribe = unsubscribe?.listUnsubscribe?.trim() || undefined;
+      const listUnsubscribePost = unsubscribe?.listUnsubscribePost?.trim() || undefined;
+      const ctx: NotificationContext = {
+        threadId,
+        accountId,
+        fromAddress,
+        subject,
+        ...(listUnsubscribe ? { listUnsubscribe } : {}),
+        ...(listUnsubscribePost ? { listUnsubscribePost } : {}),
+      };
       lastNotificationContext = ctx;
       const emailTimestamp = normalizeNotificationTimestamp(timestamp);
       const notification = { from, subject, snippet, ctx, timestamp: emailTimestamp };
@@ -894,6 +919,7 @@ const NOTIFICATION_ACTION_TOAST_MESSAGES: Record<MailNotificationActionType, Rec
   archive: { success: "Archived", queued: "Will archive when online", failed: "Couldn't archive" },
   mark_read: { success: "Marked as read", queued: "Will mark as read when online", failed: "Couldn't mark as read" },
   reply: { success: "Reply sent", queued: "Will send reply when online", failed: "Couldn't send reply" },
+  unsubscribe: { success: "Unsubscribed", queued: "Will unsubscribe when online", failed: "Couldn't unsubscribe" },
 };
 
 /** Same wording as Android's notification_toast_* strings and the iOS native feedback. */
@@ -961,6 +987,39 @@ export async function handleMailNotificationAction(event: MailNotificationAction
     if (event.action === "mark_read") {
       const result = await markThreadRead(accountId, threadId, messageIds, true);
       await toast(notificationActionToastOutcome(result));
+      return;
+    }
+
+    if (event.action === "unsubscribe") {
+      const unsubMessage = [...messages].reverse().find((m) => m.list_unsubscribe);
+      const listUnsubscribe = event.context?.listUnsubscribe ?? unsubMessage?.list_unsubscribe ?? null;
+      const listUnsubscribePost = event.context?.listUnsubscribePost ?? unsubMessage?.list_unsubscribe_post ?? null;
+      if (!listUnsubscribe) {
+        await toast("failed");
+        return;
+      }
+      const fromAddress = unsubMessage?.from_address ?? event.context?.fromAddress ?? "unknown";
+      const fromName = unsubMessage?.from_name ?? null;
+      const result = await executeUnsubscribe(
+        accountId,
+        threadId,
+        fromAddress,
+        fromName,
+        listUnsubscribe,
+        listUnsubscribePost,
+      );
+      if (result.success) {
+        if (result.method !== "browser") {
+          try {
+            await archiveThread(accountId, threadId, messageIds);
+          } catch {
+            // Best-effort archive after successful unsubscribe
+          }
+        }
+        await toast("success");
+      } else {
+        await toast("failed");
+      }
       return;
     }
 

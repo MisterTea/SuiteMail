@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -43,6 +44,7 @@ final class MailNotifications {
     static final String ACTION_ARCHIVE = "com.suitemail.app.action.NOTIFICATION_ARCHIVE";
     static final String ACTION_MARK_READ = "com.suitemail.app.action.NOTIFICATION_MARK_READ";
     static final String ACTION_REPLY = "com.suitemail.app.action.NOTIFICATION_REPLY";
+    static final String ACTION_UNSUBSCRIBE = "com.suitemail.app.action.NOTIFICATION_UNSUBSCRIBE";
     static final String KEY_REPLY_TEXT = "suitemail.notification.reply_text";
 
     private static final String PREFS_NAME = "suitemail_notification_actions";
@@ -109,6 +111,7 @@ final class MailNotifications {
         if (ACTION_ARCHIVE.equals(intentAction)) return "archive";
         if (ACTION_MARK_READ.equals(intentAction)) return "mark_read";
         if (ACTION_REPLY.equals(intentAction)) return "reply";
+        if (ACTION_UNSUBSCRIBE.equals(intentAction)) return "unsubscribe";
         return null;
     }
 
@@ -121,6 +124,8 @@ final class MailNotifications {
                 return R.drawable.ic_notification_mark_read;
             case "reply":
                 return R.drawable.ic_notification_reply;
+            case "unsubscribe":
+                return R.drawable.ic_notification_unsubscribe;
             default:
                 return 0;
         }
@@ -149,6 +154,11 @@ final class MailNotifications {
                 if (TOAST_OUTCOME_FAILED.equals(outcome)) return "notification_toast_reply_failed";
                 if (TOAST_OUTCOME_SUCCESS.equals(outcome)) return "notification_toast_replied";
                 return null;
+            case "unsubscribe":
+                if (TOAST_OUTCOME_QUEUED.equals(outcome)) return "notification_toast_unsubscribe_queued";
+                if (TOAST_OUTCOME_FAILED.equals(outcome)) return "notification_toast_unsubscribe_failed";
+                if (TOAST_OUTCOME_SUCCESS.equals(outcome)) return "notification_toast_unsubscribed";
+                return null;
             default:
                 return null;
         }
@@ -176,6 +186,12 @@ final class MailNotifications {
                 return R.string.notification_toast_reply_queued;
             case "notification_toast_reply_failed":
                 return R.string.notification_toast_reply_failed;
+            case "notification_toast_unsubscribed":
+                return R.string.notification_toast_unsubscribed;
+            case "notification_toast_unsubscribe_queued":
+                return R.string.notification_toast_unsubscribe_queued;
+            case "notification_toast_unsubscribe_failed":
+                return R.string.notification_toast_unsubscribe_failed;
             default:
                 return 0;
         }
@@ -319,7 +335,7 @@ final class MailNotifications {
         builder.setContentIntent(pendingIntent);
 
         if (hasThreadContext(extra)) {
-            addThreadActions(context, builder, id, group, extraJson, normalizeSmartReplies(smartReplies));
+            addThreadActions(context, builder, id, group, extra, extraJson, normalizeSmartReplies(smartReplies));
         }
 
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
@@ -339,11 +355,20 @@ final class MailNotifications {
         }
     }
 
+    static NotificationActionRules.UnsubscribeTarget unsubscribeTarget(JSONObject extra) {
+        if (extra == null) return new NotificationActionRules.UnsubscribeTarget(null, null, false);
+        return NotificationActionRules.parseUnsubscribe(
+            extra.optString("listUnsubscribe", ""),
+            extra.optString("listUnsubscribePost", "")
+        );
+    }
+
     private static void addThreadActions(
         Context context,
         NotificationCompat.Builder builder,
         int notificationId,
         String group,
+        JSONObject extra,
         String extraJson,
         CharSequence[] choices
     ) {
@@ -387,6 +412,40 @@ final class MailNotifications {
                 .extend(wearableActionExtender)
                 .build()
         );
+
+        NotificationActionRules.UnsubscribeTarget unsubTarget = unsubscribeTarget(extra);
+        if (unsubTarget.hasActionableTarget()) {
+            PendingIntent unsubIntent;
+            boolean showsUi = unsubTarget.requiresBrowserOnly();
+            if (showsUi) {
+                Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(unsubTarget.httpUrl));
+                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                unsubIntent = PendingIntent.getActivity(
+                    context,
+                    requestCode(notificationId, SLOT_REPLY),
+                    viewIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+            } else {
+                unsubIntent = PendingIntent.getBroadcast(
+                    context,
+                    requestCode(notificationId, SLOT_REPLY),
+                    actionIntent(context, ACTION_UNSUBSCRIBE, notificationId, group, extraJson),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+            }
+            builder.addAction(
+                new NotificationCompat.Action.Builder(
+                    actionIconRes("unsubscribe"),
+                    context.getString(R.string.notification_action_unsubscribe),
+                    unsubIntent
+                )
+                    .setShowsUserInterface(showsUi)
+                    .extend(wearableActionExtender)
+                    .build()
+            );
+            return;
+        }
 
         int replyFlags = PendingIntent.FLAG_UPDATE_CURRENT
             | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);

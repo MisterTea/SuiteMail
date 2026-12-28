@@ -264,17 +264,39 @@ public class BackgroundMailWorker extends Worker {
         final String subject;
         final String snippet;
         final long timestampMs;
+        final String listUnsubscribe;
+        final String listUnsubscribePost;
         private final Supplier<String> body;
 
         NotifiableMessage(String messageId,String threadId,String fromName,String fromAddress,String subject,String snippet,long timestampMs,Supplier<String> body){
+            this(messageId,threadId,fromName,fromAddress,subject,snippet,timestampMs,"","",body);
+        }
+
+        NotifiableMessage(String messageId,String threadId,String fromName,String fromAddress,String subject,String snippet,long timestampMs,String listUnsubscribe,String listUnsubscribePost,Supplier<String> body){
             this.messageId=messageId;this.threadId=threadId;this.fromName=fromName;this.fromAddress=fromAddress;
-            this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;this.body=body;
+            this.subject=subject;this.snippet=snippet;this.timestampMs=timestampMs;
+            this.listUnsubscribe=listUnsubscribe==null?"":listUnsubscribe.trim();
+            this.listUnsubscribePost=listUnsubscribePost==null?"":listUnsubscribePost.trim();
+            this.body=body;
+        }
+
+        String senderForSummary() {
+            String name = fromName == null ? "" : fromName.trim();
+            if (!name.isEmpty() && !"New mail".equalsIgnoreCase(name)) return name;
+            String address = fromAddress == null ? "" : fromAddress.trim();
+            return address.isEmpty() ? "Unknown" : address;
         }
 
         String preview(Context context, SummaryMode mode) {
             if (mode != SummaryMode.NONE) {
                 try {
-                    String summary = MailSummarizer.summarize(context, subject, body.get(), mode == SummaryMode.MODEL, true).text();
+                    String rawBody = body.get();
+                    String summarySubject = MailSummarizer.stripReplyPrefix(subject);
+                    String modelBody = mode == SummaryMode.MODEL
+                        ? MailSummarizer.formatSingleMessageForModel(senderForSummary(), rawBody)
+                        : rawBody;
+                    String summary = MailSummarizer.summarize(
+                        context, summarySubject, rawBody, modelBody, mode == SummaryMode.MODEL, true).text();
                     if (!summary.isEmpty()) return summary;
                 } catch (RuntimeException malformedBody) {
                     // Preserve delivery if a provider sends a body the preview cannot parse.
@@ -345,9 +367,11 @@ public class BackgroundMailWorker extends Worker {
         String snippet=message.optString("snippet","").replaceAll("\\s+"," ").trim();
         long timestampMs=-1L;
         try{timestampMs=Long.parseLong(message.optString("internalDate","-1"));}catch(NumberFormatException ignored){}
+        String listUnsubscribe=headerValue(message,"List-Unsubscribe").trim();
+        String listUnsubscribePost=headerValue(message,"List-Unsubscribe-Post").trim();
         JSONObject payload = message.optJSONObject("payload");
         return new NotifiableMessage(messageId,threadId,sender[0],sender[1],subject.isEmpty()?"(No subject)":subject,
-            MailNotificationPreview.gmailSnippet(snippet),timestampMs,() -> MailNotificationPreview.gmailBody(payload));
+            MailNotificationPreview.gmailSnippet(snippet),timestampMs,listUnsubscribe,listUnsubscribePost,() -> MailNotificationPreview.gmailBody(payload));
     }
 
     private boolean shouldNotifyForAccount(String accountId,String fromAddress){
@@ -426,6 +450,8 @@ public class BackgroundMailWorker extends Worker {
                 if(!item.messageId.isEmpty())extra.put("messageId",item.messageId);
                 if(!item.fromAddress.isEmpty())extra.put("fromAddress",item.fromAddress);
                 extra.put("subject",item.subject);
+                if(!item.listUnsubscribe.isEmpty())extra.put("listUnsubscribe",item.listUnsubscribe);
+                if(!item.listUnsubscribePost.isEmpty())extra.put("listUnsubscribePost",item.listUnsubscribePost);
                 int notifId=Math.abs((accountId+":"+item.messageId).hashCode()&0x1fffffff);
                 MailNotifications.show(context,notifId,item.fromName,body,largeBody,item.timestampMs,"mailbox:"+accountId,accountEmail,extra,null);
             }
@@ -729,7 +755,9 @@ public class BackgroundMailWorker extends Worker {
         long ts = msg.optLong("date", -1L);
         if (ts > 0 && ts < 1_000_000_000_000L) ts *= 1000L;
         String id = "imap:" + folder + ":" + uid;
-        return new NotifiableMessage(id, id, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, () -> {
+        String listUnsubscribe = msg.optString("list_unsubscribe", "").trim();
+        String listUnsubscribePost = msg.optString("list_unsubscribe_post", "").trim();
+        return new NotifiableMessage(id, id, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, listUnsubscribe, listUnsubscribePost, () -> {
             String plain = msg.optString("body_text", "");
             return plain.trim().isEmpty() ? MailNotificationPreview.htmlBody(msg.optString("body_html", "")) : plain;
         });
@@ -753,7 +781,9 @@ public class BackgroundMailWorker extends Worker {
         String subject = msg.optString("subject", "").trim();
         String snippet = msg.optString("bodyPreview", "").replaceAll("\\s+", " ").trim();
         long ts = parseIsoTimestamp(msg.optString("receivedDateTime", ""));
-        return new NotifiableMessage(messageId, threadId, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, () -> {
+        String listUnsubscribe = msg.optString("list_unsubscribe", msg.optString("listUnsubscribe", "")).trim();
+        String listUnsubscribePost = msg.optString("list_unsubscribe_post", msg.optString("listUnsubscribePost", "")).trim();
+        return new NotifiableMessage(messageId, threadId, fromName, fromAddr, subject.isEmpty() ? "(No subject)" : subject, snippet, ts, listUnsubscribe, listUnsubscribePost, () -> {
             String content = msg.optString("bodyContent", "");
             return "html".equalsIgnoreCase(msg.optString("bodyContentType")) ? MailNotificationPreview.htmlBody(content) : content;
         });

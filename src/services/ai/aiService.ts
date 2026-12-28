@@ -125,16 +125,22 @@ function summaryMessageText(message: DbMessage): string {
   return stripQuotedLines(plainText || message.snippet || "");
 }
 
-const THREAD_SUMMARY_CACHE_TYPE = "summary_v4";
+const THREAD_SUMMARY_CACHE_TYPE = "summary_v5";
 
 function stripLeadingGreeting(text: string): string {
-  const lineGreeting = /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^\n]{0,60}[!,.:]?\s*(?:\r?\n)+/i;
-  const inlineGreeting = /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^.!?\n]{0,40}[,!]\s+/i;
-  const stripped = (lineGreeting.test(text)
-    ? text.replace(lineGreeting, "")
-    : text.replace(inlineGreeting, "")
+  const trimmed = text.trim();
+  const onlyGreeting = /^(?:hi|hello|hey|dear|greetings|howdy|good\s+(?:morning|afternoon|evening|day))(?:,?\s+[\p{L}'.&-]+){0,4}\s*[!,.]?$/iu;
+  if (!trimmed || onlyGreeting.test(trimmed)) return trimmed;
+  const lineGreeting = /^(?:hi|hello|hey|dear|greetings|howdy|good\s+(?:morning|afternoon|evening|day))\b[^\r\n]{0,60}[!,.:]?\s*(?:\r?\n)+/i;
+  const inlineGreeting = /^(?:hi|hello|hey|dear|greetings|howdy|good\s+(?:morning|afternoon|evening|day))\b[^.!?\r\n]{0,40}[,!]\s+/i;
+  const vocativeGreeting = /^(?!(?:Yes|No|Sure|Ok|Okay|Thanks|Thank|Sorry|Please|Note|FYI|Update|Reminder|Warning|Important|However|Unfortunately|Actually|Also|Just|Well|Great|Awesome|Perfect|Sounds|Agreed|Confirmed|Done|Attached)\b)[A-Z][\p{L}'.-]*(?:\s+(?:(?:and|&)\s+)?[A-Z][\p{L}'.-]*){0,3}\s*[,!]\s*(?:\r?\n)+/u;
+  const stripped = (lineGreeting.test(trimmed)
+    ? trimmed.replace(lineGreeting, "")
+    : inlineGreeting.test(trimmed)
+      ? trimmed.replace(inlineGreeting, "")
+      : trimmed.replace(vocativeGreeting, "")
   ).trim();
-  return stripped || text;
+  return stripped || trimmed;
 }
 
 interface SummaryTurn {
@@ -168,7 +174,7 @@ function summarizeAndroidMail(
     : subject;
 
   const modelBody = useModel
-    ? mergedTurns.map(({ from, body }) => `From: ${from || "Unknown"}\n${body}`).join("\n\n")
+    ? mergedTurns.map(({ from, body }) => `From: ${from || "Unknown"}\n${stripLeadingGreeting(body)}`).join("\n\n")
     : undefined;
   return platformInvoke<{ text: string; generated: boolean }>("summarize_mail", {
     subject: summarySubject, body, useModel, preview, ...(modelBody && { modelBody }),
@@ -218,7 +224,7 @@ export async function summarizeThread(
   return summary;
 }
 
-const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v4";
+const INBOX_SUMMARY_CACHE_TYPE = "inbox_summary_v5";
 let inboxSummaryQueue: Promise<void> = Promise.resolve();
 
 export async function summarizeInboxThread(

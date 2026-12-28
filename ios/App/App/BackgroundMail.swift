@@ -547,7 +547,16 @@ final class BackgroundMail {
                 content.subtitle = subject.isEmpty ? "(No subject)" : subject
                 content.body = content.subtitle
                 content.threadIdentifier = "mailbox:\(id)"
-                content.categoryIdentifier = NotificationActionRules.categoryIdentifier
+                let listUnsubscribe = ((message["list_unsubscribe"] as? String) ?? (message["listUnsubscribe"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let listUnsubscribePost = ((message["list_unsubscribe_post"] as? String) ?? (message["listUnsubscribePost"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let canUnsubscribe = NotificationActionRules.parseUnsubscribe(
+                    listUnsubscribe: listUnsubscribe, listUnsubscribePost: listUnsubscribePost
+                ).hasActionableTarget
+                content.categoryIdentifier = canUnsubscribe
+                    ? NotificationActionRules.unsubscribeCategoryIdentifier
+                    : NotificationActionRules.categoryIdentifier
                 var extra: [String: String] = [
                     "accountId": id,
                     "threadId": threadId,
@@ -555,6 +564,8 @@ final class BackgroundMail {
                     "subject": content.subtitle,
                 ]
                 if !address.isEmpty { extra["fromAddress"] = address }
+                if !listUnsubscribe.isEmpty { extra["listUnsubscribe"] = listUnsubscribe }
+                if !listUnsubscribePost.isEmpty { extra["listUnsubscribePost"] = listUnsubscribePost }
                 var info: [String: Any] = ["cap_extra": extra]
                 for (k, v) in extra { info[k] = v }
                 content.userInfo = info
@@ -588,6 +599,8 @@ final class BackgroundMail {
         let fromAddress: String
         let subject: String
         let snippet: String
+        let listUnsubscribe: String
+        let listUnsubscribePost: String
     }
 
     private static func parseSender(_ fromHeader: String) -> (name: String, address: String) {
@@ -764,6 +777,8 @@ final class BackgroundMail {
             let headers = payload?["headers"] as? [[String: Any]] ?? []
             let fromRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("From") == .orderedSame }?["value"] as? String ?? ""
             let subjectRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("Subject") == .orderedSame }?["value"] as? String ?? ""
+            let listUnsubscribeRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("List-Unsubscribe") == .orderedSame }?["value"] as? String ?? ""
+            let listUnsubscribePostRaw = headers.first { ($0["name"] as? String)?.caseInsensitiveCompare("List-Unsubscribe-Post") == .orderedSame }?["value"] as? String ?? ""
             let sender = Self.parseSender(fromRaw)
             if sender.address.caseInsensitiveCompare(accountEmail) == .orderedSame {
                 if notifiedSet.insert(msgId).inserted { notifiedList.append(msgId) }
@@ -781,7 +796,9 @@ final class BackgroundMail {
                 fromName: sender.name,
                 fromAddress: sender.address,
                 subject: subject.isEmpty ? "(No subject)" : subject,
-                snippet: snippet
+                snippet: snippet,
+                listUnsubscribe: listUnsubscribeRaw.trimmingCharacters(in: .whitespacesAndNewlines),
+                listUnsubscribePost: listUnsubscribePostRaw.trimmingCharacters(in: .whitespacesAndNewlines)
             ))
         }
 
@@ -816,22 +833,24 @@ final class BackgroundMail {
             content.body = item.snippet.isEmpty ? item.subject : item.snippet
             content.sound = .default
             content.threadIdentifier = "mailbox:\(accountId)"
-            content.categoryIdentifier = NotificationActionRules.categoryIdentifier
-            let extra: [String: String] = [
+            let canUnsubscribe = NotificationActionRules.parseUnsubscribe(
+                listUnsubscribe: item.listUnsubscribe, listUnsubscribePost: item.listUnsubscribePost
+            ).hasActionableTarget
+            content.categoryIdentifier = canUnsubscribe
+                ? NotificationActionRules.unsubscribeCategoryIdentifier
+                : NotificationActionRules.categoryIdentifier
+            var extra: [String: String] = [
                 "accountId": accountId,
                 "threadId": item.threadId,
                 "messageId": item.messageId,
                 "fromAddress": item.fromAddress,
                 "subject": item.subject,
             ]
-            content.userInfo = [
-                "accountId": accountId,
-                "threadId": item.threadId,
-                "messageId": item.messageId,
-                "fromAddress": item.fromAddress,
-                "subject": item.subject,
-                "cap_extra": extra,
-            ]
+            if !item.listUnsubscribe.isEmpty { extra["listUnsubscribe"] = item.listUnsubscribe }
+            if !item.listUnsubscribePost.isEmpty { extra["listUnsubscribePost"] = item.listUnsubscribePost }
+            var info: [String: Any] = ["cap_extra": extra]
+            for (k, v) in extra { info[k] = v }
+            content.userInfo = info
             do {
                 try await postNotification(identifier: identifier, content: content,
                                            subject: item.subject, summarize: summarize, deadline: deadline) { limit in
@@ -1223,6 +1242,8 @@ final class BackgroundMail {
                     URLQueryItem(name: "format", value: "metadata"),
                     URLQueryItem(name: "metadataHeaders", value: "From"),
                     URLQueryItem(name: "metadataHeaders", value: "Subject"),
+                    URLQueryItem(name: "metadataHeaders", value: "List-Unsubscribe"),
+                    URLQueryItem(name: "metadataHeaders", value: "List-Unsubscribe-Post"),
                 ]
                 guard let url = components.url,
                       let response = try? await GoogleMail.request(url, headers: ["Authorization": "Bearer " + token],
@@ -1264,7 +1285,7 @@ final class BackgroundMail {
         for (index, id) in messageIDs.enumerated() {
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
             result += "--\(boundary)\r\nContent-Type: application/http\r\nContent-ID: <\(index)>\r\n\r\n"
-            result += "GET /gmail/v1/users/me/messages/\(encoded)?format=metadata&metadataHeaders=From&metadataHeaders=Subject\r\n\r\n"
+            result += "GET /gmail/v1/users/me/messages/\(encoded)?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post\r\n\r\n"
         }
         result += "--\(boundary)--\r\n"
         return result
