@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('supermail', {
     getStatus: () => ipcRenderer.invoke('mcp:status'),
     setEnabled: (enabled) => ipcRenderer.invoke('mcp:set-enabled', enabled),
     rotateToken: () => ipcRenderer.invoke('mcp:rotate-token'),
+    notifyReady: () => ipcRenderer.send('mcp:renderer-ready'),
     notifyToolsChanged: () => ipcRenderer.send('mcp:tools-changed'),
     onRequest: (callback) => {
       const listener = (_event, req) => {

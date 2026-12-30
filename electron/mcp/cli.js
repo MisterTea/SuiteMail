@@ -4,6 +4,27 @@ import { request as httpRequest } from 'node:http';
 import { createInterface } from 'node:readline';
 import { readDiscoveryRecord } from './discovery.js';
 
+export function parseMcpCliInvocation(argv, isPackaged) {
+  const rawArgs = Array.isArray(argv) ? argv.slice(1) : [];
+  const forwardedFlags = rawArgs.filter((arg) => arg === '--no-sandbox');
+  const positional = rawArgs.filter((arg) => typeof arg === 'string' && !arg.startsWith('-'));
+
+  if (isPackaged) {
+    return {
+      isMcpCli: positional[0] === 'mcp',
+      launchArgs: forwardedFlags,
+    };
+  }
+
+  // Unpackaged Electron invocation: electron [flags] <app-entry> [subcommand...]
+  const entryArg = positional[0];
+  const subcommand = positional[1];
+  return {
+    isMcpCli: subcommand === 'mcp',
+    launchArgs: entryArg ? [...forwardedFlags, entryArg] : forwardedFlags,
+  };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -13,7 +34,7 @@ async function isMcpEnabledInSettings(settingsPath) {
     const raw = await readFile(settingsPath, 'utf8');
     const parsed = JSON.parse(raw);
     if (typeof parsed.enabled === 'boolean') return parsed.enabled;
-    return false;
+    return true;
   } catch {
     return null;
   }

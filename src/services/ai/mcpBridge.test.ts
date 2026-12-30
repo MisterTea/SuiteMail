@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { McpRendererRequest, McpRendererResponse } from "@/platform";
+import { markAppReady } from "@/services/appReady";
 import { useAccountStore } from "@/stores/accountStore";
 import * as piEmailTools from "./piEmailTools";
-import { callSuiteMailMcpTool, listSuiteMailMcpTools } from "./mcpBridge";
+import {
+  callSuiteMailMcpTool,
+  initSuiteMailMcpBridge,
+  listSuiteMailMcpTools,
+} from "./mcpBridge";
 
 describe("SuiteMail renderer MCP bridge", () => {
   afterEach(() => {
@@ -69,5 +75,49 @@ describe("SuiteMail renderer MCP bridge", () => {
     const result = await callSuiteMailMcpTool("search_emails", { query: "test" });
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toMatch(/No SuiteMail account/i);
+  });
+
+  it("notifies main process when the MCP bridge is ready and responds to requests", async () => {
+    let listener: ((req: McpRendererRequest) => void) | null = null;
+    const responses: McpRendererResponse[] = [];
+    const notifyReady = vi.fn();
+
+    const prevSupermail = window.supermail;
+    window.supermail = {
+      mcp: {
+        getStatus: vi.fn(),
+        setEnabled: vi.fn(),
+        rotateToken: vi.fn(),
+        notifyReady,
+        notifyToolsChanged: vi.fn(),
+        onRequest: (cb) => {
+          listener = cb;
+          return () => {
+            listener = null;
+          };
+        },
+        sendResponse: (res) => responses.push(res),
+        onStatusChanged: () => () => {},
+      },
+    };
+
+    try {
+      const cleanup = initSuiteMailMcpBridge();
+      expect(notifyReady).toHaveBeenCalledTimes(1);
+      expect(listener).not.toBeNull();
+
+      listener!({ id: "req-1", method: "list_tools" });
+      await vi.waitFor(() => expect(responses).toHaveLength(1));
+      expect(responses[0]).toMatchObject({ id: "req-1", ok: true });
+
+      markAppReady();
+      listener!({ id: "req-2", method: "read_state" });
+      await vi.waitFor(() => expect(responses).toHaveLength(2));
+      expect(responses[1]).toMatchObject({ id: "req-2", ok: true });
+
+      cleanup();
+    } finally {
+      window.supermail = prevSupermail;
+    }
   });
 });

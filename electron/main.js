@@ -14,7 +14,13 @@ import { invokeAppleModel } from './appleModel.js';
 import { createProtonBridge, isEmbeddedProtonHost } from './protonBridge.js';
 import { DESKTOP_NAME, createAutostart, createComposeShortcut, createDeferredShortcutRegistration, createMailtoQueue, backgroundWindow, cancelBackgrounding, queryGlobalShortcutPortal } from './desktopIntegration.js';
 import { initSuiteMailMcp, mcpSettingsPath } from './mcp/ipc.js';
-import { runMcpCliCommand } from './mcp/cli.js';
+import { parseMcpCliInvocation, runMcpCliCommand } from './mcp/cli.js';
+
+// Configure application name before resolving userData or acquiring the single-instance lock
+app.name = 'SuiteMail';
+if (typeof app.setName === 'function') {
+  app.setName('SuiteMail');
+}
 
 if (process.env.SUITEMAIL_USER_DATA_DIR) {
   app.setPath('userData', process.env.SUITEMAIL_USER_DATA_DIR);
@@ -31,6 +37,48 @@ app.commandLine.appendSwitch('no-proxy-server');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const isPackagedApp = app.isPackaged && !isDevMode();
+
+let rustCore = null;
+let mainWindow = null;
+let splashWindow = null;
+let tray = null;
+let mcpController = null;
+let isQuitting = false;
+
+// 0. Check for `SuiteMail mcp` stdio bridge before acquiring the GUI single-instance lock
+const { isMcpCli, launchArgs: mcpLaunchArgs } = parseMcpCliInvocation(process.argv, app.isPackaged);
+
+let gotTheLock = false;
+if (isMcpCli) {
+  isQuitting = true;
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.hide();
+  }
+  const dataDir = app.getPath('userData');
+  void runMcpCliCommand({
+    dataDir,
+    settingsPath: mcpSettingsPath(dataDir),
+    execPath: process.execPath,
+    launchArgs: mcpLaunchArgs,
+    appName: 'SuiteMail',
+  }).then((code) => app.exit(code)).catch((err) => {
+    console.error(err);
+    app.exit(1);
+  });
+} else {
+  // 1. Single instance lock (bypassed only when running isolated test instances)
+  gotTheLock = process.env.SUITEMAIL_ALLOW_MULTIPLE_INSTANCES === '1'
+    ? true
+    : app.requestSingleInstanceLock();
+  if (!gotTheLock) {
+    isQuitting = true;
+    if (process.platform === 'darwin' && app.dock) {
+      app.dock.hide();
+    }
+    app.quit();
+  }
+}
+
 const appleModelExecutable = process.platform === 'darwin' && process.arch === 'arm64' &&
     Number.parseInt(process.getSystemVersion(), 10) >= 26
   ? (isPackagedApp
@@ -53,22 +101,10 @@ const protonBridge = createProtonBridge({
   safeStorage,
 });
 
-// Configure application name
-app.name = 'SuiteMail';
-if (typeof app.setName === 'function') {
-  app.setName('SuiteMail');
-}
-
 const appIconPath = fs.existsSync(path.join(__dirname, '..', 'assets', 'icon.png'))
   ? path.join(__dirname, '..', 'assets', 'icon.png')
   : path.join(__dirname, 'icons', 'icon.png');
 
-let rustCore = null;
-let mainWindow = null;
-let splashWindow = null;
-let tray = null;
-let mcpController = null;
-let isQuitting = false;
 const STARTUP_TIMEOUT_MS = 30000;
 let startupTimer = null;
 let startupReady = false;
@@ -102,8 +138,10 @@ const crashReporter = createCrashReporter({
   packaged: app.isPackaged && !isDevMode(),
   isEnabled: () => telemetry.enabled,
 });
-crashReporter.install(app);
-void crashReporter.uploadPending();
+if (gotTheLock && !isQuitting) {
+  crashReporter.install(app);
+  void crashReporter.uploadPending();
+}
 const autostart = createAutostart(app);
 function showMainWindow() {
   startHidden = false;
@@ -114,6 +152,7 @@ function showMainWindow() {
   // second activation request that can consume/replace a one-use desktop token.
   if (mainWindow.isVisible()) mainWindow.focus();
   else mainWindow.show();
+  if (process.platform === 'darwin') app.focus({ steal: true });
   // Flush after this turn so a second-instance mailto is delivered before
   // Wayland shortcut registration can reopen a consent dialog.
   shortcutRegistration.scheduleFlush();
@@ -167,52 +206,20 @@ function reportStartupError(detail) {
   });
 }
 
-// 0. Check for `SuiteMail mcp` stdio bridge before acquiring the GUI single-instance lock
-const rawCliArgs = process.argv.slice(1);
-const scriptArgIndex = rawCliArgs.findIndex((arg) => /\b(main|index)\.[cm]?js$/.test(arg) || arg.endsWith('.js'));
-const cliCommandArgs = (scriptArgIndex >= 0
-  ? rawCliArgs.slice(scriptArgIndex + 1)
-  : (app.isPackaged ? rawCliArgs : rawCliArgs.slice(1))
-).filter((arg) => arg !== '--no-sandbox');
-const isMcpCli = cliCommandArgs[0] === 'mcp';
-
-let gotTheLock = false;
-if (isMcpCli) {
-  isQuitting = true;
-  const dataDir = app.getPath('userData');
-  const launchArgs = scriptArgIndex >= 0 ? [rawCliArgs[scriptArgIndex]] : [];
-  void runMcpCliCommand({
-    dataDir,
-    settingsPath: mcpSettingsPath(dataDir),
-    execPath: process.execPath,
-    launchArgs,
-    appName: 'SuiteMail',
-  }).then((code) => app.exit(code)).catch((err) => {
-    console.error(err);
-    app.exit(1);
+if (gotTheLock && !isQuitting) {
+  app.on('second-instance', (_event, argv) => {
+    const hasMailto = argv.some(arg => typeof arg === 'string' && /^mailto:/i.test(arg));
+    const wantsHidden = argv.includes('--hidden');
+    mailtoQueue.push(argv);
+    if (!hasMailto && !wantsHidden) showMainWindow();
   });
-} else {
-  // 1. Single instance lock (bypassed when running isolated test instances)
-  gotTheLock = process.env.SUITEMAIL_ALLOW_MULTIPLE_INSTANCES === '1'
-    ? true
-    : app.requestSingleInstanceLock();
-  if (!gotTheLock) {
-    isQuitting = true;
-    app.quit();
-  } else {
-    app.on('second-instance', (_event, argv) => {
-      const hasMailto = argv.some(arg => typeof arg === 'string' && /^mailto:/i.test(arg));
-      mailtoQueue.push(argv);
-      if (!hasMailto) showMainWindow();
-    });
-  }
-}
 
-app.on('open-url', (event, url) => {
-  event.preventDefault();
-  mailtoQueue.push([url]);
-});
-app.on('activate', showMainWindow);
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    mailtoQueue.push([url]);
+  });
+  app.on('activate', showMainWindow);
+}
 
 function isDevMode() {
   if (process.env.NODE_ENV === 'development') return true;
@@ -511,16 +518,8 @@ app.whenReady().then(() => {
   // 2. Setup System Tray
   try { createTray(); } catch (error) { console.warn('[Tray] Unavailable:', error); }
 
-  // 3. Open splash and main windows
-  if (!startHidden || mailtoQueue.hasPending()) createSplashWindow();
-  createMainWindow();
-  powerMonitor.on('resume', () => mainWindow?.webContents.send('supermail:system-resume'));
-
-  // 4. Setup electron-updater
-  setupUpdater(mainWindow);
-
-  // 5. Initialize Desktop MCP Server (opt-in via Settings)
-  void initSuiteMailMcp({
+  // 3. Start Desktop MCP Server on launch (enabled by default; toggleable in Settings)
+  mcpController = initSuiteMailMcp({
     ipcMain,
     rendererSecurity,
     getMainWindow: () => mainWindow,
@@ -528,16 +527,25 @@ app.whenReady().then(() => {
     dataDir: app.getPath('userData'),
     appVersion: app.getVersion(),
     cliPath: process.execPath,
-  }).then((controller) => {
-    mcpController = controller;
-  }).catch((err) => {
+    cliArgs: isPackagedApp ? ['mcp'] : [app.getAppPath(), 'mcp'],
+  });
+  void mcpController.ready.catch((err) => {
     console.warn('[MCP] Failed to initialize SuiteMail MCP server:', err);
   });
+
+  // 4. Open splash and main windows
+  if (!startHidden || mailtoQueue.hasPending()) createSplashWindow();
+  createMainWindow();
+  powerMonitor.on('resume', () => mainWindow?.webContents.send('supermail:system-resume'));
+
+  // 5. Setup electron-updater
+  setupUpdater(mainWindow);
 
 });
 
 app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
+  if (gotTheLock && app.isReady()) globalShortcut.unregisterAll();
+  mcpController?.shutdownSync();
   void mcpController?.shutdown();
 });
 
@@ -545,6 +553,7 @@ app.on('before-quit', () => {
   clearTimeout(startupTimer);
   isQuitting = true;
   void protonBridge.stop();
+  void mcpController?.shutdown();
 });
 
 app.on('window-all-closed', () => {

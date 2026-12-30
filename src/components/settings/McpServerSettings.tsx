@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import type { McpStatus } from "@/platform";
 import { Button } from "@/components/ui/Button";
 
-function buildStdioConfig(cliPath: string): string {
+function buildStdioConfig(cliPath: string, cliArgs?: string[]): string {
   return JSON.stringify(
     {
       mcpServers: {
         suitemail: {
           command: cliPath,
-          args: ["mcp"],
+          args: cliArgs && cliArgs.length > 0 ? cliArgs : ["mcp"],
         },
       },
     },
@@ -137,7 +137,7 @@ export function McpServerSettings() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void copyText("stdio", buildStdioConfig(status.cliPath))}
+              onClick={() => void copyText("stdio", buildStdioConfig(status.cliPath, status.cliArgs))}
             >
               {copied === "stdio" ? "Copied stdio config" : "Copy stdio config"}
             </Button>
@@ -176,7 +176,7 @@ export function McpServerSettings() {
               Stdio client config (Antigravity / Claude / Cursor)
             </summary>
             <pre className="mt-2 p-2 rounded bg-bg-tertiary overflow-x-auto text-text-primary">
-              <code>{buildStdioConfig(status.cliPath)}</code>
+              <code>{buildStdioConfig(status.cliPath, status.cliArgs)}</code>
             </pre>
           </details>
         </div>

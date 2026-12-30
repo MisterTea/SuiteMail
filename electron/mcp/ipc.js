@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { removeDiscoveryRecord, writeDiscoveryRecord } from './discovery.js';
+import {
+  removeDiscoveryRecord,
+  removeDiscoveryRecordSync,
+  writeDiscoveryRecord,
+} from './discovery.js';
 import { McpHttpServer } from './server.js';
 
 const SETTINGS_FILENAME = 'mcp-settings.json';
@@ -42,30 +46,93 @@ async function writeSettings(dataDir, data) {
   await rename(tmp, target);
 }
 
-export async function initSuiteMailMcp(deps) {
-  let saved = await readSettings(deps.dataDir);
-  let token =
-    typeof saved.token === 'string' && saved.token.length >= 32
-      ? saved.token
-      : generateToken();
-  let enabled = Boolean(saved.enabled);
-  const preferredPort =
-    typeof saved.port === 'number' && Number.isInteger(saved.port) && saved.port >= 0
-      ? saved.port
-      : 0;
+export function initSuiteMailMcp(deps) {
+  let saved = {};
+  let token = generateToken();
+  let enabled = true;
+  let preferredPort = 0;
   let lastError;
+  let shuttingDown = false;
+  let rendererReady = false;
+  let readyWebContents = null;
+  const readyWaiters = new Set();
 
-  if (enabled && token !== saved.token) {
-    saved = { ...saved, enabled, token };
-    await writeSettings(deps.dataDir, saved).catch(() => {});
-  }
+  const resolveReadyWaiters = () => {
+    for (const waiter of [...readyWaiters]) {
+      readyWaiters.delete(waiter);
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+  };
+
+  const rejectReadyWaiters = (err) => {
+    for (const waiter of [...readyWaiters]) {
+      readyWaiters.delete(waiter);
+      clearTimeout(waiter.timer);
+      waiter.reject(err);
+    }
+  };
+
+  const markRendererNotReady = () => {
+    rendererReady = false;
+    readyWebContents = null;
+  };
+
+  const markRendererReady = (webContents) => {
+    if (readyWebContents !== webContents && typeof webContents?.on === 'function') {
+      const resetOnNav = (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame !== false && !isInPlace && readyWebContents === webContents) {
+          markRendererNotReady();
+        }
+      };
+      const resetOnGone = () => {
+        if (readyWebContents === webContents) markRendererNotReady();
+      };
+      webContents.on('did-start-navigation', resetOnNav);
+      webContents.once('render-process-gone', resetOnGone);
+      webContents.once('destroyed', resetOnGone);
+    }
+    rendererReady = true;
+    readyWebContents = webContents;
+    resolveReadyWaiters();
+  };
+
+  const waitForRendererReady = (timeoutMs) => {
+    if (shuttingDown) {
+      return Promise.reject(new Error('SuiteMail is shutting down.'));
+    }
+    const win = deps.getMainWindow();
+    if (
+      rendererReady &&
+      win &&
+      !win.isDestroyed() &&
+      !win.webContents.isDestroyed() &&
+      (!readyWebContents || readyWebContents === win.webContents)
+    ) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          readyWaiters.delete(waiter);
+          reject(new Error('Timed out waiting for SuiteMail renderer to become ready.'));
+        }, timeoutMs),
+      };
+      readyWaiters.add(waiter);
+    });
+  };
 
   const pending = new Map();
 
-  const callRenderer = (method, params, timeoutMs = LIST_TIMEOUT_MS) => {
+  const callRenderer = async (method, params, timeoutMs = LIST_TIMEOUT_MS) => {
+    const deadline = Date.now() + timeoutMs;
+    await waitForRendererReady(timeoutMs);
+    const remainingMs = Math.max(1000, deadline - Date.now());
     const win = deps.getMainWindow();
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
-      return Promise.reject(new Error('SuiteMail window is not ready yet.'));
+      throw new Error('SuiteMail window is not ready yet.');
     }
     const id = randomUUID();
     const request = params ? { id, method, params } : { id, method };
@@ -73,7 +140,7 @@ export async function initSuiteMailMcp(deps) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`Timed out waiting for SuiteMail renderer (${method}).`));
-      }, timeoutMs);
+      }, remainingMs);
       pending.set(id, { resolve, reject, timer });
       win.webContents.send('mcp:renderer-request', request);
     });
@@ -94,6 +161,10 @@ export async function initSuiteMailMcp(deps) {
     token,
   );
 
+  const cliArgs = Array.isArray(deps.cliArgs) && deps.cliArgs.length > 0
+    ? deps.cliArgs
+    : ['mcp'];
+
   const getStatus = () => ({
     enabled,
     running: server.isRunning,
@@ -101,6 +172,7 @@ export async function initSuiteMailMcp(deps) {
     port: server.currentPort,
     token,
     cliPath: deps.cliPath,
+    cliArgs,
     connectedSessions: server.sessionCount,
     ...(lastError ? { error: lastError } : {}),
   });
@@ -123,8 +195,10 @@ export async function initSuiteMailMcp(deps) {
         token,
         startedAt: new Date().toISOString(),
       });
+      console.log(`[MCP] SuiteMail MCP server listening on ${url}`);
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
+      console.warn('[MCP] Failed to start SuiteMail MCP server:', lastError);
     }
     publishStatus();
   };
@@ -136,9 +210,39 @@ export async function initSuiteMailMcp(deps) {
     publishStatus();
   };
 
-  deps.rendererSecurity.handle('mcp:status', () => getStatus());
+  const ready = (async () => {
+    saved = await readSettings(deps.dataDir);
+    token =
+      typeof saved.token === 'string' && saved.token.length >= 32
+        ? saved.token
+        : generateToken();
+    server.setToken(token);
+    enabled = typeof saved.enabled === 'boolean' ? saved.enabled : true;
+    preferredPort =
+      typeof saved.port === 'number' && Number.isInteger(saved.port) && saved.port >= 0
+        ? saved.port
+        : 0;
+
+    if (saved.enabled !== enabled || token !== saved.token) {
+      saved = { ...saved, enabled, token };
+      await writeSettings(deps.dataDir, saved).catch(() => {});
+    }
+
+    if (enabled && !shuttingDown) {
+      await startServer();
+    } else {
+      publishStatus();
+    }
+  })();
+
+  // Register IPC handlers synchronously so renderer calls never race startup I/O.
+  deps.rendererSecurity.handle('mcp:status', async () => {
+    await ready;
+    return getStatus();
+  });
 
   deps.rendererSecurity.handle('mcp:set-enabled', async (_event, nextEnabled) => {
+    await ready;
     enabled = Boolean(nextEnabled);
     saved = { ...saved, enabled, token };
     await writeSettings(deps.dataDir, saved);
@@ -148,6 +252,7 @@ export async function initSuiteMailMcp(deps) {
   });
 
   deps.rendererSecurity.handle('mcp:rotate-token', async () => {
+    await ready;
     token = generateToken();
     saved = { ...saved, enabled, token };
     await writeSettings(deps.dataDir, saved);
@@ -163,6 +268,12 @@ export async function initSuiteMailMcp(deps) {
     }
     publishStatus();
     return getStatus();
+  });
+
+  deps.ipcMain.on('mcp:renderer-ready', (event) => {
+    const win = deps.getMainWindow();
+    if (!win || event.sender !== win.webContents) return;
+    markRendererReady(event.sender);
   });
 
   deps.ipcMain.on('mcp:tools-changed', (event) => {
@@ -183,15 +294,20 @@ export async function initSuiteMailMcp(deps) {
     else entry.reject(new Error(response.error || 'Renderer MCP error.'));
   });
 
-  if (enabled) {
-    await startServer();
-  }
-
   return {
+    ready,
+    getStatus,
     broadcastToolsChanged() {
       if (server.isRunning) server.broadcastToolsChanged();
     },
+    shutdownSync() {
+      shuttingDown = true;
+      rejectReadyWaiters(new Error('SuiteMail is shutting down.'));
+      removeDiscoveryRecordSync(deps.dataDir);
+    },
     async shutdown() {
+      shuttingDown = true;
+      rejectReadyWaiters(new Error('SuiteMail is shutting down.'));
       for (const [id, entry] of pending) {
         clearTimeout(entry.timer);
         entry.reject(new Error('SuiteMail is shutting down.'));

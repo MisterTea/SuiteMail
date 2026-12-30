@@ -58,6 +58,7 @@ export interface McpStatus {
   port: number | null;
   token: string;
   cliPath: string;
+  cliArgs?: string[];
   connectedSessions: number;
   error?: string;
 }
@@ -76,6 +77,7 @@ export interface PlatformMcpBridge {
   getStatus(): Promise<McpStatus>;
   setEnabled(enabled: boolean): Promise<McpStatus>;
   rotateToken(): Promise<McpStatus>;
+  notifyReady?(): void;
   notifyToolsChanged(): void;
   onRequest(callback: (request: McpRendererRequest) => void): () => void;
   sendResponse(response: McpRendererResponse): void;

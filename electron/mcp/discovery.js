@@ -1,3 +1,4 @@
+import { readFileSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -53,6 +54,22 @@ export async function removeDiscoveryRecord(dataDir, expectedPid = process.pid) 
   if (existing && existing.pid !== expectedPid) return;
   try {
     await unlink(discoveryFilePath(dataDir));
+  } catch {
+    // Already removed.
+  }
+}
+
+export function removeDiscoveryRecordSync(dataDir, expectedPid = process.pid) {
+  const target = discoveryFilePath(dataDir);
+  try {
+    const raw = readFileSync(target, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.pid === 'number' && parsed.pid !== expectedPid) return;
+  } catch {
+    // Missing or unreadable; attempt cleanup anyway.
+  }
+  try {
+    unlinkSync(target);
   } catch {
     // Already removed.
   }

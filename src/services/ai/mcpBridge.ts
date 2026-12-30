@@ -1,4 +1,5 @@
 import type { McpRendererRequest, PlatformMcpBridge } from "@/platform";
+import { whenAppReady } from "@/services/appReady";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { executePiEmailTool, isMutableTool, PI_EMAIL_TOOLS } from "./piEmailTools";
@@ -137,10 +138,12 @@ async function handleRequest(
       return;
     }
     if (request.method === "read_state") {
+      await whenAppReady();
       mcp.sendResponse({ id: request.id, ok: true, result: formatMailState() });
       return;
     }
     if (request.method === "call_tool") {
+      await whenAppReady();
       const name = typeof request.params?.name === "string" ? request.params.name : "";
       const rawArgs = request.params?.arguments;
       const args =
@@ -168,7 +171,9 @@ async function handleRequest(
 export function initSuiteMailMcpBridge(): () => void {
   const mcp = typeof window !== "undefined" ? window.supermail?.mcp : undefined;
   if (!mcp) return () => {};
-  return mcp.onRequest((request) => {
+  const unsubscribe = mcp.onRequest((request) => {
     void handleRequest(request, mcp);
   });
+  mcp.notifyReady?.();
+  return unsubscribe;
 }
