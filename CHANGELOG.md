@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.34 (2026-12-30)
+
+* Add Desktop MCP (Model Context Protocol) server, `SuiteMail mcp` stdio CLI bridge, and Settings UI (enabled automatically on desktop startup with renderer readiness handshaking and toggle/token rotation in Settings → AI → External AI Agents).
+* Harden single-instance enforcement on desktop so only one SuiteMail GUI instance runs at a time, focusing the existing window on relaunch and keeping the macOS Dock clean for stdio MCP bridge processes.
+* Add an actionable Unsubscribe button to mail notifications across desktop, Android, and iOS (supporting RFC 8058 one-click HTTPS POST and `mailto:` fallback) and improve leading-greeting stripping and Android notification previews for AI summaries.
+* Default AI auto-draft replies to off, change the default mark-as-read delay to 2 seconds, and add mouse swipe gestures in the desktop thread list.
+
 ## 0.1.33 (2026-12-20)
 
 * Prevent general settings sync loops and multi-device clobbering by breaking the PGP settings re-upload feedback loop and upgrading `.settings/general` sync to per-key monotonic revisions with a persisted per-account baseline.
